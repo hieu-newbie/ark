@@ -40,6 +40,70 @@ export interface ProceduralTextureSet {
 
 const TEX_SIZE = 256;
 
+/**
+ * Bộ nhớ đệm Texture toàn cục (TextureCache):
+ * - Đảm bảo toàn bộ CanvasTexture (diffuse, bumpMap, normalMap, roughnessMap) sinh tự động
+ *   đều khóa ở độ phân giải tối đa 256x256 và tái sử dụng chung trên mọi chunk vô hạn,
+ *   tuyệt đối không tạo mới hay biên dịch lại GPU texture khi di chuyển.
+ */
+class GlobalTextureCache {
+  private readonly store = new Map<string, THREE.Texture>();
+
+  public get<T extends THREE.Texture = THREE.Texture>(key: string): T | undefined {
+    return this.store.get(key) as T | undefined;
+  }
+
+  public getOrCreate<T extends THREE.Texture>(key: string, factory: () => T): T {
+    const existing = this.store.get(key);
+    if (existing) return existing as T;
+    const created = factory();
+    this.store.set(key, created);
+    return created;
+  }
+
+  public set(key: string, texture: THREE.Texture): void {
+    this.store.set(key, texture);
+  }
+
+  public disposeAll(): void {
+    for (const tex of this.store.values()) {
+      tex.dispose();
+    }
+    this.store.clear();
+  }
+}
+
+/**
+ * Bộ nhớ đệm Material toàn cục (MaterialCache):
+ * - Dùng chung vật liệu chuẩn trên mọi chunk, tài nguyên, hiệu ứng đánh/bụi để tránh
+ *   biên dịch lại shader WebGL và giảm rác VRAM.
+ */
+class GlobalMaterialCache {
+  private readonly store = new Map<string, THREE.Material>();
+
+  public get<T extends THREE.Material = THREE.Material>(key: string): T | undefined {
+    return this.store.get(key) as T | undefined;
+  }
+
+  public getOrCreate<T extends THREE.Material>(key: string, factory: () => T): T {
+    const existing = this.store.get(key);
+    if (existing) return existing as T;
+    const created = factory();
+    this.store.set(key, created);
+    return created;
+  }
+
+  public disposeAll(): void {
+    for (const mat of this.store.values()) {
+      mat.dispose();
+    }
+    this.store.clear();
+  }
+}
+
+export const TextureCache = new GlobalTextureCache();
+export const MaterialCache = new GlobalMaterialCache();
+
 function makeRand(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
@@ -1068,6 +1132,8 @@ export function getProceduralTextures(): ProceduralTextureSet {
     metalBrushedBump: metalBrushed.bump,
     dispose: () => {
       allTextures.forEach((t) => t.dispose());
+      TextureCache.disposeAll();
+      MaterialCache.disposeAll();
       cachedSet = null;
     },
   };

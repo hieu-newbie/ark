@@ -31,6 +31,7 @@ import { ClonedGLBModel, glbModelCache } from './GLBModelCache';
 import { NetDinoHitPayload, NetDinoState } from '../network/MultiplayerManager';
 import { ProjectileManager } from './ProjectileManager';
 import { SerializedTamedDino, SerializedWildTamingDino } from './SaveManager';
+import { MaterialCache } from './TextureGenerator';
 import {
   createBolaWrapMesh,
   createDinoPoopMesh,
@@ -1225,7 +1226,12 @@ export class DinoManager {
       this.applyShadowsToObject(dino.group, enable, dino.blobShadow);
     }
     for (const p of this.poops) {
-      this.applyShadowsToObject(p.mesh, enable);
+      p.mesh.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.castShadow = false;
+          child.receiveShadow = enable;
+        }
+      });
     }
   }
 
@@ -2561,7 +2567,13 @@ export class DinoManager {
     mesh.scale.setScalar(scale);
     mesh.position.set(px, py + 0.04, pz);
     mesh.rotation.y = Math.random() * Math.PI * 2;
-    this.applyShadowsToObject(mesh, this.quality !== 'low');
+    const recvShadow = this.quality !== 'low';
+    mesh.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = false;
+        child.receiveShadow = recvShadow;
+      }
+    });
     this.group.add(mesh);
 
     this.poops.push({
@@ -5679,13 +5691,12 @@ export class DinoManager {
       }
     }
 
-    // 4. Hạt va chạm & hạt độc tím/xanh lá
+    // 4. Hạt va chạm & hạt độc tím/xanh lá (vật liệu dùng chung MaterialCache -> không dispose theo từng hạt)
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;
       if (p.life >= p.maxLife) {
         this.group.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
         this.particles.splice(i, 1);
         continue;
       }
@@ -6124,12 +6135,18 @@ export class DinoManager {
     const spread = Math.max(0.9, radius * 0.95);
     for (let i = 0; i < count; i++) {
       const colorHex = Math.random() > 0.35 ? 0xef4444 : 0xf97316;
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 0.85,
-      });
+      const mat = MaterialCache.getOrCreate(
+        `dino-alpha-wisp-${colorHex}`,
+        () =>
+          new THREE.MeshBasicMaterial({
+            color: colorHex,
+            transparent: true,
+            opacity: 0.85,
+          })
+      );
       const mesh = new THREE.Mesh(this.particleGeom, mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
       const pScale = Math.min(2.2, Math.max(0.85, height * 0.22));
       mesh.scale.setScalar(pScale);
       mesh.position.set(
@@ -6158,8 +6175,13 @@ export class DinoManager {
     const spread = Math.max(1.2, radius * 1.1);
     for (let i = 0; i < count; i++) {
       const colorHex = i % 2 === 0 ? 0xfbbf24 : 0xfef08a;
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      const mat = MaterialCache.getOrCreate(
+        `dino-gold-sparkle-${colorHex}`,
+        () => new THREE.MeshBasicMaterial({ color: colorHex })
+      );
       const mesh = new THREE.Mesh(this.particleGeom, mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
       mesh.scale.setScalar(1.2);
       mesh.position.set(
         origin.x + (Math.random() - 0.5) * spread * 2,
@@ -6186,8 +6208,13 @@ export class DinoManager {
     const count = this.quality === 'high' ? 2 : 1;
     for (let i = 0; i < count; i++) {
       const colorHex = Math.random() > 0.5 ? 0xa855f7 : 0x4ade80;
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      const mat = MaterialCache.getOrCreate(
+        `dino-poison-wisp-${colorHex}`,
+        () => new THREE.MeshBasicMaterial({ color: colorHex })
+      );
       const mesh = new THREE.Mesh(this.particleGeom, mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
       mesh.scale.setScalar(0.75);
       mesh.position.set(
         origin.x + (Math.random() - 0.5) * 1.4,
@@ -6210,13 +6237,19 @@ export class DinoManager {
 
   private spawnHitParticles(origin: THREE.Vector3, colorHex: number): void {
     const count = this.quality === 'high' ? 6 : this.quality === 'medium' ? 4 : 3;
-    const mat = new THREE.MeshStandardMaterial({
-      color: colorHex,
-      roughness: 0.8,
-      flatShading: true,
-    });
+    const mat = MaterialCache.getOrCreate(
+      `dino-hit-particle-${colorHex}`,
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: colorHex,
+          roughness: 0.8,
+          flatShading: true,
+        })
+    );
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.particleGeom, mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
       mesh.position.set(
         origin.x + (Math.random() - 0.5) * 0.8,
         origin.y + 0.85 + Math.random() * 0.5,
@@ -6861,7 +6894,6 @@ export class DinoManager {
     this.poops = [];
     for (const p of this.particles) {
       this.group.remove(p.mesh);
-      (p.mesh.material as THREE.Material).dispose();
     }
     this.particles = [];
     for (const pop of this.damagePopups) {

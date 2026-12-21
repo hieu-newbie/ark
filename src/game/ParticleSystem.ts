@@ -29,11 +29,13 @@ interface BurstParticle {
   b: number;
 }
 
-const MAX_AMBIENT = 160;
-const MAX_BURST = 160;
+const MAX_AMBIENT_PC = 150;
+const MAX_AMBIENT_MOBILE = 70;
+const MAX_BURST = 120;
 
 /**
  * Hệ thống Hạt Môi Trường & Tác Động InstancedMesh (GPU-friendly, 0 cấp phát rác bộ nhớ trong vòng lặp):
+ * - Giới hạn tối đa 150 hạt môi trường trên PC và 70 hạt trên Mobile để giữ mát máy & mượt FPS.
  * - Bụi nắng lấp lánh ban ngày & đom đóm phát sáng ban đêm (Rừng rậm / Bãi biển / Đầm lầy).
  * - Tuyết rơi bồng bềnh ở Vùng Tuyết.
  * - Tro tàn & tàn lửa hồng bay lên ở Sa mạc / Núi Lửa.
@@ -50,11 +52,14 @@ export class ParticleSystem {
 
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
+  private readonly maxAmbientPlatform: number;
   private quality: GraphicsQuality;
-  private activeAmbientCount = MAX_AMBIENT;
+  private activeAmbientCount: number;
 
-  constructor(quality: GraphicsQuality) {
+  constructor(quality: GraphicsQuality, isMobile = false) {
     this.quality = quality;
+    this.maxAmbientPlatform = isMobile ? MAX_AMBIENT_MOBILE : MAX_AMBIENT_PC;
+    this.activeAmbientCount = this.maxAmbientPlatform;
 
     // 1. InstancedMesh hạt môi trường (đom đóm, bụi nắng, tuyết rơi, tro tàn núi lửa)
     const ambGeom = new THREE.IcosahedronGeometry(0.11, 0);
@@ -66,12 +71,14 @@ export class ParticleSystem {
       blending: THREE.NormalBlending,
       toneMapped: false, // Cho phép tàn lửa & đom đóm phát sáng HDR nhẹ qua UnrealBloom
     });
-    this.ambientMesh = new THREE.InstancedMesh(ambGeom, ambMat, MAX_AMBIENT);
+    this.ambientMesh = new THREE.InstancedMesh(ambGeom, ambMat, this.maxAmbientPlatform);
     this.ambientMesh.frustumCulled = false;
+    this.ambientMesh.castShadow = false;
+    this.ambientMesh.receiveShadow = false;
 
-    for (let i = 0; i < MAX_AMBIENT; i++) {
+    for (let i = 0; i < this.maxAmbientPlatform; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = 3 + Math.random() * 36;
+      const r = 3 + Math.random() * 34;
       this.ambientData.push({
         offsetX: Math.cos(a) * r,
         offsetY: 0.8 + Math.random() * 14,
@@ -84,7 +91,7 @@ export class ParticleSystem {
     this.group.add(this.ambientMesh);
 
     // 2. InstancedMesh hạt tác động (bụi bước chân khủng long khổng lồ, bụi chạy, bọt nước khi bơi)
-    const burstGeom = new THREE.IcosahedronGeometry(0.22, 1);
+    const burstGeom = new THREE.IcosahedronGeometry(0.22, 0);
     const burstMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.92,
@@ -96,6 +103,8 @@ export class ParticleSystem {
     });
     this.burstMesh = new THREE.InstancedMesh(burstGeom, burstMat, MAX_BURST);
     this.burstMesh.frustumCulled = false;
+    this.burstMesh.castShadow = false;
+    this.burstMesh.receiveShadow = false;
     this.burstMesh.count = 0;
 
     for (let i = 0; i < MAX_BURST; i++) {
@@ -124,8 +133,8 @@ export class ParticleSystem {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    this.activeAmbientCount =
-      quality === 'high' ? MAX_AMBIENT : quality === 'medium' ? 85 : 28;
+    const mult = quality === 'high' ? 1.0 : quality === 'medium' ? 0.6 : 0.25;
+    this.activeAmbientCount = Math.max(12, Math.round(this.maxAmbientPlatform * mult));
     this.ambientMesh.count = this.activeAmbientCount;
   }
 

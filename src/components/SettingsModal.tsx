@@ -1,24 +1,25 @@
 import React, { useRef, useState } from 'react';
 import {
+  Activity,
   CheckCircle2,
   Download,
   Gamepad2,
+  Gauge,
   Home,
-  Layers,
   Monitor,
   Play,
   RotateCcw,
   Save,
   Sliders,
   Smartphone,
+  Snowflake,
   Sparkles,
   Upload,
   Users,
   X,
-  Zap,
 } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
-import { ControlMode, GraphicsQuality } from '../types/game';
+import { ControlMode, FpsLimitOption, GraphicsQuality } from '../types/game';
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -67,6 +68,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const setQuality = (quality: GraphicsQuality) => updateSettings({ quality });
   const setControlMode = (controlMode: ControlMode) => updateSettings({ controlMode });
+  const setFpsLimit = (fpsLimit: FpsLimitOption) => updateSettings({ fpsLimit });
+  const toggleShowFps = () => updateSettings({ showFps: !settings.showFps });
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -400,58 +403,122 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="space-y-3">
             <div className="rounded-2xl border border-white/10 bg-slate-950/65 p-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                Chất lượng đồ họa (3 mức tối ưu PC &amp; Mobile)
+                Chất lượng đồ họa &amp; Nhiệt độ máy
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setQuality('low')}
-                  className={`flex min-h-[52px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                  className={`flex min-h-[58px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
                     settings.quality === 'low'
-                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-200'
+                      ? 'border-sky-400/80 bg-sky-500/20 text-sky-100'
                       : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-extrabold">
-                    <Zap className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <span>Thấp</span>
+                    <Snowflake className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    <span>❄️ Mát máy</span>
                   </div>
                   <span className="text-[10px] text-slate-400 leading-tight">
-                    Tiết kiệm pin • Tắt bóng động, cỏ 45%
+                    Tắt bóng mềm (giữ Contact Shadow), tắt Bloom, tỉ lệ 1.0x, cỏ 40%
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setQuality('medium')}
-                  className={`flex min-h-[52px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                  className={`flex min-h-[58px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
                     settings.quality === 'medium'
-                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-200'
+                      ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-100'
                       : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-extrabold">
-                    <Layers className="w-3.5 h-3.5 text-teal-300 shrink-0" />
-                    <span>Trung bình</span>
+                    <Gauge className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    <span>⚖️ Cân bằng (Mặc định)</span>
                   </div>
                   <span className="text-[10px] text-slate-400 leading-tight">
-                    Mặc định Mobile • Bóng gần, sóng phản chiếu, cỏ 70%
+                    Bóng mềm giãn nhịp, bỏ qua EffectComposer, cỏ 60% • Mát &amp; Mượt
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setQuality('high')}
-                  className={`flex min-h-[52px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                  className={`flex min-h-[58px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
                     settings.quality === 'high'
-                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-200'
+                      ? 'border-amber-400/80 bg-amber-500/20 text-amber-100'
                       : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-extrabold">
-                    <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                    <span>Cao</span>
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>✨ Đẹp tối đa</span>
                   </div>
                   <span className="text-[10px] text-slate-400 leading-tight">
-                    Mặc định PC • Bóng 75m, Bloom, bọt sóng, cỏ 100%
+                    Bloom 0.5x độ phân giải, bóng 1024px, hạt 100%, cỏ 100%
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Giới hạn FPS & Hiển thị bộ đếm FPS */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-2xl border border-white/10 bg-slate-950/65 p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Giới hạn FPS (Chống nóng màn hình 120Hz+)
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFpsLimit(30)}
+                    className={`flex min-h-[44px] flex-col items-center justify-center rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                      settings.fpsLimit === 30
+                        ? 'border-sky-400/80 bg-sky-500/20 text-sky-100'
+                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <span>30 FPS</span>
+                    <span className="text-[10px] font-normal text-slate-400">Siêu mát / Tiết kiệm pin</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFpsLimit(60)}
+                    className={`flex min-h-[44px] flex-col items-center justify-center rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                      settings.fpsLimit === 60
+                        ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-100'
+                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <span>60 FPS (Mặc định)</span>
+                    <span className="text-[10px] font-normal text-slate-400">Mượt ổn định</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-slate-950/65 p-3 flex flex-col justify-between">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Bộ đếm hiệu năng trên màn hình
+                </p>
+                <button
+                  type="button"
+                  onClick={toggleShowFps}
+                  className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
+                    settings.showFps
+                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Activity className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span>Hiển thị FPS ở góc màn hình</span>
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
+                      settings.showFps
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-white/10 text-slate-400'
+                    }`}
+                  >
+                    {settings.showFps ? 'ĐANG BẬT' : 'ĐANG TẮT'}
                   </span>
                 </button>
               </div>

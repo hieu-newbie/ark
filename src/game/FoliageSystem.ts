@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GraphicsQuality } from '../types/game';
 import { getBiomeAt, getTerrainHeight as sampleTerrainHeight } from './BiomeSystem';
-import { getProceduralTextures } from './TextureGenerator';
+import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 
 /** Hàm băm tọa độ xác định giúp thảm thực vật cố định vị trí khi người chơi di chuyển trên map 800x800 */
 function hash2D(gx: number, gz: number, salt: number): number {
@@ -21,12 +21,13 @@ export interface FoliageInteractor {
 
 /**
  * Tiêm hiệu ứng gió thổi + rẽ cỏ/lá tự động (GPU Vertex Shader) cho InstancedMesh:
- * - Gốc cố định trên mặt đất (position.y ~ 0), ngọn đung đưa theo sóng gió.
+ * - Tự động ngắt hoàn toàn tính toán gió và rẽ cỏ ở khoảng cách xa hơn 40 đơn vị tính từ camera.
  * - Khi nhân vật hoặc khủng long lớn đi xuyên qua (uInteractors[6]), lá cỏ tự rẽ ngang & cúi xuống mượt mà!
  */
 function applyWindAndPartingShader(
   material: THREE.MeshStandardMaterial,
   windUniform: { value: number },
+  cameraPosUniform: { value: THREE.Vector3 },
   interactorsUniform: { value: THREE.Vector4[] },
   swayAmp: number,
   heightFactor: number,
@@ -36,6 +37,7 @@ function applyWindAndPartingShader(
   material.customProgramCacheKey = () => cacheKey;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
+    shader.uniforms.uCameraPos = cameraPosUniform;
     shader.uniforms.uInteractors = interactorsUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -43,6 +45,7 @@ function applyWindAndPartingShader(
         /* glsl */ `
         #include <common>
         uniform float uWindTime;
+        uniform vec3 uCameraPos;
         uniform vec4 uInteractors[${MAX_INTERACTORS}];
         `
       )
@@ -50,51 +53,57 @@ function applyWindAndPartingShader(
         '#include <begin_vertex>',
         /* glsl */ `
         #include <begin_vertex>
-        float windH = clamp(position.y * ${heightFactor.toFixed(3)}, 0.0, 1.35);
-        float windBend = windH * windH;
         #ifdef USE_INSTANCING
           vec3 instWorld = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         #else
           vec3 instWorld = vec3(0.0);
         #endif
-        float gust = sin(uWindTime * 1.9 + instWorld.x * 0.2 + instWorld.z * 0.14)
-                   + 0.42 * cos(uWindTime * 3.1 + instWorld.z * 0.28 - instWorld.x * 0.11);
-        vec3 bendOffsetW = vec3(
-          gust * ${swayAmp.toFixed(4)} * windBend,
-          -abs(gust) * ${(swayAmp * 0.16).toFixed(4)} * windBend,
-          gust * ${(swayAmp * 0.65).toFixed(4)} * windBend
-        );
+        vec2 camDiffXZ = instWorld.xz - uCameraPos.xz;
+        float camDistSq = dot(camDiffXZ, camDiffXZ);
+        // Tắt hoàn toàn hiệu ứng gió thổi & tương tác rẽ cỏ ở khoảng cách > 40 đơn vị từ camera
+        if (camDistSq < 1600.0) {
+          float windFade = 1.0 - smoothstep(1024.0, 1600.0, camDistSq);
+          float windH = clamp(position.y * ${heightFactor.toFixed(3)}, 0.0, 1.35);
+          float windBend = windH * windH * windFade;
+          float gust = sin(uWindTime * 1.9 + instWorld.x * 0.2 + instWorld.z * 0.14)
+                     + 0.42 * cos(uWindTime * 3.1 + instWorld.z * 0.28 - instWorld.x * 0.11);
+          vec3 bendOffsetW = vec3(
+            gust * ${swayAmp.toFixed(4)} * windBend,
+            -abs(gust) * ${(swayAmp * 0.16).toFixed(4)} * windBend,
+            gust * ${(swayAmp * 0.65).toFixed(4)} * windBend
+          );
 
-        // Hiệu ứng rẽ cỏ/dương xỉ khi nhân vật hoặc khủng long lớn đi qua
-        for (int idx = 0; idx < ${MAX_INTERACTORS}; idx++) {
-          vec4 actor = uInteractors[idx];
-          if (actor.w > 0.01) {
-            vec2 diffXZ = instWorld.xz - actor.xz;
-            float distSq = dot(diffXZ, diffXZ);
-            float rad = actor.w;
-            if (distSq < rad * rad && abs(instWorld.y - actor.y) < rad + 2.2) {
-              float d = sqrt(distSq) + 0.001;
-              float push = (1.0 - d / rad);
-              float pushEase = push * push * ${bendStrength.toFixed(3)} * windH;
-              vec2 pushDir = diffXZ / d;
-              bendOffsetW.x += pushDir.x * pushEase;
-              bendOffsetW.z += pushDir.y * pushEase;
-              bendOffsetW.y -= pushEase * 0.42;
+          // Hiệu ứng rẽ cỏ/dương xỉ khi nhân vật hoặc khủng long lớn đi qua
+          for (int idx = 0; idx < ${MAX_INTERACTORS}; idx++) {
+            vec4 actor = uInteractors[idx];
+            if (actor.w > 0.01) {
+              vec2 diffXZ = instWorld.xz - actor.xz;
+              float distSq = dot(diffXZ, diffXZ);
+              float rad = actor.w;
+              if (distSq < rad * rad && abs(instWorld.y - actor.y) < rad + 2.2) {
+                float d = sqrt(distSq) + 0.001;
+                float push = (1.0 - d / rad);
+                float pushEase = push * push * ${bendStrength.toFixed(3)} * windH;
+                vec2 pushDir = diffXZ / d;
+                bendOffsetW.x += pushDir.x * pushEase;
+                bendOffsetW.z += pushDir.y * pushEase;
+                bendOffsetW.y -= pushEase * 0.42;
+              }
             }
           }
-        }
 
-        // Chuyển đổi độ lệch từ không gian thế giới sang không gian local của instance
-        #ifdef USE_INSTANCING
-          mat3 invInstRot = mat3(
-            normalize(instanceMatrix[0].xyz),
-            normalize(instanceMatrix[1].xyz),
-            normalize(instanceMatrix[2].xyz)
-          );
-          transformed += transpose(invInstRot) * bendOffsetW;
-        #else
-          transformed += bendOffsetW;
-        #endif
+          // Chuyển đổi độ lệch từ không gian thế giới sang không gian local của instance
+          #ifdef USE_INSTANCING
+            mat3 invInstRot = mat3(
+              normalize(instanceMatrix[0].xyz),
+              normalize(instanceMatrix[1].xyz),
+              normalize(instanceMatrix[2].xyz)
+            );
+            transformed += transpose(invInstRot) * bendOffsetW;
+          #else
+            transformed += bendOffsetW;
+          #endif
+        }
         `
       );
   };
@@ -133,16 +142,17 @@ function createDenseGrassClumpGeometry(): THREE.BufferGeometry {
     const px = -sa;
     const pz = ca;
 
-    const rootOff = 0.05 + (i % 3) * 0.055;
-    const halfW = 0.072 + (i % 2) * 0.022;
-    const hScale = 0.78 + jitter * 0.58;
+    // Thu nhỏ cụm cỏ ~25% để giảm chồng lấp (Overdraw) fragment shader mà vẫn xanh mướt tự nhiên
+    const rootOff = 0.038 + (i % 3) * 0.042;
+    const halfW = 0.056 + (i % 2) * 0.016;
+    const hScale = (0.78 + jitter * 0.56) * 0.76;
     const mid1H = 0.24 * hScale;
     const mid2H = 0.48 * hScale;
     const tipH = 0.68 * hScale;
 
-    const lean1 = rootOff + 0.09 * hScale;
-    const lean2 = rootOff + 0.23 * hScale;
-    const leanTip = rootOff + 0.4 * hScale;
+    const lean1 = rootOff + 0.08 * hScale;
+    const lean2 = rootOff + 0.2 * hScale;
+    const leanTip = rootOff + 0.34 * hScale;
 
     const bL: [number, number, number] = [ca * rootOff + px * halfW, 0, sa * rootOff + pz * halfW];
     const bR: [number, number, number] = [ca * rootOff - px * halfW, 0, sa * rootOff - pz * halfW];
@@ -351,17 +361,19 @@ function createDryBranchGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-const MAX_GRASS_HIGH = 4800;
-const MAX_FERN_HIGH = 880;
-const MAX_FLOWER_HIGH = 420;
-const MAX_PEBBLE_HIGH = 340;
-const MAX_SHELL_HIGH = 160;
-const MAX_BRANCH_HIGH = 175;
+// Giảm ~50% mật độ thảm cỏ & chi tiết nhỏ để giảm mạnh Overdraw GPU (giữ mát máy & mượt 60 FPS)
+const MAX_GRASS_HIGH = 2400;
+const MAX_FERN_HIGH = 420;
+const MAX_FLOWER_HIGH = 210;
+const MAX_PEBBLE_HIGH = 170;
+const MAX_SHELL_HIGH = 85;
+const MAX_BRANCH_HIGH = 90;
 
 export class FoliageSystem {
   public readonly group = new THREE.Group();
 
   private readonly windUniform = { value: 0 };
+  private readonly cameraPosUniform = { value: new THREE.Vector3() };
   private readonly interactorsUniform: { value: THREE.Vector4[] } = {
     value: Array.from({ length: MAX_INTERACTORS }, () => new THREE.Vector4(0, -999, 0, 0)),
   };
@@ -391,126 +403,155 @@ export class FoliageSystem {
   private buildMeshes(): void {
     const tex = getProceduralTextures();
 
-    // 1. Thảm cỏ rậm (4.600 cụm Cao / 2.300 cụm Thấp) có màu gốc -> ngọn + xuyên sáng nhẹ + gió thổi shader
+    // 1. Thảm cỏ tối ưu Overdraw (dùng MaterialCache toàn cục, tắt castShadow, gió ngắt sau 40m)
     const grassGeom = createDenseGrassClumpGeometry();
-    const grassMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      map: tex.foliageDiffuse,
-      emissive: 0x1d3811,
-      emissiveIntensity: 0.22,
-      roughness: 0.9,
-      metalness: 0.0,
-      flatShading: true,
-      side: THREE.DoubleSide,
+    const grassMat = MaterialCache.getOrCreate('foliage-grass', () => {
+      const m = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        map: tex.foliageDiffuse,
+        emissive: 0x1d3811,
+        emissiveIntensity: 0.22,
+        roughness: 0.9,
+        metalness: 0.0,
+        flatShading: true,
+        side: THREE.DoubleSide,
+      });
+      applyWindAndPartingShader(
+        m,
+        this.windUniform,
+        this.cameraPosUniform,
+        this.interactorsUniform,
+        0.11,
+        1.85,
+        0.52,
+        'ark-grass-wind-part-v3'
+      );
+      return m;
     });
-    applyWindAndPartingShader(
-      grassMat,
-      this.windUniform,
-      this.interactorsUniform,
-      0.13,
-      1.55,
-      0.58,
-      'ark-grass-wind-part-v2'
-    );
     this.grassInstanced = new THREE.InstancedMesh(grassGeom, grassMat, MAX_GRASS_HIGH);
     this.grassInstanced.frustumCulled = false;
+    this.grassInstanced.castShadow = false;
     this.grassInstanced.receiveShadow = true;
     this.grassInstanced.count = 0;
 
-    // 2. Dương xỉ tiền sử tán xòe nhiều nhánh + gió thổi & rẽ lá shader
+    // 2. Dương xỉ tiền sử tán xòe + gió ngắt sau 40m (tắt castShadow để giảm tải shadowMap)
     const fernGeom = createPrehistoricFernGeometry();
-    const fernMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      map: tex.foliageDiffuse,
-      emissive: 0x183310,
-      emissiveIntensity: 0.2,
-      roughness: 0.88,
-      metalness: 0.0,
-      flatShading: true,
-      side: THREE.DoubleSide,
+    const fernMat = MaterialCache.getOrCreate('foliage-fern', () => {
+      const m = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        map: tex.foliageDiffuse,
+        emissive: 0x183310,
+        emissiveIntensity: 0.2,
+        roughness: 0.88,
+        metalness: 0.0,
+        flatShading: true,
+        side: THREE.DoubleSide,
+      });
+      applyWindAndPartingShader(
+        m,
+        this.windUniform,
+        this.cameraPosUniform,
+        this.interactorsUniform,
+        0.12,
+        1.35,
+        0.6,
+        'ark-fern-wind-part-v3'
+      );
+      return m;
     });
-    applyWindAndPartingShader(
-      fernMat,
-      this.windUniform,
-      this.interactorsUniform,
-      0.14,
-      1.35,
-      0.66,
-      'ark-fern-wind-part-v2'
-    );
     this.fernInstanced = new THREE.InstancedMesh(fernGeom, fernMat, MAX_FERN_HIGH);
     this.fernInstanced.frustumCulled = false;
-    this.fernInstanced.castShadow = true;
+    this.fernInstanced.castShadow = false;
     this.fernInstanced.receiveShadow = true;
     this.fernInstanced.count = 0;
 
-    // 3. Hoa dại nhiều màu có gió thổi & rẽ nhẹ khi bước qua
+    // 3. Hoa dại nhiều màu có gió thổi & rẽ nhẹ khi bước qua (ngắt sau 40m)
     const flowerGeom = createWildflowerGeometry();
-    const flowerMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.86,
-      metalness: 0.0,
-      flatShading: true,
-      side: THREE.DoubleSide,
+    const flowerMat = MaterialCache.getOrCreate('foliage-flower', () => {
+      const m = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.86,
+        metalness: 0.0,
+        flatShading: true,
+        side: THREE.DoubleSide,
+      });
+      applyWindAndPartingShader(
+        m,
+        this.windUniform,
+        this.cameraPosUniform,
+        this.interactorsUniform,
+        0.08,
+        2.2,
+        0.44,
+        'ark-flower-wind-part-v3'
+      );
+      return m;
     });
-    applyWindAndPartingShader(
-      flowerMat,
-      this.windUniform,
-      this.interactorsUniform,
-      0.09,
-      2.2,
-      0.48,
-      'ark-flower-wind-part-v2'
-    );
     this.flowerInstanced = new THREE.InstancedMesh(flowerGeom, flowerMat, MAX_FLOWER_HIGH);
     this.flowerInstanced.frustumCulled = false;
+    this.flowerInstanced.castShadow = false;
     this.flowerInstanced.count = 0;
 
-    // 4. Đá cuội nhỏ
-    const pebbleGeom = new THREE.DodecahedronGeometry(0.24, 0);
+    // 4. Đá cuội nhỏ (tắt castShadow, dùng MaterialCache)
+    const pebbleGeom = new THREE.DodecahedronGeometry(0.22, 0);
     pebbleGeom.scale(1.22, 0.5, 0.94);
-    const pebbleMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: tex.rockDiffuse,
-      bumpMap: tex.rockBump,
-      bumpScale: 0.18,
-      roughness: 0.94,
-      metalness: 0.0,
-      flatShading: true,
-    });
+    const pebbleMat = MaterialCache.getOrCreate(
+      'foliage-pebble',
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: tex.rockDiffuse,
+          bumpMap: tex.rockBump,
+          bumpScale: 0.18,
+          roughness: 0.94,
+          metalness: 0.0,
+          flatShading: true,
+        })
+    );
     this.pebbleInstanced = new THREE.InstancedMesh(pebbleGeom, pebbleMat, MAX_PEBBLE_HIGH);
     this.pebbleInstanced.frustumCulled = false;
+    this.pebbleInstanced.castShadow = false;
     this.pebbleInstanced.receiveShadow = true;
     this.pebbleInstanced.count = 0;
 
-    // 5. Vỏ sò ven biển
+    // 5. Vỏ sò ven biển (tắt castShadow, dùng MaterialCache)
     const shellGeom = createSeashellGeometry();
-    const shellMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.85,
-      metalness: 0.0,
-      flatShading: true,
-    });
+    const shellMat = MaterialCache.getOrCreate(
+      'foliage-shell',
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.85,
+          metalness: 0.0,
+          flatShading: true,
+        })
+    );
     this.shellInstanced = new THREE.InstancedMesh(shellGeom, shellMat, MAX_SHELL_HIGH);
     this.shellInstanced.frustumCulled = false;
+    this.shellInstanced.castShadow = false;
     this.shellInstanced.receiveShadow = true;
     this.shellInstanced.count = 0;
 
-    // 6. Nhánh cây khô mục trên nền rừng & bãi cát
+    // 6. Nhánh cây khô mục trên nền rừng & bãi cát (tắt castShadow, dùng MaterialCache)
     const branchGeom = createDryBranchGeometry();
-    const branchMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: tex.barkDiffuse,
-      bumpMap: tex.barkBump,
-      bumpScale: 0.2,
-      roughness: 0.95,
-      metalness: 0.0,
-      flatShading: true,
-    });
+    const branchMat = MaterialCache.getOrCreate(
+      'foliage-branch',
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: tex.barkDiffuse,
+          bumpMap: tex.barkBump,
+          bumpScale: 0.2,
+          roughness: 0.95,
+          metalness: 0.0,
+          flatShading: true,
+        })
+    );
     this.branchInstanced = new THREE.InstancedMesh(branchGeom, branchMat, MAX_BRANCH_HIGH);
     this.branchInstanced.frustumCulled = false;
+    this.branchInstanced.castShadow = false;
     this.branchInstanced.receiveShadow = true;
     this.branchInstanced.count = 0;
 
@@ -526,13 +567,17 @@ export class FoliageSystem {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    const isHigh = quality === 'high';
-    const shadowsOk = quality !== 'low' && (!this.isMobileDevice || isHigh);
+    const shadowsOk = quality !== 'low' && !this.isMobileDevice;
+    // Tắt hoàn toàn castShadow trên toàn bộ cỏ, dương xỉ, hoa dại & sỏi đá để tối ưu GPU
+    this.grassInstanced.castShadow = false;
     this.grassInstanced.receiveShadow = shadowsOk;
-    this.fernInstanced.castShadow = isHigh && !this.isMobileDevice;
+    this.fernInstanced.castShadow = false;
     this.fernInstanced.receiveShadow = shadowsOk;
+    this.pebbleInstanced.castShadow = false;
     this.pebbleInstanced.receiveShadow = shadowsOk;
+    this.shellInstanced.castShadow = false;
     this.shellInstanced.receiveShadow = shadowsOk;
+    this.branchInstanced.castShadow = false;
     this.branchInstanced.receiveShadow = shadowsOk;
 
     if (this.lastCenterX < 50000) {
@@ -556,9 +601,9 @@ export class FoliageSystem {
     this.lastCenterX = centerX;
     this.lastCenterZ = centerZ;
 
-    // 3 mức mật độ chuẩn: Thấp 45% • Trung bình 70% • Cao 100%
+    // 3 mức mật độ tối ưu nhiệt độ: Mát máy 40% • Cân bằng 60% • Đẹp tối đa 100%
     const densityMult =
-      this.quality === 'high' ? 1.0 : this.quality === 'medium' ? 0.7 : 0.45;
+      this.quality === 'high' ? 1.0 : this.quality === 'medium' ? 0.6 : 0.4;
     const maxGrass = Math.floor(MAX_GRASS_HIGH * densityMult);
     const maxFerns = Math.floor(MAX_FERN_HIGH * densityMult);
     const maxFlowers = Math.floor(MAX_FLOWER_HIGH * densityMult);
@@ -566,8 +611,16 @@ export class FoliageSystem {
     const maxShells = Math.floor(MAX_SHELL_HIGH * densityMult);
     const maxBranches = Math.floor(MAX_BRANCH_HIGH * densityMult);
 
-    const grassRadius = this.quality === 'high' ? 64 : this.quality === 'medium' ? 54 : 44;
-    const grassStep = this.quality === 'high' ? 1.54 : this.quality === 'medium' ? 1.66 : 1.82;
+    // Ẩn hoàn toàn cỏ & chi tiết nhỏ ngoài bán kính 65m (PC) / 45m (Mobile)
+    const maxAllowedRadius = this.isMobileDevice ? 45 : 65;
+    const grassRadius =
+      this.quality === 'high'
+        ? maxAllowedRadius
+        : this.quality === 'medium'
+        ? Math.min(maxAllowedRadius, this.isMobileDevice ? 42 : 56)
+        : Math.min(maxAllowedRadius, this.isMobileDevice ? 36 : 46);
+    const grassStep =
+      this.quality === 'high' ? 2.08 : this.quality === 'medium' ? 2.28 : 2.52;
     const radSq = grassRadius * grassRadius;
 
     const minGx = Math.floor((centerX - grassRadius) / grassStep);
@@ -611,42 +664,40 @@ export class FoliageSystem {
           Math.sin(wx * 0.13 + wz * 0.07) * Math.cos(wz * 0.14 - wx * 0.06) +
           Math.sin((wx - wz) * 0.06) * 0.42;
 
-        // 1. Cỏ rậm (mật độ cao, phủ đầy đồi cỏ, rừng rậm, đầm lầy và mọc thành từng đám tự nhiên trên cát)
+        // 1. Cỏ tối ưu Overdraw (giảm ~25% kích thước cụm để không xếp chồng dày đặc gây nghẽn fragment shader)
         if (grassCount < maxGrass) {
           let spawn = false;
-          let sXZ = 1.12 + hash2D(gx, gz, 6) * 0.88;
-          let sY = 0.85 + hash2D(gx, gz, 7) * 0.78;
+          let sXZ = (0.94 + hash2D(gx, gz, 6) * 0.62) * 0.85;
+          let sY = (0.82 + hash2D(gx, gz, 7) * 0.62) * 0.88;
 
           if (biome === 'jungle') {
-            spawn = roll < 0.96;
-            sXZ *= 1.24;
-            sY *= 1.22;
+            spawn = roll < 0.78;
+            sXZ *= 1.12;
+            sY *= 1.1;
             this.color.setHex(roll < 0.5 ? 0xe0f8ca : 0xcbf0b0);
           } else if (biome === 'beach') {
             if (wy >= 2.2) {
-              // Đồi cỏ xanh ngay sau bãi biển -> thảm cỏ rậm kín mặt đất
-              spawn = roll < 0.95;
-              sXZ *= 1.22;
-              sY *= 1.15;
+              spawn = roll < 0.76;
+              sXZ *= 1.1;
+              sY *= 1.06;
               this.color.setHex(roll < 0.5 ? 0xe2f6be : 0xedf4ad);
             } else if (wy >= 0.85) {
-              // Đồi cát ven biển: mọc gom thành các khóm cỏ biển tự nhiên, không xếp hàng đều
-              spawn = patch > 0.08 && roll < 0.86;
-              sXZ *= 1.15;
-              sY *= 0.95;
+              spawn = patch > 0.12 && roll < 0.68;
+              sXZ *= 1.04;
+              sY *= 0.92;
               this.color.setHex(roll < 0.45 ? 0xf5eba6 : 0xd4ec9f);
             }
           } else if (biome === 'swamp') {
-            spawn = roll < 0.92;
-            sY *= 1.52;
+            spawn = roll < 0.74;
+            sY *= 1.32;
             this.color.setHex(roll < 0.5 ? 0xc2dd94 : 0xb0ce84);
           } else if (biome === 'desert') {
-            spawn = patch > 0.22 && roll < 0.42;
-            sY *= 0.8;
+            spawn = patch > 0.24 && roll < 0.34;
+            sY *= 0.76;
             this.color.setHex(0xeed288);
           } else if (biome === 'snow' && wy < 16.5) {
-            spawn = patch > 0.1 && roll < 0.52;
-            sY *= 0.84;
+            spawn = patch > 0.14 && roll < 0.42;
+            sY *= 0.8;
             this.color.setHex(0xd2e6e4);
           }
 
@@ -814,11 +865,12 @@ export class FoliageSystem {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
-  public update(elapsed: number, focusPos: THREE.Vector3): void {
-    // Hiệu ứng gió thổi mượt trên GPU (0 CPU cost per instance!)
+  public update(elapsed: number, focusPos: THREE.Vector3, cameraPos?: THREE.Vector3): void {
+    // Hiệu ứng gió thổi mượt trên GPU (tự ngắt hoàn toàn ngoài bán kính 40m tính từ camera)
     this.windUniform.value = elapsed;
+    this.cameraPosUniform.value.copy(cameraPos ?? focusPos);
 
-    if (Math.hypot(focusPos.x - this.lastCenterX, focusPos.z - this.lastCenterZ) > 14) {
+    if (Math.hypot(focusPos.x - this.lastCenterX, focusPos.z - this.lastCenterZ) > 10) {
       this.rebuildAround(focusPos.x, focusPos.z);
     }
   }
@@ -834,7 +886,6 @@ export class FoliageSystem {
     ];
     for (const m of meshes) {
       m.geometry.dispose();
-      (m.material as THREE.Material).dispose();
     }
   }
 }

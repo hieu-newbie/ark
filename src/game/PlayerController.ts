@@ -24,6 +24,7 @@ import {
   PlayerAvatarRig,
 } from './PlayerModelBuilder';
 import { ProjectileManager } from './ProjectileManager';
+import { MaterialCache } from './TextureGenerator';
 import { createToolMesh, disposeObjectGroup, ToolMeshRig } from './ToolMeshFactory';
 import { TrapManager } from './TrapManager';
 import { World } from './World';
@@ -2079,15 +2080,21 @@ export class PlayerController {
             : biome === 'swamp'
             ? 0x6f7556
             : 0x9c8262;
-        const mat = new THREE.MeshStandardMaterial({
-          color: dustHex,
-          roughness: 0.96,
-          metalness: 0.0,
-          transparent: true,
-          opacity: 0.56,
-          depthWrite: false,
-        });
+        const mat = MaterialCache.getOrCreate(
+          `player-sprint-dust-${dustHex}`,
+          () =>
+            new THREE.MeshStandardMaterial({
+              color: dustHex,
+              roughness: 0.96,
+              metalness: 0.0,
+              transparent: true,
+              opacity: 0.44,
+              depthWrite: false,
+            })
+        );
         const puff = new THREE.Mesh(this.dustGeom, mat);
+        puff.castShadow = false;
+        puff.receiveShadow = false;
         const sideOff = this.dustFootSide * 0.22;
         puff.position.set(
           this.position.x + Math.cos(this.yaw) * sideOff + Math.sin(this.yaw) * 0.25,
@@ -2116,15 +2123,15 @@ export class PlayerController {
       p.life += dt;
       if (p.life >= p.maxLife) {
         this.dustGroup.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
         this.sprintDusts.splice(i, 1);
         continue;
       }
       const t = p.life / p.maxLife;
       p.mesh.position.addScaledVector(p.velocity, dt);
       p.velocity.multiplyScalar(0.95);
-      p.mesh.scale.setScalar(0.6 + t * 1.45);
-      (p.mesh.material as THREE.MeshStandardMaterial).opacity = (1 - t) * 0.52;
+      // Phồng lên nhanh rồi thu nhỏ biến mất mượt mà (không cần sửa opacity hay tạo Material mới)
+      const scaleCurve = Math.sin(t * Math.PI);
+      p.mesh.scale.setScalar(Math.max(0.02, 0.45 + scaleCurve * 1.15));
     }
   }
 
@@ -2133,7 +2140,6 @@ export class PlayerController {
     this.dustGeom.dispose();
     for (const p of this.sprintDusts) {
       this.dustGroup.remove(p.mesh);
-      (p.mesh.material as THREE.Material).dispose();
     }
     this.sprintDusts = [];
     if (this.shoulderPetMesh) {

@@ -1,4 +1,5 @@
 import { BiomeId } from '../types/game';
+export { MaterialCache, TextureCache } from './TextureGenerator';
 
 export const DEFAULT_WORLD_SEED = 20260418;
 export const WATER_LEVEL = 0;

@@ -6,6 +6,7 @@ import {
   DinoVariant,
   EquippedArmorState,
   FollowDistanceMode,
+  FpsLimitOption,
   GameMultipliers,
   GameSettings,
   InventoryItem,
@@ -22,8 +23,59 @@ import { DEFAULT_WORLD_SEED } from './WorldGenerator';
 
 export const SAVE_STORAGE_KEY = 'ark_pocket_3d_save_v1';
 export const CAMERA_SENSITIVITY_STORAGE_KEY = 'ark_pocket_3d_camera_sensitivity';
+export const FPS_LIMIT_STORAGE_KEY = 'ark_pocket_3d_fps_limit';
+export const SHOW_FPS_STORAGE_KEY = 'ark_pocket_3d_show_fps';
 export const CURRENT_SAVE_VERSION = 1;
 export const DEFAULT_CAMERA_SENSITIVITY = 1.0;
+export const DEFAULT_FPS_LIMIT: FpsLimitOption = 60;
+
+export function sanitizeFpsLimit(raw: unknown): FpsLimitOption {
+  return raw === 30 ? 30 : 60;
+}
+
+export function loadFpsLimit(): FpsLimitOption {
+  if (typeof window === 'undefined') return DEFAULT_FPS_LIMIT;
+  try {
+    const raw = window.localStorage.getItem(FPS_LIMIT_STORAGE_KEY);
+    if (raw === '30') return 30;
+    return DEFAULT_FPS_LIMIT;
+  } catch {
+    return DEFAULT_FPS_LIMIT;
+  }
+}
+
+export function saveFpsLimit(value: FpsLimitOption): FpsLimitOption {
+  const safe = sanitizeFpsLimit(value);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(FPS_LIMIT_STORAGE_KEY, String(safe));
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }
+  return safe;
+}
+
+export function loadShowFps(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SHOW_FPS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveShowFps(value: boolean): boolean {
+  const safe = Boolean(value);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SHOW_FPS_STORAGE_KEY, safe ? '1' : '0');
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }
+  return safe;
+}
 
 export function clampCameraSensitivity(raw: unknown): number {
   const n = typeof raw === 'number' && Number.isFinite(raw) ? raw : DEFAULT_CAMERA_SENSITIVITY;
@@ -280,11 +332,17 @@ export function validateSaveData(
   const quality =
     rawSettings.quality === 'low' || rawSettings.quality === 'medium' || rawSettings.quality === 'high'
       ? rawSettings.quality
-      : 'high';
+      : 'medium';
   const controlMode =
     rawSettings.controlMode === 'pc' || rawSettings.controlMode === 'mobile'
       ? rawSettings.controlMode
       : 'auto';
+  const fpsLimit: FpsLimitOption =
+    rawSettings.fpsLimit === 30 || rawSettings.fpsLimit === 60
+      ? rawSettings.fpsLimit
+      : loadFpsLimit();
+  const showFps =
+    typeof rawSettings.showFps === 'boolean' ? rawSettings.showFps : loadShowFps();
 
   const items = sanitizeItems(p.items);
   const rawHotbar = Array.isArray(p.hotbar) ? p.hotbar : [];
@@ -318,6 +376,8 @@ export function validateSaveData(
         typeof rawSettings.cameraSensitivity === 'number'
           ? clampCameraSensitivity(rawSettings.cameraSensitivity)
           : loadCameraSensitivity(),
+      fpsLimit,
+      showFps,
       multipliers: clampMultipliers(rawSettings.multipliers),
     },
     player: {

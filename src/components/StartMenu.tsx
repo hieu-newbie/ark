@@ -3,19 +3,19 @@ import {
   AlertTriangle,
   Compass,
   Gamepad2,
-  Layers,
+  Gauge,
   Monitor,
   Play,
   RotateCcw,
   Save,
   Smartphone,
+  Snowflake,
   Sparkles,
   Users,
-  Zap,
 } from 'lucide-react';
 import { getSaveSummary } from '../game/SaveManager';
 import { useGameStore } from '../store/gameStore';
-import { ControlMode, GraphicsQuality } from '../types/game';
+import { ControlMode, FpsLimitOption, GraphicsQuality } from '../types/game';
 
 interface StartMenuProps {
   onContinue: () => void;
@@ -39,6 +39,7 @@ export const StartMenu: React.FC<StartMenuProps> = ({
 
   const setQuality = (quality: GraphicsQuality) => updateSettings({ quality });
   const setControlMode = (controlMode: ControlMode) => updateSettings({ controlMode });
+  const setFpsLimit = (fpsLimit: FpsLimitOption) => updateSettings({ fpsLimit });
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/55 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
@@ -123,7 +124,7 @@ export const StartMenu: React.FC<StartMenuProps> = ({
           {/* Chọn chất lượng đồ họa */}
           <div className="rounded-2xl border border-white/10 bg-slate-950/55 p-3.5">
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-              Mức đồ họa
+              Mức đồ họa &amp; Nhiệt độ máy
             </p>
             <div className="grid grid-cols-1 gap-1.5">
               <button
@@ -131,15 +132,15 @@ export const StartMenu: React.FC<StartMenuProps> = ({
                 onClick={() => setQuality('low')}
                 className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left text-xs font-medium transition cursor-pointer ${
                   settings.quality === 'low'
-                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                    ? 'border-sky-400/75 bg-sky-500/20 text-sky-100'
                     : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                 }`}
               >
-                <Zap className="w-4 h-4 shrink-0 text-amber-300" />
+                <Snowflake className="w-4 h-4 shrink-0 text-sky-300" />
                 <div>
-                  <div className="font-bold">Thấp (Tiết kiệm pin / Mobile yếu)</div>
+                  <div className="font-bold">❄️ Mát máy (30/60 FPS)</div>
                   <div className="text-[10px] text-slate-400">
-                    Tắt bóng động, giữ Contact Shadow, cỏ 45%
+                    Tắt bóng mềm (giữ Contact Shadow), tắt Bloom, tỉ lệ 1.0x, cỏ 40%
                   </div>
                 </div>
               </button>
@@ -149,15 +150,15 @@ export const StartMenu: React.FC<StartMenuProps> = ({
                 onClick={() => setQuality('medium')}
                 className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left text-xs font-medium transition cursor-pointer ${
                   settings.quality === 'medium'
-                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                    ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
                     : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                 }`}
               >
-                <Layers className="w-4 h-4 shrink-0 text-teal-300" />
+                <Gauge className="w-4 h-4 shrink-0 text-emerald-300" />
                 <div>
-                  <div className="font-bold">Trung bình (Mặc định Mobile)</div>
+                  <div className="font-bold">⚖️ Cân bằng (Mặc định - 60 FPS)</div>
                   <div className="text-[10px] text-slate-400">
-                    Bóng mềm tầm gần, sóng phản chiếu, cỏ 70%
+                    Bóng mềm giãn nhịp, bỏ qua EffectComposer, cỏ 60%
                   </div>
                 </div>
               </button>
@@ -167,56 +168,85 @@ export const StartMenu: React.FC<StartMenuProps> = ({
                 onClick={() => setQuality('high')}
                 className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left text-xs font-medium transition cursor-pointer ${
                   settings.quality === 'high'
-                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                    ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
                     : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                 }`}
               >
-                <Sparkles className="w-4 h-4 shrink-0 text-sky-300" />
+                <Sparkles className="w-4 h-4 shrink-0 text-amber-300" />
                 <div>
-                  <div className="font-bold">Cao (Mặc định PC • Điện ảnh)</div>
+                  <div className="font-bold">✨ Đẹp tối đa</div>
                   <div className="text-[10px] text-slate-400">
-                    Bóng 75m, Bloom, bọt sóng bờ biển, cỏ 100%
+                    Bloom 0.5x độ phân giải, bóng mềm toàn cảnh, hạt 100%
                   </div>
                 </div>
               </button>
             </div>
           </div>
 
-          {/* Chọn chế độ điều khiển */}
-          <div className="rounded-2xl border border-white/10 bg-slate-950/55 p-3.5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-              Thiết bị điều khiển
-            </p>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'auto', label: 'Tự động', icon: Gamepad2 },
-                  { id: 'pc', label: 'PC', icon: Monitor },
-                  { id: 'mobile', label: 'Mobile', icon: Smartphone },
-                ] as const
-              ).map((opt) => {
-                const Icon = opt.icon;
-                const active = settings.controlMode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setControlMode(opt.id)}
-                    className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-medium transition cursor-pointer ${
-                      active
-                        ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
-                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
+          {/* Chọn chế độ điều khiển & Giới hạn FPS */}
+          <div className="rounded-2xl border border-white/10 bg-slate-950/55 p-3.5 flex flex-col justify-between gap-2.5">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                Thiết bị điều khiển
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'auto', label: 'Tự động', icon: Gamepad2 },
+                    { id: 'pc', label: 'PC', icon: Monitor },
+                    { id: 'mobile', label: 'Mobile', icon: Smartphone },
+                  ] as const
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = settings.controlMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setControlMode(opt.id)}
+                      className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-xs font-medium transition cursor-pointer ${
+                        active
+                          ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <p className="mt-2.5 text-[11px] text-slate-400 leading-relaxed">
-              Chọn <strong className="text-slate-200">Mobile</strong> để bật Joystick &amp; nút cảm ứng ngay cả trên PC nếu muốn thử nghiệm.
-            </p>
+
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                Giới hạn FPS (Chống nóng máy)
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setFpsLimit(30)}
+                  className={`min-h-[44px] rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    settings.fpsLimit === 30
+                      ? 'border-sky-400/75 bg-sky-500/20 text-sky-100'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  30 FPS (Siêu mát)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFpsLimit(60)}
+                  className={`min-h-[44px] rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    settings.fpsLimit === 60
+                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  60 FPS (Mặc định)
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 

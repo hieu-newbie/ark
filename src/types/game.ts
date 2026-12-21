@@ -1,5 +1,7 @@
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
+export type FpsLimitOption = 30 | 60;
+
 export type ControlMode = 'auto' | 'pc' | 'mobile';
 
 export type CameraMode = 'first' | 'third';
@@ -534,6 +536,8 @@ export interface GameSettings {
   quality: GraphicsQuality;
   controlMode: ControlMode;
   cameraSensitivity: number; // 0.3..2.0 (lưu vào localStorage)
+  fpsLimit: FpsLimitOption; // 30 hoặc 60 FPS (giới hạn tần số quét chống nóng máy)
+  showFps: boolean; // Bật/tắt bộ đếm FPS gọn ở góc màn hình
   multipliers: GameMultipliers;
 }
 

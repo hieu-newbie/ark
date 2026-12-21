@@ -56,7 +56,12 @@ import {
   clampMultipliers,
   DEFAULT_MULTIPLIERS,
   loadCameraSensitivity,
+  loadFpsLimit,
+  loadShowFps,
+  sanitizeFpsLimit,
   saveCameraSensitivity,
+  saveFpsLimit,
+  saveShowFps,
 } from '../game/SaveManager';
 import { getSavedPlayerName } from '../network/MultiplayerManager';
 import { DEFAULT_WORLD_SEED } from '../game/WorldGenerator';
@@ -112,9 +117,8 @@ function makeToast(
 }
 
 function detectInitialQuality(): 'low' | 'medium' | 'high' {
-  if (typeof window === 'undefined') return 'high';
-  const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  return isTouch ? 'medium' : 'high';
+  // Mặc định chế độ Cân bằng (Mát máy & Mượt 60 FPS) cho cả Laptop lẫn Điện thoại
+  return 'medium';
 }
 
 function applyXpGain(
@@ -290,12 +294,14 @@ interface GameStoreState {
   isSprinting: boolean;
   isDead: boolean;
   respawnNonce: number;
+  currentFps: number;
   targetHint: TargetHint | null;
   toasts: PickupToast[];
 
   // Điều hướng, cài đặt & Multiplier
   startGame: () => void;
   returnToMenu: () => void;
+  setCurrentFps: (fps: number) => void;
   updateSettings: (partial: Partial<GameSettings>) => void;
   updateMultipliers: (partial: Partial<GameMultipliers>) => void;
   resetMultipliers: () => void;
@@ -425,6 +431,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     quality: detectInitialQuality(),
     controlMode: 'auto',
     cameraSensitivity: loadCameraSensitivity(),
+    fpsLimit: loadFpsLimit(),
+    showFps: loadShowFps(),
     multipliers: { ...DEFAULT_MULTIPLIERS },
   },
   stats: { ...INITIAL_STATS },
@@ -506,6 +514,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   isSprinting: false,
   isDead: false,
   respawnNonce: 0,
+  currentFps: 60,
   targetHint: null,
   toasts: [],
 
@@ -586,17 +595,33 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   clearChatMessages: () => set({ chatMessages: [] }),
 
+  setCurrentFps: (fps) => {
+    if (get().currentFps !== fps) {
+      set({ currentFps: fps });
+    }
+  },
+
   updateSettings: (partial) =>
     set((state) => {
       const nextSensitivity =
         typeof partial.cameraSensitivity === 'number'
           ? saveCameraSensitivity(partial.cameraSensitivity)
           : state.settings.cameraSensitivity;
+      const nextFpsLimit =
+        partial.fpsLimit !== undefined
+          ? saveFpsLimit(partial.fpsLimit)
+          : state.settings.fpsLimit;
+      const nextShowFps =
+        typeof partial.showFps === 'boolean'
+          ? saveShowFps(partial.showFps)
+          : state.settings.showFps;
       return {
         settings: {
           ...state.settings,
           ...partial,
           cameraSensitivity: clampCameraSensitivity(nextSensitivity),
+          fpsLimit: sanitizeFpsLimit(nextFpsLimit),
+          showFps: nextShowFps,
           multipliers: partial.multipliers
             ? clampMultipliers(partial.multipliers)
             : state.settings.multipliers,
@@ -819,12 +844,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       typeof save.settings.cameraSensitivity === 'number'
         ? saveCameraSensitivity(save.settings.cameraSensitivity)
         : loadCameraSensitivity();
+    const restoredFpsLimit =
+      save.settings.fpsLimit === 30 || save.settings.fpsLimit === 60
+        ? saveFpsLimit(save.settings.fpsLimit)
+        : loadFpsLimit();
+    const restoredShowFps =
+      typeof save.settings.showFps === 'boolean'
+        ? saveShowFps(save.settings.showFps)
+        : loadShowFps();
 
     set({
       settings: {
         quality: save.settings.quality,
         controlMode: save.settings.controlMode,
         cameraSensitivity: clampCameraSensitivity(restoredSens),
+        fpsLimit: restoredFpsLimit,
+        showFps: restoredShowFps,
         multipliers: clampMultipliers(save.settings.multipliers),
       },
       stats: { ...save.player.stats },

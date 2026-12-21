@@ -7,7 +7,7 @@ import {
   getTerrainHeight,
   getTerrainSlopeAngles,
 } from './BiomeSystem';
-import { getProceduralTextures } from './TextureGenerator';
+import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 import { getWorldSeed } from './WorldGenerator';
 import type { WorldResourceNode } from './World';
 
@@ -150,17 +150,21 @@ export class ChunkManager {
 
     this.seaRockGeom = new THREE.DodecahedronGeometry(1.0, 0);
 
-    // Đĩa bóng tiếp xúc (Contact Shadow) dùng chung cho mọi gốc cây rừng nền (bám sát độ dốc mặt đất)
+    // Đĩa bóng tiếp xúc (Contact Shadow) dùng chung qua MaterialCache cho mọi gốc cây rừng nền
     this.contactShadowGeom = new THREE.PlaneGeometry(1, 1);
     this.contactShadowGeom.rotateX(-Math.PI / 2);
-    this.contactShadowMat = new THREE.MeshBasicMaterial({
-      map: getProceduralTextures().blobShadow,
-      transparent: true,
-      opacity: 0.62,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
+    this.contactShadowMat = MaterialCache.getOrCreate(
+      'chunk-contact-shadow',
+      () =>
+        new THREE.MeshBasicMaterial({
+          map: getProceduralTextures().blobShadow,
+          transparent: true,
+          opacity: 0.62,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        })
+    );
   }
 
   private applyCanopyVerticalGradient(geom: THREE.BufferGeometry): void {
@@ -312,7 +316,8 @@ export class ChunkManager {
       for (const node of chunk.resources) {
         node.group.traverse((obj) => {
           if (obj instanceof THREE.Mesh && !obj.userData.isContactShadow) {
-            obj.castShadow = enableShadows && node.kind !== 'fish';
+            // Chỉ Cây lớn đổ bóng thực thời — tắt castShadow trên đá nhỏ, bụi quả, đàn cá (giữ Contact Shadow)
+            obj.castShadow = enableShadows && node.kind === 'tree';
             obj.receiveShadow = enableShadows;
           }
         });
@@ -471,7 +476,8 @@ export class ChunkManager {
     const applyShadow = (node: WorldResourceNode) => {
       node.group.traverse((obj) => {
         if (obj instanceof THREE.Mesh && !obj.userData.isContactShadow) {
-          obj.castShadow = enableShadows && node.kind !== 'fish';
+          // Chỉ Cây lớn đổ bóng thực thời — tắt castShadow trên đá, quặng, bụi quả, cá (giữ Contact Shadow)
+          obj.castShadow = enableShadows && node.kind === 'tree';
           obj.receiveShadow = enableShadows;
         }
       });
@@ -917,6 +923,5 @@ export class ChunkManager {
     this.bgSwampCanopyGeom.dispose();
     this.seaRockGeom.dispose();
     this.contactShadowGeom.dispose();
-    this.contactShadowMat.dispose();
   }
 }

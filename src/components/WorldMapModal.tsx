@@ -112,6 +112,8 @@ interface MinimapProps {
 
 export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastDrawMsRef = useRef<number>(0);
+  const pendingDrawTimerRef = useRef<number | null>(null);
   const terrainBufRef = useRef<{
     canvas: HTMLCanvasElement | null;
     centerX: number;
@@ -133,165 +135,192 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
   const worldSeed = useGameStore((s) => s.worldSeed);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const drawMinimap = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const cache = terrainBufRef.current;
-    if (!cache.canvas) {
-      cache.canvas = document.createElement('canvas');
-    }
+      lastDrawMsRef.current = performance.now();
 
-    // Chỉ vẽ lại vùng đệm địa hình vô hạn khi di chuyển > 48m hoặc đổi World Seed -> cực nhẹ CPU!
-    const needRebuild =
-      cache.seed !== worldSeed ||
-      !Number.isFinite(cache.centerX) ||
-      Math.hypot(playerPos.x - cache.centerX, playerPos.z - cache.centerZ) > MINIMAP_REBUILD_DIST;
-
-    if (needRebuild) {
-      cache.centerX = playerPos.x;
-      cache.centerZ = playerPos.z;
-      cache.seed = worldSeed;
-      renderTerrainRegionToCanvas(
-        cache.canvas,
-        cache.centerX,
-        cache.centerZ,
-        MINIMAP_BUF_SPAN,
-        MINIMAP_BUF_RES
-      );
-    }
-
-    const size = canvas.width;
-    const half = size / 2;
-
-    ctx.clearRect(0, 0, size, size);
-    ctx.save();
-
-    // Cắt khung tròn radar
-    ctx.beginPath();
-    ctx.arc(half, half, half, 0, Math.PI * 2);
-    ctx.clip();
-
-    ctx.fillStyle = '#0c3f68';
-    ctx.fillRect(0, 0, size, size);
-
-    // Cắt chính xác cửa sổ 380x380 quanh playerPos từ vùng đệm 520x520
-    const pxPerWorld = MINIMAP_BUF_RES / MINIMAP_BUF_SPAN;
-    const srcSize = MINIMAP_VIEW_SPAN * pxPerWorld;
-    const offsetX = (playerPos.x - cache.centerX) * pxPerWorld;
-    const offsetZ = (playerPos.z - cache.centerZ) * pxPerWorld;
-    const srcX = (MINIMAP_BUF_RES - srcSize) * 0.5 + offsetX;
-    const srcY = (MINIMAP_BUF_RES - srcSize) * 0.5 + offsetZ;
-
-    ctx.drawImage(cache.canvas, srcX, srcY, srcSize, srcSize, 0, 0, size, size);
-
-    const scale = size / MINIMAP_VIEW_SPAN;
-    const pulsePhase = (Date.now() % 1000) / 1000;
-
-    // Chấm xanh lá cho các thú đã thuần hóa (ghim viền nhấp nháy nếu đang Ping ở đảo xa!)
-    for (const dino of tamedMarkers) {
-      const dx = (dino.x - playerPos.x) * scale;
-      const dz = (dino.z - playerPos.z) * scale;
-      let px = half + dx;
-      let py = half + dz;
-      const distPx = Math.hypot(dx, dz);
-      if (distPx > half - 5) {
-        if (!dino.isPinged) continue;
-        px = half + (dx / distPx) * (half - 7);
-        py = half + (dz / distPx) * (half - 7);
+      const cache = terrainBufRef.current;
+      if (!cache.canvas) {
+        cache.canvas = document.createElement('canvas');
       }
 
-      if (dino.isPinged) {
+      // Chỉ vẽ lại vùng đệm địa hình vô hạn khi di chuyển > 48m hoặc đổi World Seed -> cực nhẹ CPU!
+      const needRebuild =
+        cache.seed !== worldSeed ||
+        !Number.isFinite(cache.centerX) ||
+        Math.hypot(playerPos.x - cache.centerX, playerPos.z - cache.centerZ) > MINIMAP_REBUILD_DIST;
+
+      if (needRebuild) {
+        cache.centerX = playerPos.x;
+        cache.centerZ = playerPos.z;
+        cache.seed = worldSeed;
+        renderTerrainRegionToCanvas(
+          cache.canvas,
+          cache.centerX,
+          cache.centerZ,
+          MINIMAP_BUF_SPAN,
+          MINIMAP_BUF_RES
+        );
+      }
+
+      const size = canvas.width;
+      const half = size / 2;
+
+      ctx.clearRect(0, 0, size, size);
+      ctx.save();
+
+      // Cắt khung tròn radar
+      ctx.beginPath();
+      ctx.arc(half, half, half, 0, Math.PI * 2);
+      ctx.clip();
+
+      ctx.fillStyle = '#0c3f68';
+      ctx.fillRect(0, 0, size, size);
+
+      // Cắt chính xác cửa sổ 380x380 quanh playerPos từ vùng đệm 520x520
+      const pxPerWorld = MINIMAP_BUF_RES / MINIMAP_BUF_SPAN;
+      const srcSize = MINIMAP_VIEW_SPAN * pxPerWorld;
+      const offsetX = (playerPos.x - cache.centerX) * pxPerWorld;
+      const offsetZ = (playerPos.z - cache.centerZ) * pxPerWorld;
+      const srcX = (MINIMAP_BUF_RES - srcSize) * 0.5 + offsetX;
+      const srcY = (MINIMAP_BUF_RES - srcSize) * 0.5 + offsetZ;
+
+      ctx.drawImage(cache.canvas, srcX, srcY, srcSize, srcSize, 0, 0, size, size);
+
+      const scale = size / MINIMAP_VIEW_SPAN;
+      const pulsePhase = (Date.now() % 1000) / 1000;
+
+      // Chấm xanh lá cho các thú đã thuần hóa (ghim viền nhấp nháy nếu đang Ping ở đảo xa!)
+      for (const dino of tamedMarkers) {
+        const dx = (dino.x - playerPos.x) * scale;
+        const dz = (dino.z - playerPos.z) * scale;
+        let px = half + dx;
+        let py = half + dz;
+        const distPx = Math.hypot(dx, dz);
+        if (distPx > half - 5) {
+          if (!dino.isPinged) continue;
+          px = half + (dx / distPx) * (half - 7);
+          py = half + (dz / distPx) * (half - 7);
+        }
+
+        if (dino.isPinged) {
+          ctx.beginPath();
+          ctx.arc(px, py, 5 + pulsePhase * 9, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(110, 231, 183, ${(1 - pulsePhase).toFixed(2)})`;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        }
+
         ctx.beginPath();
-        ctx.arc(px, py, 5 + pulsePhase * 9, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(110, 231, 183, ${(1 - pulsePhase).toFixed(2)})`;
-        ctx.lineWidth = 2.2;
+        ctx.arc(px, py, dino.isPinged ? 4.6 : 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = dino.isPinged ? '#6ee7b7' : '#34d399';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#064e3b';
         ctx.stroke();
       }
 
-      ctx.beginPath();
-      ctx.arc(px, py, dino.isPinged ? 4.6 : 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = dino.isPinged ? '#6ee7b7' : '#34d399';
-      ctx.fill();
-      ctx.lineWidth = 1.4;
-      ctx.strokeStyle = '#064e3b';
-      ctx.stroke();
-    }
+      // Dấu mốc Điểm hồi sinh Giường / Túi ngủ trên Minimap
+      for (const bed of bedMarkers) {
+        const dx = (bed.x - playerPos.x) * scale;
+        const dz = (bed.z - playerPos.z) * scale;
+        const px = half + dx;
+        const py = half + dz;
+        if (Math.hypot(dx, dz) > half - 5) continue;
 
-    // Dấu mốc Điểm hồi sinh Giường / Túi ngủ trên Minimap
-    for (const bed of bedMarkers) {
-      const dx = (bed.x - playerPos.x) * scale;
-      const dz = (bed.z - playerPos.z) * scale;
-      const px = half + dx;
-      const py = half + dz;
-      if (Math.hypot(dx, dz) > half - 5) continue;
-
-      ctx.fillStyle = '#38bdf8';
-      ctx.strokeStyle = '#082f49';
-      ctx.lineWidth = 1.4;
-      ctx.fillRect(px - 3.5, py - 3.5, 7, 7);
-      ctx.strokeRect(px - 3.5, py - 3.5, 7, 7);
-    }
-
-    // Dấu mốc Thuyền (Bè Gỗ / Thuyền Máy) dạng hình thoi màu xanh ngọc
-    for (const boat of boatMarkers) {
-      const dx = (boat.x - playerPos.x) * scale;
-      const dz = (boat.z - playerPos.z) * scale;
-      const px = half + dx;
-      const py = half + dz;
-      if (Math.hypot(dx, dz) > half - 5) continue;
-
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = boat.kind === 'motorboat' ? '#22d3ee' : '#f59e0b';
-      ctx.strokeStyle = boat.isMounted ? '#ffffff' : '#083344';
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(-3.5, -3.5, 7, 7);
-      ctx.strokeRect(-3.5, -3.5, 7, 7);
-      ctx.restore();
-    }
-
-    // Đồng đội Co-op: chấm xanh dương nổi bật (ghim viền nếu đồng đội ở quần đảo xa)
-    for (const mate of remotePlayers) {
-      const dx = (mate.x - playerPos.x) * scale;
-      const dz = (mate.z - playerPos.z) * scale;
-      const distPx = Math.hypot(dx, dz);
-      let px = half + dx;
-      let py = half + dz;
-      if (distPx > half - 6) {
-        px = half + (dx / distPx) * (half - 6.5);
-        py = half + (dz / distPx) * (half - 6.5);
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = '#082f49';
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(px - 3.5, py - 3.5, 7, 7);
+        ctx.strokeRect(px - 3.5, py - 3.5, 7, 7);
       }
 
+      // Dấu mốc Thuyền (Bè Gỗ / Thuyền Máy) dạng hình thoi màu xanh ngọc
+      for (const boat of boatMarkers) {
+        const dx = (boat.x - playerPos.x) * scale;
+        const dz = (boat.z - playerPos.z) * scale;
+        const px = half + dx;
+        const py = half + dz;
+        if (Math.hypot(dx, dz) > half - 5) continue;
+
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = boat.kind === 'motorboat' ? '#22d3ee' : '#f59e0b';
+        ctx.strokeStyle = boat.isMounted ? '#ffffff' : '#083344';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(-3.5, -3.5, 7, 7);
+        ctx.strokeRect(-3.5, -3.5, 7, 7);
+        ctx.restore();
+      }
+
+      // Đồng đội Co-op: chấm xanh dương nổi bật (ghim viền nếu đồng đội ở quần đảo xa)
+      for (const mate of remotePlayers) {
+        const dx = (mate.x - playerPos.x) * scale;
+        const dz = (mate.z - playerPos.z) * scale;
+        const distPx = Math.hypot(dx, dz);
+        let px = half + dx;
+        let py = half + dz;
+        if (distPx > half - 6) {
+          px = half + (dx / distPx) * (half - 6.5);
+          py = half + (dz / distPx) * (half - 6.5);
+        }
+
+        ctx.beginPath();
+        ctx.arc(px, py, 4.4, 0, Math.PI * 2);
+        ctx.fillStyle = '#3b82f6';
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = '#eff6ff';
+        ctx.stroke();
+      }
+
+      // Mũi tên chỉ hướng nhìn của người chơi (yaw = 0 nhìn lên Bắc / -Z)
+      ctx.save();
+      ctx.translate(half, half);
+      ctx.rotate(-playerPos.yaw);
       ctx.beginPath();
-      ctx.arc(px, py, 4.4, 0, Math.PI * 2);
-      ctx.fillStyle = '#3b82f6';
+      ctx.moveTo(0, -7);
+      ctx.lineTo(5, 5.5);
+      ctx.lineTo(0, 2.5);
+      ctx.lineTo(-5, 5.5);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
       ctx.fill();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = '#eff6ff';
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#0f172a';
       ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+    };
+
+    // Giảm tần suất vẽ lại Canvas Minimap xuống tối đa 10 lần/giây (mỗi 100ms)
+    const now = performance.now();
+    const elapsedSinceDraw = now - lastDrawMsRef.current;
+    if (pendingDrawTimerRef.current !== null) {
+      window.clearTimeout(pendingDrawTimerRef.current);
+      pendingDrawTimerRef.current = null;
+    }
+    if (elapsedSinceDraw >= 100 || lastDrawMsRef.current === 0) {
+      drawMinimap();
+    } else {
+      pendingDrawTimerRef.current = window.setTimeout(() => {
+        pendingDrawTimerRef.current = null;
+        drawMinimap();
+      }, 100 - elapsedSinceDraw);
     }
 
-    // Mũi tên chỉ hướng nhìn của người chơi (yaw = 0 nhìn lên Bắc / -Z)
-    ctx.save();
-    ctx.translate(half, half);
-    ctx.rotate(-playerPos.yaw);
-    ctx.beginPath();
-    ctx.moveTo(0, -7);
-    ctx.lineTo(5, 5.5);
-    ctx.lineTo(0, 2.5);
-    ctx.lineTo(-5, 5.5);
-    ctx.closePath();
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = '#0f172a';
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.restore();
+    return () => {
+      if (pendingDrawTimerRef.current !== null) {
+        window.clearTimeout(pendingDrawTimerRef.current);
+        pendingDrawTimerRef.current = null;
+      }
+    };
   }, [playerPos, tamedMarkers, bedMarkers, boatMarkers, remotePlayers, worldSeed]);
 
   return (

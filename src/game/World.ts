@@ -18,7 +18,7 @@ import {
 } from './BiomeSystem';
 import { ChunkManager, ChunkTrunkCollider, WorldChunk } from './ChunkManager';
 import { FoliageInteractor, FoliageSystem } from './FoliageSystem';
-import { getProceduralTextures } from './TextureGenerator';
+import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 import { WaterSystem } from './WaterSystem';
 import { getWorldSeed, setWorldSeed as setGeneratorWorldSeed } from './WorldGenerator';
 
@@ -51,22 +51,25 @@ const RESPAWN_SECONDS = 45;
 const GRID_CELL_SIZE = 32;
 const CLOUD_WRAP_SPAN = 920; // Lặp vô hạn mây trên diện tích 920x920 bám quanh người chơi
 
-/** Tiêm hiệu ứng gió đung đưa nhẹ cho tán lá cây cổ thụ, cây cọ và cây đầm lầy */
+/** Tiêm hiệu ứng gió đung đưa nhẹ cho tán lá cây — tự động tắt hoàn toàn ở khoảng cách > 40 đơn vị từ camera */
 function applyCanopyWindSway(
   material: THREE.MeshStandardMaterial,
   windUniform: { value: number },
+  camPosUniform: { value: THREE.Vector3 },
   swayAmp: number,
   cacheKey: string
 ): void {
   material.customProgramCacheKey = () => cacheKey;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uCanopyWind = windUniform;
+    shader.uniforms.uCanopyCamPos = camPosUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         /* glsl */ `
         #include <common>
         uniform float uCanopyWind;
+        uniform vec3 uCanopyCamPos;
         `
       )
       .replace(
@@ -77,10 +80,15 @@ function applyCanopyWindSway(
         #ifdef USE_INSTANCING
           canopyW = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
         #endif
-        float cWave = sin(uCanopyWind * 1.45 + canopyW.x * 0.16 + canopyW.z * 0.12)
-                    + 0.45 * cos(uCanopyWind * 2.3 + canopyW.z * 0.22);
-        transformed.x += cWave * ${swayAmp.toFixed(4)};
-        transformed.z += cWave * ${(swayAmp * 0.72).toFixed(4)};
+        vec2 cCamDiff = canopyW.xz - uCanopyCamPos.xz;
+        float cCamDistSq = dot(cCamDiff, cCamDiff);
+        if (cCamDistSq < 1600.0) {
+          float cFade = 1.0 - smoothstep(1024.0, 1600.0, cCamDistSq);
+          float cWave = (sin(uCanopyWind * 1.45 + canopyW.x * 0.16 + canopyW.z * 0.12)
+                      + 0.45 * cos(uCanopyWind * 2.3 + canopyW.z * 0.22)) * cFade;
+          transformed.x += cWave * ${swayAmp.toFixed(4)};
+          transformed.z += cWave * ${(swayAmp * 0.72).toFixed(4)};
+        }
         `
       );
   };
@@ -167,6 +175,7 @@ export class World {
   private terrainMaterial!: THREE.MeshStandardMaterial;
   private chunkManager!: ChunkManager;
   private readonly canopyWindUniform = { value: 0 };
+  private readonly canopyCamPosUniform = { value: new THREE.Vector3() };
   private readonly contactShadowGeom = new THREE.PlaneGeometry(1, 1);
   private contactShadowMat!: THREE.MeshBasicMaterial;
 
@@ -215,14 +224,18 @@ export class World {
         ? 92
         : 108;
     this.contactShadowGeom.rotateX(-Math.PI / 2);
-    this.contactShadowMat = new THREE.MeshBasicMaterial({
-      map: getProceduralTextures().blobShadow,
-      transparent: true,
-      opacity: 0.66,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
+    this.contactShadowMat = MaterialCache.getOrCreate(
+      'world-contact-shadow',
+      () =>
+        new THREE.MeshBasicMaterial({
+          map: getProceduralTextures().blobShadow,
+          transparent: true,
+          opacity: 0.66,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        })
+    );
     this.sharedGeoms = new Set<THREE.BufferGeometry>([
       this.sharedLeafFrondGeom,
       this.sharedBerryGeom,
@@ -374,16 +387,20 @@ export class World {
 
   private initTerrainMaterial(): void {
     const tex = getProceduralTextures();
-    this.terrainMaterial = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      map: tex.terrainDiffuse,
-      bumpMap: tex.terrainBump,
-      bumpScale: 0.42,
-      roughnessMap: tex.terrainRoughness,
-      roughness: 1.0,
-      metalness: 0.0,
-      flatShading: true,
-    });
+    this.terrainMaterial = MaterialCache.getOrCreate(
+      'world-terrain-standard',
+      () =>
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          map: tex.terrainDiffuse,
+          bumpMap: tex.terrainBump,
+          bumpScale: 0.42,
+          roughnessMap: tex.terrainRoughness,
+          roughness: 1.0,
+          metalness: 0.0,
+          flatShading: true,
+        })
+    );
   }
 
   private initSharedMaterials(): void {
@@ -665,13 +682,13 @@ export class World {
       }),
     };
 
-    // Thêm hiệu ứng gió đung đưa mượt trên GPU cho tán lá cây
-    applyCanopyWindSway(this.sharedMats.palmLeaf, this.canopyWindUniform, 0.11, 'ark-canopy-palm-v1');
-    applyCanopyWindSway(this.sharedMats.palmLeafLight, this.canopyWindUniform, 0.12, 'ark-canopy-palm-l-v1');
-    applyCanopyWindSway(this.sharedMats.jungleLeaf, this.canopyWindUniform, 0.08, 'ark-canopy-jungle-v1');
-    applyCanopyWindSway(this.sharedMats.jungleLeafLight, this.canopyWindUniform, 0.095, 'ark-canopy-jungle-l-v1');
-    applyCanopyWindSway(this.sharedMats.jungleLeafInstanced, this.canopyWindUniform, 0.09, 'ark-canopy-jinst-v1');
-    applyCanopyWindSway(this.sharedMats.swampLeaf, this.canopyWindUniform, 0.075, 'ark-canopy-swamp-v1');
+    // Thêm hiệu ứng gió đung đưa mượt trên GPU cho tán lá cây (tự tắt ở khoảng cách > 40m từ camera)
+    applyCanopyWindSway(this.sharedMats.palmLeaf, this.canopyWindUniform, this.canopyCamPosUniform, 0.11, 'ark-canopy-palm-v2');
+    applyCanopyWindSway(this.sharedMats.palmLeafLight, this.canopyWindUniform, this.canopyCamPosUniform, 0.12, 'ark-canopy-palm-l-v2');
+    applyCanopyWindSway(this.sharedMats.jungleLeaf, this.canopyWindUniform, this.canopyCamPosUniform, 0.08, 'ark-canopy-jungle-v2');
+    applyCanopyWindSway(this.sharedMats.jungleLeafLight, this.canopyWindUniform, this.canopyCamPosUniform, 0.095, 'ark-canopy-jungle-l-v2');
+    applyCanopyWindSway(this.sharedMats.jungleLeafInstanced, this.canopyWindUniform, this.canopyCamPosUniform, 0.09, 'ark-canopy-jinst-v2');
+    applyCanopyWindSway(this.sharedMats.swampLeaf, this.canopyWindUniform, this.canopyCamPosUniform, 0.075, 'ark-canopy-swamp-v2');
   }
 
   public getTerrainHeight(x: number, z: number): number {
@@ -1783,15 +1800,22 @@ export class World {
     };
 
     const count = this.quality === 'high' ? 6 : this.quality === 'medium' ? 4 : 3;
-    const mat = new THREE.MeshStandardMaterial({
-      color: colorMap[node.kind],
-      roughness: 0.9,
-      flatShading: true,
-    });
+    const colorHex = colorMap[node.kind];
+    const mat = MaterialCache.getOrCreate(
+      `world-hit-particle-${colorHex}`,
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: colorHex,
+          roughness: 0.9,
+          flatShading: true,
+        })
+    );
 
     const baseY = node.y + (node.kind === 'tree' ? 1.6 : 0.7);
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.particleGeometry, mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
       mesh.position.set(
         node.x + (Math.random() - 0.5) * 0.7,
         baseY + (Math.random() - 0.5) * 0.5,
@@ -1811,15 +1835,22 @@ export class World {
     }
   }
 
-  public update(dt: number, elapsed: number, focusPos: THREE.Vector3): void {
+  public update(
+    dt: number,
+    elapsed: number,
+    focusPos: THREE.Vector3,
+    cameraPos?: THREE.Vector3
+  ): void {
     const fx = focusPos.x;
     const fz = focusPos.z;
+    const camPos = cameraPos ?? focusPos;
 
     // 1. Streaming Chunk Động quanh người chơi (tự giải phóng chunk cũ, không rò rỉ bộ nhớ)
     this.chunkManager.update(fx, fz);
 
-    // 2. Gió đung đưa tán cây & Mặt đại dương thế hệ mới (sóng 2 lớp Normal Map + phân tầng độ sâu + bọt sóng bờ biển)
+    // 2. Gió đung đưa tán cây (ngắt sau 40m từ camera) & Mặt đại dương thế hệ mới
     this.canopyWindUniform.value = elapsed;
+    this.canopyCamPosUniform.value.copy(camPos);
     this.water.update(elapsed, focusPos);
 
     // 3. Mây bầu trời trôi chậm và lặp tuần hoàn vô hạn quanh người chơi
@@ -1830,8 +1861,8 @@ export class World {
       cb.group.position.set(wx, cb.baseY, wz);
     }
 
-    // 5. Thảm cỏ & dương xỉ tiền sử InstancedMesh tự tái tạo vô hạn quanh người chơi
-    this.foliage.update(elapsed, focusPos);
+    // 5. Thảm cỏ & dương xỉ tiền sử InstancedMesh tự tái tạo vô hạn quanh người chơi (ẩn ngoài 65m PC / 45m Mobile)
+    this.foliage.update(elapsed, focusPos, camPos);
 
     // 6. Đếm ngược hồi sinh tài nguyên cho cả các chunk đã unload
     for (const [id, rem] of this.depletedTimers.entries()) {
@@ -1844,7 +1875,10 @@ export class World {
     }
 
     // 7. Distance Culling, hồi sinh & hoạt ảnh cho các tài nguyên đang tải
+    // Ẩn bụi quả & đàn cá ở cự ly gần hơn (65m PC / 45m Mobile) để giảm mạnh overdraw chi tiết nhỏ
     const cullSq = this.cullRadius * this.cullRadius;
+    const detailCull = this.isMobileDevice ? 45 : 65;
+    const detailCullSq = detailCull * detailCull;
 
     for (let i = 0; i < this.resources.length; i++) {
       const node = this.resources[i];
@@ -1867,7 +1901,8 @@ export class World {
 
       const dx = node.x - fx;
       const dz = node.z - fz;
-      const inRange = dx * dx + dz * dz <= cullSq;
+      const maxDistSq = node.kind === 'bush' || node.kind === 'fish' ? detailCullSq : cullSq;
+      const inRange = dx * dx + dz * dz <= maxDistSq;
       if (node.group.visible !== inRange) {
         node.group.visible = inRange;
       }
@@ -1894,13 +1929,12 @@ export class World {
       }
     }
 
-    // 8. Hạt gỗ / đá / tuyết / kim loại
+    // 8. Hạt gỗ / đá / tuyết / kim loại (vật liệu dùng chung MaterialCache nên không dispose theo từng hạt)
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;
       if (p.life >= p.maxLife) {
         this.group.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
         this.particles.splice(i, 1);
         continue;
       }
@@ -1917,9 +1951,7 @@ export class World {
     this.chunkManager.dispose();
     this.foliage.dispose();
     this.water.dispose();
-    this.terrainMaterial.dispose();
     this.contactShadowGeom.dispose();
-    this.contactShadowMat.dispose();
     this.cloudPuffGeom.dispose();
     this.cloudMats.forEach((m) => m.dispose());
     this.sharedLeafFrondGeom.dispose();
@@ -1929,7 +1961,6 @@ export class World {
 
     for (const p of this.particles) {
       this.group.remove(p.mesh);
-      (p.mesh.material as THREE.Material).dispose();
     }
     this.particles = [];
   }

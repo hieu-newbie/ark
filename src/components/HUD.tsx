@@ -157,6 +157,9 @@ export const HUD: React.FC<HUDProps> = ({
   const dismantleProgress = useGameStore((s) => s.dismantleProgress);
   const respawnPoint = useGameStore((s) => s.respawnPoint);
   const multipliers = useGameStore((s) => s.settings.multipliers);
+  const showFps = useGameStore((s) => s.settings.showFps);
+  const fpsLimit = useGameStore((s) => s.settings.fpsLimit);
+  const currentFps = useGameStore((s) => s.currentFps);
   const riddenDino = useGameStore((s) => s.riddenDino);
   const mountedBoatSnapshot = useGameStore((s) => s.mountedBoatSnapshot);
   const shoulderPetId = useGameStore((s) => s.shoulderPetId);
@@ -373,6 +376,22 @@ export const HUD: React.FC<HUDProps> = ({
                 {mpMembers.length}/4
               </span>
             </button>
+          )}
+
+          {showFps && (
+            <div
+              title={`Tốc độ khung hình thực tế (Giới hạn ${fpsLimit} FPS)`}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-black font-mono tabular-nums backdrop-blur-md ${
+                currentFps >= fpsLimit - 6
+                  ? 'border-emerald-400/55 bg-slate-950/75 text-emerald-300'
+                  : currentFps >= 26
+                  ? 'border-amber-400/55 bg-slate-950/75 text-amber-300'
+                  : 'border-rose-400/60 bg-slate-950/75 text-rose-300'
+              }`}
+            >
+              <span>{currentFps} FPS</span>
+              <span className="text-[9px] font-bold text-slate-400">/{fpsLimit}</span>
+            </div>
           )}
 
           {hasCustomMult && (

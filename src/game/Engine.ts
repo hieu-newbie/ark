@@ -36,9 +36,11 @@ import {
   WorldSnapshotPayload,
 } from '../network/MultiplayerManager';
 import { useGameStore } from '../store/gameStore';
-import { BiomeId, GraphicsQuality } from '../types/game';
+import { BiomeId, FpsLimitOption, GraphicsQuality } from '../types/game';
 
 const REAL_SECONDS_PER_GAME_DAY = 180; // 1 ngày trong game = 3 phút thực tế
+const SHADOW_FRUSTUM_RADIUS = 45; // Bán kính phủ bóng tối ưu quanh người chơi (45m)
+const SHADOW_UPDATE_INTERVAL_FRAMES = 4; // Chỉ vẽ lại shadowMap mỗi 4 khung hình hoặc khi di chuyển > 2m
 
 function detectTouchPlatform(): boolean {
   if (typeof window === 'undefined') return false;
@@ -55,8 +57,8 @@ export class Engine {
 
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private usePostProcessing = false;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -91,13 +93,19 @@ export class Engine {
   private readonly shadowUp = new THREE.Vector3();
   private readonly shadowWorldUp = new THREE.Vector3(0, 1, 0);
   private readonly shadowAnchor = new THREE.Vector3();
+  private readonly lastShadowFocusPos = new THREE.Vector3(99999, 0, 99999);
   private readonly foliageInteractorsBuf: FoliageInteractor[] = [];
 
-  private readonly clock = new THREE.Clock();
   private readonly isMobilePlatform: boolean;
-  private currentShadowRes = 2048;
-  private currentShadowRadius = 75;
+  private currentShadowRes = 512;
+  private currentShadowRadius = SHADOW_FRUSTUM_RADIUS;
+  private shadowFrameCounter = SHADOW_UPDATE_INTERVAL_FRAMES;
+  private shadowNeedsForceUpdate = true;
   private rafId = 0;
+  private lastRenderTime = 0;
+  private fpsSampleStart = 0;
+  private fpsFrameCount = 0;
+  private currentFpsLimit: FpsLimitOption = 60;
   private elapsed = 0;
   private gameHours = 8.5;
   private dayCount = 1;
@@ -113,19 +121,23 @@ export class Engine {
   constructor(container: HTMLElement) {
     this.container = container;
     this.isMobilePlatform = detectTouchPlatform();
-    this.currentQuality = useGameStore.getState().settings.quality;
+    const initialSettings = useGameStore.getState().settings;
+    this.currentQuality = initialSettings.quality;
+    this.currentFpsLimit = initialSettings.fpsLimit;
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: this.currentQuality === 'high' && !this.isMobilePlatform,
+      antialias: this.currentQuality !== 'low' && !this.isMobilePlatform,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Khóa autoUpdate của shadowMap -> chỉ vẽ lại mỗi 4 khung hình hoặc khi di chuyển > 2m để giảm mạnh nhiệt GPU
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -142,23 +154,23 @@ export class Engine {
 
     // 2. Hệ thống Ánh sáng Điện ảnh 3 tầng:
     //    - HemisphereLight (bầu trời xanh #9ad8ff + ánh sáng phản xạ mặt đất #8c7a64) xóa hoàn toàn bóng tối bệt
-    //    - DirectionalLight Mặt trời đổ bóng mềm PCFSoftShadowMap bám theo người chơi bán kính 75m
+    //    - DirectionalLight Mặt trời đổ bóng mềm PCFSoftShadowMap bán kính tối ưu 45m, cập nhật giãn nhịp
     //    - Rim/Fill Light dịu bám theo hướng camera giúp loài da tối (Trike, Spino, Rex) luôn nổi rõ mắt, sừng & vân da
     this.hemiLight = new THREE.HemisphereLight(0x9ad8ff, 0x8c7a64, 1.08);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xfff4d6, 2.02);
-    this.currentShadowRes = this.isMobilePlatform ? 512 : 2048;
-    this.currentShadowRadius = 75;
+    this.currentShadowRes = this.currentQuality === 'high' ? 1024 : 512;
+    this.currentShadowRadius = SHADOW_FRUSTUM_RADIUS;
     this.sunLight.shadow.mapSize.set(this.currentShadowRes, this.currentShadowRes);
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 290;
+    this.sunLight.shadow.camera.far = 250;
     const d = this.currentShadowRadius;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.045;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
@@ -171,29 +183,9 @@ export class Engine {
     this.scene.add(this.rimFillLight);
     this.scene.add(this.rimFillLight.target);
 
-    // 3. Hệ thống Hạt Môi Trường (Bụi nắng, Đom đóm, Tuyết rơi, Tro/Tàn lửa) & Bể hạt Tác động (Bụi chân khổng lồ, Bọt nước)
-    this.particles = new ParticleSystem(this.currentQuality);
+    // 3. Hệ thống Hạt Môi Trường (tối đa 150 PC / 70 Mobile) & Bể hạt Tác động (Bụi chân khổng lồ, Bọt nước)
+    this.particles = new ParticleSystem(this.currentQuality, this.isMobilePlatform);
     this.scene.add(this.particles.group);
-
-    // 4. Hậu kỳ Post-Processing: EffectComposer + UnrealBloomPass dịu (threshold >= 0.85) + OutputPass (chỉ bật ở mức Cao)
-    const composerTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
-      samples: this.isMobilePlatform ? 0 : 4,
-    });
-    this.composer = new EffectComposer(this.renderer, composerTarget);
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.composer.setSize(width, height);
-    const renderPass = new RenderPass(this.scene, this.camera);
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
-      0.32,
-      0.45,
-      0.85
-    );
-    const outputPass = new OutputPass();
-    this.composer.addPass(renderPass);
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(outputPass);
 
     // Thế giới đảo + Bẫy + Khủng long + Đạn/Bola + Bộ điều khiển + Nhân vật
     this.world = new World(this.currentQuality);
@@ -409,42 +401,59 @@ export class Engine {
     this.resizeObserver = new ResizeObserver(this.onResizeBound);
     this.resizeObserver.observe(this.container);
 
-    this.clock.start();
-    this.loop(performance.now());
+    const startNow = performance.now();
+    this.lastRenderTime = startNow;
+    this.fpsSampleStart = startNow;
+    this.loop(startNow);
+  }
+
+  /** Khởi tạo lười (lazy) EffectComposer + UnrealBloomPass độ phân giải 0.5x — chỉ dùng ở mức Đẹp tối đa */
+  private ensureComposerInitialized(width: number, height: number, pixelRatio: number): void {
+    if (!this.composer) {
+      const composerTarget = new THREE.WebGLRenderTarget(width, height, {
+        type: THREE.HalfFloatType,
+        samples: this.isMobilePlatform ? 0 : 2,
+      });
+      this.composer = new EffectComposer(this.renderer, composerTarget);
+      const renderPass = new RenderPass(this.scene, this.camera);
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(
+          Math.max(1, Math.floor(width * pixelRatio * 0.5)),
+          Math.max(1, Math.floor(height * pixelRatio * 0.5))
+        ),
+        0.32,
+        0.45,
+        0.85
+      );
+      const outputPass = new OutputPass();
+      this.composer.addPass(renderPass);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(outputPass);
+    }
+    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setSize(width, height);
+    // Đặt riêng UnrealBloomPass ở 0.5x độ phân giải màn hình để giảm 75% băng thông GPU hậu kỳ
+    this.bloomPass?.setSize(
+      Math.max(1, Math.floor(width * pixelRatio * 0.5)),
+      Math.max(1, Math.floor(height * pixelRatio * 0.5))
+    );
   }
 
   public applyQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality;
     const isHigh = quality === 'high';
-    const isMedium = quality === 'medium';
     const isMobile = this.isMobilePlatform;
 
-    // 3 mức đồ họa tối ưu cho PC & Mobile:
-    // - Thấp: tắt bóng động (giữ Contact Shadow), tắt Bloom, mật độ cỏ 45%, pixelRatio <= 1.15
-    // - Trung bình (mặc định Mobile): bóng mềm tầm gần (±44m), sóng phản chiếu, cỏ 70%, tắt Bloom
-    // - Cao (mặc định PC): bóng mềm phủ xa (±75m), mặt nước phân tầng + bọt sóng, Bloom nhẹ, cỏ 100%
-    const maxPixelRatio = isMobile
-      ? isHigh
-        ? 1.5
-        : isMedium
-        ? 1.35
-        : 1.1
-      : isHigh
-      ? 2.0
-      : isMedium
-      ? 1.5
-      : 1.25;
+    // 3 mức tối ưu nhiệt độ & FPS:
+    // - Mát máy (low): pixelRatio = 1.0, tắt bóng mềm (giữ Contact Shadow), bỏ qua EffectComposer, cỏ 40%
+    // - Cân bằng (medium - mặc định): pixelRatio <= 1.25 (Mobile) / 1.5 (PC), bóng 512x512 bán kính 45m giãn nhịp, bỏ qua EffectComposer, cỏ 60%
+    // - Đẹp tối đa (high): pixelRatio <= 1.25 (Mobile) / 1.5 (PC), bóng 1024x1024 bán kính 45m giãn nhịp, Bloom 0.5x, cỏ 100%
+    const maxPixelRatio = quality === 'low' ? 1.0 : isMobile ? 1.25 : 1.5;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
     this.renderer.setPixelRatio(pixelRatio);
 
     const shadowsEnabled = quality !== 'low';
-    const desiredShadowRes = isHigh
-      ? isMobile
-        ? 1024
-        : 2048
-      : isMobile
-      ? 512
-      : 1024;
+    const desiredShadowRes = isHigh ? 1024 : 512;
     if (this.currentShadowRes !== desiredShadowRes) {
       this.currentShadowRes = desiredShadowRes;
       this.sunLight.shadow.mapSize.set(desiredShadowRes, desiredShadowRes);
@@ -454,27 +463,29 @@ export class Engine {
       }
     }
 
-    const desiredShadowRadius = isHigh ? 75 : 44;
-    if (this.currentShadowRadius !== desiredShadowRadius) {
-      this.currentShadowRadius = desiredShadowRadius;
-      this.sunLight.shadow.camera.left = -desiredShadowRadius;
-      this.sunLight.shadow.camera.right = desiredShadowRadius;
-      this.sunLight.shadow.camera.top = desiredShadowRadius;
-      this.sunLight.shadow.camera.bottom = -desiredShadowRadius;
-      this.sunLight.shadow.camera.updateProjectionMatrix();
-    }
+    this.currentShadowRadius = SHADOW_FRUSTUM_RADIUS;
+    this.sunLight.shadow.camera.left = -SHADOW_FRUSTUM_RADIUS;
+    this.sunLight.shadow.camera.right = SHADOW_FRUSTUM_RADIUS;
+    this.sunLight.shadow.camera.top = SHADOW_FRUSTUM_RADIUS;
+    this.sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_RADIUS;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
 
     this.renderer.shadowMap.enabled = shadowsEnabled;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.sunLight.castShadow = shadowsEnabled;
+    this.shadowNeedsForceUpdate = shadowsEnabled;
+    if (shadowsEnabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
-    // Hậu kỳ Bloom chỉ kích hoạt ở mức Cao
+    // Bypass EffectComposer ở Mát máy & Cân bằng; chỉ bật Bloom 0.5x ở Đẹp tối đa
     this.usePostProcessing = isHigh;
-    const w = Math.max(this.container.clientWidth, 1);
-    const h = Math.max(this.container.clientHeight, 1);
-    this.composer.setPixelRatio(pixelRatio);
-    this.composer.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    if (isHigh) {
+      const w = Math.max(this.container.clientWidth, 1);
+      const h = Math.max(this.container.clientHeight, 1);
+      this.ensureComposerInitialized(w, h, pixelRatio);
+    }
 
     this.world.applyQuality(quality);
     this.traps.applyQuality(quality);
@@ -611,6 +622,8 @@ export class Engine {
         quality: store.settings.quality,
         controlMode: store.settings.controlMode,
         cameraSensitivity: store.settings.cameraSensitivity,
+        fpsLimit: store.settings.fpsLimit,
+        showFps: store.settings.showFps,
         multipliers: { ...store.settings.multipliers },
       },
       player: {
@@ -965,8 +978,15 @@ export class Engine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    this.composer.setSize(width, height);
-    this.bloomPass.setSize(width, height);
+    if (this.composer) {
+      const pr = this.renderer.getPixelRatio();
+      this.composer.setPixelRatio(pr);
+      this.composer.setSize(width, height);
+      this.bloomPass?.setSize(
+        Math.max(1, Math.floor(width * pr * 0.5)),
+        Math.max(1, Math.floor(height * pr * 0.5))
+      );
+    }
   }
 
   private updateDayNight(dt: number): void {
@@ -1002,30 +1022,55 @@ export class Engine {
       skyRes.nightFactor
     );
 
-    // Đổ bóng Mặt trời bám sát người chơi (phủ bán kính 75m ở Cao / 44m ở Trung bình) làm tròn theo lưới texel chống rung bóng
-    this.shadowDir
-      .set(skyRes.sunDir.x * 86, Math.max(26, skyRes.sunDir.y * 108), -28)
-      .normalize();
-    this.shadowRight.crossVectors(this.shadowWorldUp, this.shadowDir).normalize();
-    this.shadowUp.crossVectors(this.shadowDir, this.shadowRight).normalize();
+    // Cập nhật vị trí bóng Mặt trời & kích hoạt vẽ shadowMap giãn nhịp (mỗi 4 khung hình hoặc khi di chuyển > 2m)
+    const shadowsEnabled = this.renderer.shadowMap.enabled && this.sunLight.castShadow;
+    this.shadowFrameCounter += 1;
+    const movedSinceShadowSq = focusPos.distanceToSquared(this.lastShadowFocusPos);
+    const shouldRefreshShadow =
+      shadowsEnabled &&
+      (this.shadowNeedsForceUpdate ||
+        this.shadowFrameCounter >= SHADOW_UPDATE_INTERVAL_FRAMES ||
+        movedSinceShadowSq > 4.0);
 
-    const texelWorldSize = (this.currentShadowRadius * 2) / this.currentShadowRes;
-    const snapStep = texelWorldSize * 4;
-    const projRight = Math.round(focusPos.dot(this.shadowRight) / snapStep) * snapStep;
-    const projUp = Math.round(focusPos.dot(this.shadowUp) / snapStep) * snapStep;
-    const projFwd = Math.round(focusPos.dot(this.shadowDir) / snapStep) * snapStep;
+    if (shouldRefreshShadow) {
+      this.shadowFrameCounter = 0;
+      this.shadowNeedsForceUpdate = false;
+      this.lastShadowFocusPos.copy(focusPos);
 
-    this.shadowAnchor
-      .set(0, 0, 0)
-      .addScaledVector(this.shadowRight, projRight)
-      .addScaledVector(this.shadowUp, projUp)
-      .addScaledVector(this.shadowDir, projFwd);
+      this.shadowDir
+        .set(skyRes.sunDir.x * 86, Math.max(26, skyRes.sunDir.y * 108), -28)
+        .normalize();
+      this.shadowRight.crossVectors(this.shadowWorldUp, this.shadowDir).normalize();
+      this.shadowUp.crossVectors(this.shadowDir, this.shadowRight).normalize();
 
-    this.sunLight.target.position.copy(this.shadowAnchor);
-    this.sunLight.position
-      .copy(this.shadowAnchor)
-      .addScaledVector(this.shadowDir, 132);
-    this.sunLight.target.updateMatrixWorld();
+      const texelWorldSize = (this.currentShadowRadius * 2) / this.currentShadowRes;
+      const snapStep = texelWorldSize * 4;
+      const projRight = Math.round(focusPos.dot(this.shadowRight) / snapStep) * snapStep;
+      const projUp = Math.round(focusPos.dot(this.shadowUp) / snapStep) * snapStep;
+      const projFwd = Math.round(focusPos.dot(this.shadowDir) / snapStep) * snapStep;
+
+      this.shadowAnchor
+        .set(0, 0, 0)
+        .addScaledVector(this.shadowRight, projRight)
+        .addScaledVector(this.shadowUp, projUp)
+        .addScaledVector(this.shadowDir, projFwd);
+
+      this.sunLight.target.position.copy(this.shadowAnchor);
+      this.sunLight.position
+        .copy(this.shadowAnchor)
+        .addScaledVector(this.shadowDir, 118);
+      this.sunLight.target.updateMatrixWorld();
+      this.renderer.shadowMap.needsUpdate = true;
+    } else if (!shadowsEnabled) {
+      // Vẫn giữ đúng hướng ánh sáng chính (không đổ bóng động) ở mức Mát máy
+      this.sunLight.target.position.copy(focusPos);
+      this.sunLight.position.set(
+        focusPos.x + skyRes.sunDir.x * 95,
+        focusPos.y + Math.max(28, skyRes.sunDir.y * 105),
+        focusPos.z - 28
+      );
+      this.sunLight.target.updateMatrixWorld();
+    }
 
     this.moonLight.position.set(
       this.player.position.x - skyRes.sunDir.x * 74,
@@ -1080,11 +1125,38 @@ export class Engine {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
-    // Chống nhảy khung hình (Lag Spike): luôn kẹp delta <= 0.05s để nhân vật & khủng long không xuyên tường/rơi đất
-    const dt = Math.min(Math.max(this.clock.getDelta(), 0.001), 0.05);
-    this.elapsed += dt;
-
     const store = useGameStore.getState();
+
+    // Đồng bộ trần FPS (30 hoặc 60 FPS) để tránh màn hình 120Hz/144Hz/165Hz ép GPU chạy 100% gây nóng máy
+    if (store.settings.fpsLimit !== this.currentFpsLimit) {
+      this.currentFpsLimit = store.settings.fpsLimit;
+    }
+    const minFrameMs = 1000 / this.currentFpsLimit;
+    if (this.lastRenderTime > 0 && now - this.lastRenderTime < minFrameMs - 0.85) {
+      return;
+    }
+
+    const rawDt = this.lastRenderTime > 0 ? (now - this.lastRenderTime) / 1000 : 1 / 60;
+    this.lastRenderTime = now;
+
+    // Đo FPS thực tế mỗi 500ms (chỉ đẩy vào store khi người chơi bật Hiển thị FPS)
+    this.fpsFrameCount += 1;
+    const fpsElapsed = now - this.fpsSampleStart;
+    if (fpsElapsed >= 500) {
+      const measured = Math.min(
+        this.currentFpsLimit,
+        Math.round((this.fpsFrameCount * 1000) / fpsElapsed)
+      );
+      this.fpsFrameCount = 0;
+      this.fpsSampleStart = now;
+      if (store.settings.showFps) {
+        store.setCurrentFps(measured);
+      }
+    }
+
+    // Chống nhảy khung hình (Lag Spike): luôn kẹp delta <= 0.05s để nhân vật & khủng long không xuyên tường/rơi đất
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    this.elapsed += dt;
 
     // Cập nhật mức đồ họa ngay lập tức nếu người dùng thay đổi ở Menu
     if (store.settings.quality !== this.currentQuality) {
@@ -1094,7 +1166,7 @@ export class Engine {
     const focusPos =
       store.screen === 'playing' ? this.player.position : this.camera.position;
 
-    this.world.update(dt, this.elapsed, focusPos);
+    this.world.update(dt, this.elapsed, focusPos, this.camera.position);
 
     if (store.screen === 'playing') {
       this.player.update(dt);
@@ -1229,8 +1301,8 @@ export class Engine {
       this.multiplayer.update(dt, this.elapsed);
     }
 
-    // Đồng bộ đồng hồ, nhiệt độ/quần xã, vị trí bản đồ, dấu thú đã thuần & modal định kỳ
-    if (now - this.lastStoreSync > 140) {
+    // Đồng bộ đồng hồ, nhiệt độ/quần xã, vị trí Minimap & modal tối đa 10 lần/giây (mỗi 100ms)
+    if (now - this.lastStoreSync >= 100) {
       this.lastStoreSync = now;
       store.setTime(this.gameHours, this.dayCount);
       store.pruneToasts(now);
@@ -1306,7 +1378,7 @@ export class Engine {
       }
     }
 
-    if (this.usePostProcessing) {
+    if (this.usePostProcessing && this.composer) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -1332,8 +1404,8 @@ export class Engine {
     this.world.dispose();
     this.sky.dispose();
     this.particles.dispose();
-    this.bloomPass.dispose();
-    this.composer.dispose();
+    this.bloomPass?.dispose();
+    this.composer?.dispose();
     getProceduralTextures().dispose();
 
     this.renderer.dispose();
