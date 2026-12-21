@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { BiomeId, GraphicsQuality, ResourceNodeKind } from '../types/game';
-import { getBiomeAt, getSafeSpawnCoords, getTerrainColorRGB, getTerrainHeight } from './BiomeSystem';
+import {
+  getBiomeAt,
+  getSafeSpawnCoords,
+  getTerrainColorRGB,
+  getTerrainHeight,
+  getTerrainSlopeAngles,
+} from './BiomeSystem';
+import { getProceduralTextures } from './TextureGenerator';
 import { getWorldSeed } from './WorldGenerator';
 import type { WorldResourceNode } from './World';
 
@@ -103,6 +110,8 @@ export class ChunkManager {
   private readonly bgSwampTrunkGeom: THREE.CylinderGeometry;
   private readonly bgSwampCanopyGeom: THREE.DodecahedronGeometry;
   private readonly seaRockGeom: THREE.DodecahedronGeometry;
+  private readonly contactShadowGeom: THREE.PlaneGeometry;
+  private readonly contactShadowMat: THREE.MeshBasicMaterial;
 
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
@@ -118,25 +127,62 @@ export class ChunkManager {
     // 16 chia hết 128 (8m/ô trên Mobile), 24 trên PC (~5.33m/ô mượt sắc nét)
     this.terrainSegments = isMobile ? 16 : 24;
 
-    this.bgJungleTrunkGeom = new THREE.CylinderGeometry(0.32, 0.6, 5.8, 7);
+    this.bgJungleTrunkGeom = new THREE.CylinderGeometry(0.3, 0.72, 5.8, 7);
     this.bgJungleTrunkGeom.translate(0, 2.9, 0);
 
+    // Tán cây phân tầng sáng ở ngọn -> đậm ở gốc nhờ Vertex Color Gradient
     this.bgJungleCanopyGeom = new THREE.DodecahedronGeometry(2.6, 0);
     this.bgJungleCanopyGeom.scale(1.28, 0.72, 1.24);
+    this.applyCanopyVerticalGradient(this.bgJungleCanopyGeom);
 
-    this.bgSnowTrunkGeom = new THREE.CylinderGeometry(0.24, 0.46, 3.2, 6);
+    this.bgSnowTrunkGeom = new THREE.CylinderGeometry(0.24, 0.54, 3.2, 6);
     this.bgSnowTrunkGeom.translate(0, 1.6, 0);
 
     this.bgSnowConeGeom = new THREE.ConeGeometry(2.25, 2.5, 7);
     this.bgSnowCapGeom = new THREE.ConeGeometry(1.75, 1.35, 7);
 
-    this.bgSwampTrunkGeom = new THREE.CylinderGeometry(0.28, 0.52, 4.4, 6);
+    this.bgSwampTrunkGeom = new THREE.CylinderGeometry(0.28, 0.62, 4.4, 6);
     this.bgSwampTrunkGeom.translate(0, 2.2, 0);
 
     this.bgSwampCanopyGeom = new THREE.DodecahedronGeometry(2.3, 0);
     this.bgSwampCanopyGeom.scale(1.42, 0.62, 1.3);
+    this.applyCanopyVerticalGradient(this.bgSwampCanopyGeom);
 
     this.seaRockGeom = new THREE.DodecahedronGeometry(1.0, 0);
+
+    // Đĩa bóng tiếp xúc (Contact Shadow) dùng chung cho mọi gốc cây rừng nền (bám sát độ dốc mặt đất)
+    this.contactShadowGeom = new THREE.PlaneGeometry(1, 1);
+    this.contactShadowGeom.rotateX(-Math.PI / 2);
+    this.contactShadowMat = new THREE.MeshBasicMaterial({
+      map: getProceduralTextures().blobShadow,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+  }
+
+  private applyCanopyVerticalGradient(geom: THREE.BufferGeometry): void {
+    const pos = geom.attributes.position as THREE.BufferAttribute;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const span = Math.max(0.01, maxY - minY);
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const h = (pos.getY(i) - minY) / span;
+      // Gốc tán lá tối 0.62 -> ngọn đón nắng sáng 1.18
+      const shade = 0.62 + h * 0.56;
+      colors[i * 3] = Math.min(1, shade * 0.96);
+      colors[i * 3 + 1] = Math.min(1, shade * 1.03);
+      colors[i * 3 + 2] = Math.min(1, shade * 0.92);
+    }
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
 
   public getLoadRadius(): number {
@@ -251,11 +297,12 @@ export class ChunkManager {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    const enableShadows = quality === 'high';
+    const enableShadows = quality !== 'low';
 
     for (const chunk of this.chunks.values()) {
       chunk.terrainMesh.receiveShadow = enableShadows;
       for (const bg of chunk.bgForestMeshes) {
+        if (bg.material === this.contactShadowMat) continue;
         bg.castShadow = enableShadows;
         bg.receiveShadow = enableShadows;
       }
@@ -264,7 +311,7 @@ export class ChunkManager {
       }
       for (const node of chunk.resources) {
         node.group.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
+          if (obj instanceof THREE.Mesh && !obj.userData.isContactShadow) {
             obj.castShadow = enableShadows && node.kind !== 'fish';
             obj.receiveShadow = enableShadows;
           }
@@ -284,7 +331,7 @@ export class ChunkManager {
     const maxZ = minZ + CHUNK_SIZE;
 
     const group = new THREE.Group();
-    const enableShadows = this.quality === 'high';
+    const enableShadows = this.quality !== 'low';
 
     // 1. Xây lưới địa hình 128x128 khớp đỉnh biên tuyệt đối với chunk kề nhau
     const { mesh: terrainMesh, maxHeight, minHeight } = this.buildChunkTerrain(
@@ -382,7 +429,13 @@ export class ChunkManager {
         // UV theo tọa độ thế giới (12m/lần lặp) giúp texture đất nối liền mạch 100% qua mọi ranh giới chunk
         uv.setXY(i, wx / 12, -wz / 12);
 
-        const [r, g, b] = getTerrainColorRGB(wx, wz, wy);
+        // Tính độ dốc thực tế tại đỉnh để tự lộ đất nâu & đá vách núi ở sườn dốc (slope > 0.45)
+        const slopeStep = 2.4;
+        const hx = getTerrainHeight(wx + slopeStep, wz);
+        const hz = getTerrainHeight(wx, wz + slopeStep);
+        const slope = Math.hypot(hx - wy, hz - wy) / slopeStep;
+
+        const [r, g, b] = getTerrainColorRGB(wx, wz, wy, slope);
         colors[i * 3] = r;
         colors[i * 3 + 1] = g;
         colors[i * 3 + 2] = b;
@@ -417,7 +470,7 @@ export class ChunkManager {
 
     const applyShadow = (node: WorldResourceNode) => {
       node.group.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (obj instanceof THREE.Mesh && !obj.userData.isContactShadow) {
           obj.castShadow = enableShadows && node.kind !== 'fish';
           obj.receiveShadow = enableShadows;
         }
@@ -516,7 +569,8 @@ export class ChunkManager {
   ): void {
     const rand = createChunkPrng(worldSeed, cx, cz, 202);
     const spawnPoint = getSafeSpawnCoords();
-    const targetTrees = this.isMobile || this.quality === 'low' ? 22 : 40;
+    const targetTrees =
+      this.quality === 'low' ? 20 : this.quality === 'medium' ? 30 : this.isMobile ? 32 : 44;
     const maxAttempts = targetTrees * 3;
 
     type TreePlacement = { x: number; y: number; z: number; scale: number; yaw: number; tint: number };
@@ -731,6 +785,31 @@ export class ChunkManager {
       outMeshes.push(swTrunks, swCanopies);
       chunkGroup.add(swTrunks, swCanopies);
     }
+
+    // Đĩa Contact Shadow mềm bám sát độ dốc mặt đất dưới từng gốc cây rừng nền
+    const allTrees = [...jungleTrees, ...snowTrees, ...swampTrees];
+    if (allTrees.length > 0) {
+      const shadowInst = new THREE.InstancedMesh(
+        this.contactShadowGeom,
+        this.contactShadowMat,
+        allTrees.length
+      );
+      for (let i = 0; i < allTrees.length; i++) {
+        const t = allTrees[i];
+        const groundY = getTerrainHeight(t.x, t.z);
+        const { pitchX, rollZ } = getTerrainSlopeAngles(t.x, t.z);
+        const dia = 4.6 * t.scale;
+        dummy.position.set(t.x, groundY + 0.08, t.z);
+        dummy.rotation.set(pitchX, 0, rollZ);
+        dummy.scale.set(dia, 1, dia);
+        dummy.updateMatrix();
+        shadowInst.setMatrixAt(i, dummy.matrix);
+      }
+      shadowInst.instanceMatrix.needsUpdate = true;
+      shadowInst.computeBoundingSphere();
+      outMeshes.push(shadowInst);
+      chunkGroup.add(shadowInst);
+    }
   }
 
   private populateChunkSeaRocks(
@@ -837,5 +916,7 @@ export class ChunkManager {
     this.bgSwampTrunkGeom.dispose();
     this.bgSwampCanopyGeom.dispose();
     this.seaRockGeom.dispose();
+    this.contactShadowGeom.dispose();
+    this.contactShadowMat.dispose();
   }
 }

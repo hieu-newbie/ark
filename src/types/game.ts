@@ -1,4 +1,4 @@
-export type GraphicsQuality = 'low' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type ControlMode = 'auto' | 'pc' | 'mobile';
 

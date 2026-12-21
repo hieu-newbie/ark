@@ -10,26 +10,40 @@ function hash2D(gx: number, gz: number, salt: number): number {
   return ((h ^ (h >> 16)) >>> 0) / 4294967296;
 }
 
+const MAX_INTERACTORS = 6;
+
+export interface FoliageInteractor {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
 /**
- * Tiêm hiệu ứng gió thổi nhẹ vào vertex shader (onBeforeCompile) cho InstancedMesh:
- * Gốc cố định trên mặt đất (position.y ~ 0), ngọn cỏ & lá dương xỉ đung đưa theo sin(time + x * 0.2).
+ * Tiêm hiệu ứng gió thổi + rẽ cỏ/lá tự động (GPU Vertex Shader) cho InstancedMesh:
+ * - Gốc cố định trên mặt đất (position.y ~ 0), ngọn đung đưa theo sóng gió.
+ * - Khi nhân vật hoặc khủng long lớn đi xuyên qua (uInteractors[6]), lá cỏ tự rẽ ngang & cúi xuống mượt mà!
  */
-function applyWindShader(
+function applyWindAndPartingShader(
   material: THREE.MeshStandardMaterial,
   windUniform: { value: number },
+  interactorsUniform: { value: THREE.Vector4[] },
   swayAmp: number,
   heightFactor: number,
+  bendStrength: number,
   cacheKey: string
 ): void {
   material.customProgramCacheKey = () => cacheKey;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
+    shader.uniforms.uInteractors = interactorsUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         /* glsl */ `
         #include <common>
         uniform float uWindTime;
+        uniform vec4 uInteractors[${MAX_INTERACTORS}];
         `
       )
       .replace(
@@ -45,9 +59,42 @@ function applyWindShader(
         #endif
         float gust = sin(uWindTime * 1.9 + instWorld.x * 0.2 + instWorld.z * 0.14)
                    + 0.42 * cos(uWindTime * 3.1 + instWorld.z * 0.28 - instWorld.x * 0.11);
-        transformed.x += gust * ${swayAmp.toFixed(4)} * windBend;
-        transformed.z += gust * ${(swayAmp * 0.65).toFixed(4)} * windBend;
-        transformed.y -= abs(gust) * ${(swayAmp * 0.16).toFixed(4)} * windBend;
+        vec3 bendOffsetW = vec3(
+          gust * ${swayAmp.toFixed(4)} * windBend,
+          -abs(gust) * ${(swayAmp * 0.16).toFixed(4)} * windBend,
+          gust * ${(swayAmp * 0.65).toFixed(4)} * windBend
+        );
+
+        // Hiệu ứng rẽ cỏ/dương xỉ khi nhân vật hoặc khủng long lớn đi qua
+        for (int idx = 0; idx < ${MAX_INTERACTORS}; idx++) {
+          vec4 actor = uInteractors[idx];
+          if (actor.w > 0.01) {
+            vec2 diffXZ = instWorld.xz - actor.xz;
+            float distSq = dot(diffXZ, diffXZ);
+            float rad = actor.w;
+            if (distSq < rad * rad && abs(instWorld.y - actor.y) < rad + 2.2) {
+              float d = sqrt(distSq) + 0.001;
+              float push = (1.0 - d / rad);
+              float pushEase = push * push * ${bendStrength.toFixed(3)} * windH;
+              vec2 pushDir = diffXZ / d;
+              bendOffsetW.x += pushDir.x * pushEase;
+              bendOffsetW.z += pushDir.y * pushEase;
+              bendOffsetW.y -= pushEase * 0.42;
+            }
+          }
+        }
+
+        // Chuyển đổi độ lệch từ không gian thế giới sang không gian local của instance
+        #ifdef USE_INSTANCING
+          mat3 invInstRot = mat3(
+            normalize(instanceMatrix[0].xyz),
+            normalize(instanceMatrix[1].xyz),
+            normalize(instanceMatrix[2].xyz)
+          );
+          transformed += transpose(invInstRot) * bendOffsetW;
+        #else
+          transformed += bendOffsetW;
+        #endif
         `
       );
   };
@@ -304,17 +351,20 @@ function createDryBranchGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-const MAX_GRASS_HIGH = 4600;
-const MAX_FERN_HIGH = 840;
-const MAX_FLOWER_HIGH = 300;
-const MAX_PEBBLE_HIGH = 280;
-const MAX_SHELL_HIGH = 120;
-const MAX_BRANCH_HIGH = 140;
+const MAX_GRASS_HIGH = 4800;
+const MAX_FERN_HIGH = 880;
+const MAX_FLOWER_HIGH = 420;
+const MAX_PEBBLE_HIGH = 340;
+const MAX_SHELL_HIGH = 160;
+const MAX_BRANCH_HIGH = 175;
 
 export class FoliageSystem {
   public readonly group = new THREE.Group();
 
   private readonly windUniform = { value: 0 };
+  private readonly interactorsUniform: { value: THREE.Vector4[] } = {
+    value: Array.from({ length: MAX_INTERACTORS }, () => new THREE.Vector4(0, -999, 0, 0)),
+  };
   private grassInstanced!: THREE.InstancedMesh;
   private fernInstanced!: THREE.InstancedMesh;
   private flowerInstanced!: THREE.InstancedMesh;
@@ -354,13 +404,21 @@ export class FoliageSystem {
       flatShading: true,
       side: THREE.DoubleSide,
     });
-    applyWindShader(grassMat, this.windUniform, 0.13, 1.55, 'ark-grass-wind-v1');
+    applyWindAndPartingShader(
+      grassMat,
+      this.windUniform,
+      this.interactorsUniform,
+      0.13,
+      1.55,
+      0.58,
+      'ark-grass-wind-part-v2'
+    );
     this.grassInstanced = new THREE.InstancedMesh(grassGeom, grassMat, MAX_GRASS_HIGH);
     this.grassInstanced.frustumCulled = false;
     this.grassInstanced.receiveShadow = true;
     this.grassInstanced.count = 0;
 
-    // 2. Dương xỉ tiền sử (840 bụi Cao / 420 bụi Thấp) tán xòe nhiều nhánh + gió thổi shader
+    // 2. Dương xỉ tiền sử tán xòe nhiều nhánh + gió thổi & rẽ lá shader
     const fernGeom = createPrehistoricFernGeometry();
     const fernMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -373,14 +431,22 @@ export class FoliageSystem {
       flatShading: true,
       side: THREE.DoubleSide,
     });
-    applyWindShader(fernMat, this.windUniform, 0.14, 1.35, 'ark-fern-wind-v1');
+    applyWindAndPartingShader(
+      fernMat,
+      this.windUniform,
+      this.interactorsUniform,
+      0.14,
+      1.35,
+      0.66,
+      'ark-fern-wind-part-v2'
+    );
     this.fernInstanced = new THREE.InstancedMesh(fernGeom, fernMat, MAX_FERN_HIGH);
     this.fernInstanced.frustumCulled = false;
     this.fernInstanced.castShadow = true;
     this.fernInstanced.receiveShadow = true;
     this.fernInstanced.count = 0;
 
-    // 3. Hoa dại nhiều màu có gió thổi nhẹ
+    // 3. Hoa dại nhiều màu có gió thổi & rẽ nhẹ khi bước qua
     const flowerGeom = createWildflowerGeometry();
     const flowerMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -389,7 +455,15 @@ export class FoliageSystem {
       flatShading: true,
       side: THREE.DoubleSide,
     });
-    applyWindShader(flowerMat, this.windUniform, 0.09, 2.2, 'ark-flower-wind-v1');
+    applyWindAndPartingShader(
+      flowerMat,
+      this.windUniform,
+      this.interactorsUniform,
+      0.09,
+      2.2,
+      0.48,
+      'ark-flower-wind-part-v2'
+    );
     this.flowerInstanced = new THREE.InstancedMesh(flowerGeom, flowerMat, MAX_FLOWER_HIGH);
     this.flowerInstanced.frustumCulled = false;
     this.flowerInstanced.count = 0;
@@ -453,9 +527,9 @@ export class FoliageSystem {
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
     const isHigh = quality === 'high';
-    const shadowsOk = isHigh && !this.isMobileDevice;
+    const shadowsOk = quality !== 'low' && (!this.isMobileDevice || isHigh);
     this.grassInstanced.receiveShadow = shadowsOk;
-    this.fernInstanced.castShadow = shadowsOk;
+    this.fernInstanced.castShadow = isHigh && !this.isMobileDevice;
     this.fernInstanced.receiveShadow = shadowsOk;
     this.pebbleInstanced.receiveShadow = shadowsOk;
     this.shellInstanced.receiveShadow = shadowsOk;
@@ -466,13 +540,25 @@ export class FoliageSystem {
     }
   }
 
+  public setInteractors(interactors: FoliageInteractor[]): void {
+    const arr = this.interactorsUniform.value;
+    for (let i = 0; i < MAX_INTERACTORS; i++) {
+      const entry = interactors[i];
+      if (entry) {
+        arr[i].set(entry.x, entry.y, entry.z, entry.radius);
+      } else {
+        arr[i].set(0, -999, 0, 0);
+      }
+    }
+  }
+
   public rebuildAround(centerX: number, centerZ: number): void {
     this.lastCenterX = centerX;
     this.lastCenterZ = centerZ;
 
-    const isHigh = this.quality === 'high';
-    // Trên thiết bị Mobile/cảm ứng hoặc chế độ Thấp: giảm mật độ InstancedMesh còn 45% để giữ mượt 60 FPS
-    const densityMult = isHigh && !this.isMobileDevice ? 1.0 : 0.45;
+    // 3 mức mật độ chuẩn: Thấp 45% • Trung bình 70% • Cao 100%
+    const densityMult =
+      this.quality === 'high' ? 1.0 : this.quality === 'medium' ? 0.7 : 0.45;
     const maxGrass = Math.floor(MAX_GRASS_HIGH * densityMult);
     const maxFerns = Math.floor(MAX_FERN_HIGH * densityMult);
     const maxFlowers = Math.floor(MAX_FLOWER_HIGH * densityMult);
@@ -480,8 +566,8 @@ export class FoliageSystem {
     const maxShells = Math.floor(MAX_SHELL_HIGH * densityMult);
     const maxBranches = Math.floor(MAX_BRANCH_HIGH * densityMult);
 
-    const grassRadius = isHigh && !this.isMobileDevice ? 64 : 44;
-    const grassStep = isHigh && !this.isMobileDevice ? 1.56 : 1.78;
+    const grassRadius = this.quality === 'high' ? 64 : this.quality === 'medium' ? 54 : 44;
+    const grassStep = this.quality === 'high' ? 1.54 : this.quality === 'medium' ? 1.66 : 1.82;
     const radSq = grassRadius * grassRadius;
 
     const minGx = Math.floor((centerX - grassRadius) / grassStep);
@@ -496,7 +582,9 @@ export class FoliageSystem {
     let shellCount = 0;
     let branchCount = 0;
 
-    const flowerPalette = [0xfde047, 0xfb7185, 0xf8fafc, 0xc084fc, 0x7dd3fc, 0xfb923c];
+    const flowerPalette = [
+      0xfde047, 0xfb7185, 0xf8fafc, 0xc084fc, 0x7dd3fc, 0xfb923c, 0xf43f5e, 0xa3e635,
+    ];
     const shellPalette = [0xfef3c7, 0xfde2e4, 0xe2e8f0, 0xfcd5ce];
 
     for (let gx = minGx; gx <= maxGx; gx++) {
@@ -607,13 +695,13 @@ export class FoliageSystem {
           }
         }
 
-        // 3. Hoa dại nhiều màu
+        // 3. Hoa dại nhiều màu xen kẽ trong thảm cỏ
         if (
           flowerCount < maxFlowers &&
           (biome === 'jungle' || biome === 'swamp' || (biome === 'beach' && wy >= 1.1))
         ) {
           const rollFlower = hash2D(gx, gz, 9);
-          if (rollFlower < 0.085) {
+          if (rollFlower < 0.115) {
             const fScale = 0.85 + hash2D(gx, gz, 10) * 0.55;
             const fx = wx + (hash2D(gx, gz, 11) - 0.5) * 0.75;
             const fz = wz + (hash2D(gx, gz, 12) - 0.5) * 0.75;
@@ -670,7 +758,7 @@ export class FoliageSystem {
         // 5. Vỏ sò ven biển trên dải cát thấp
         if (shellCount < maxShells && biome === 'beach' && wy >= 0.3 && wy < 2.2) {
           const rollShell = hash2D(gx, gz, 27);
-          if (rollShell < 0.075) {
+          if (rollShell < 0.095) {
             const sScale = 0.7 + hash2D(gx, gz, 28) * 0.65;
             this.dummy.position.set(wx + 0.25, wy + 0.02, wz - 0.25);
             this.dummy.rotation.set(0.1, rotY * 1.3, (hash2D(gx, gz, 29) - 0.5) * 0.3);

@@ -173,7 +173,7 @@ export class BoatManager {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    const enableShadows = quality === 'high';
+    const enableShadows = quality !== 'low';
     for (const boat of this.boats) {
       this.applyShadowsToBoat(boat.group, enableShadows);
     }
@@ -181,7 +181,7 @@ export class BoatManager {
 
   private applyShadowsToBoat(obj: THREE.Object3D, enable: boolean): void {
     obj.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
+      if (child instanceof THREE.Mesh && !child.userData.isContactShadow) {
         child.castShadow = enable;
         child.receiveShadow = enable;
       }
@@ -207,6 +207,24 @@ export class BoatManager {
     const group = new THREE.Group();
     const hullPivot = new THREE.Group();
     group.add(hullPivot);
+
+    // Đĩa Contact Shadow mềm dưới thân thuyền tạo độ bám mặt nước & bóng trên đáy cát nông
+    if (!isGhost) {
+      const spec = BOAT_SPECS[kind];
+      const shadowPlane = new THREE.PlaneGeometry(spec.halfWidth * 2.35, spec.halfLength * 2.25);
+      shadowPlane.rotateX(-Math.PI / 2);
+      const shadowMat = new THREE.MeshBasicMaterial({
+        map: tex.blobShadow,
+        transparent: true,
+        opacity: 0.56,
+        depthWrite: false,
+      });
+      const boatShadow = new THREE.Mesh(shadowPlane, shadowMat);
+      boatShadow.userData.isContactShadow = true;
+      boatShadow.position.y = -0.08;
+      boatShadow.renderOrder = 0;
+      group.add(boatShadow);
+    }
 
     if (kind === 'wooden_raft') {
       const logMat = new THREE.MeshStandardMaterial({
@@ -637,7 +655,7 @@ export class BoatManager {
     const pos = new THREE.Vector3(data.position.x, this.world.waterLevel, data.position.z);
     built.group.position.copy(pos);
     built.group.rotation.y = data.yaw ?? 0;
-    this.applyShadowsToBoat(built.group, this.quality === 'high');
+    this.applyShadowsToBoat(built.group, this.quality !== 'low');
     this.group.add(built.group);
 
     const entity: PlacedBoat = {
@@ -1253,7 +1271,7 @@ export class BoatManager {
 
     const streamOffsets =
       boat.kind === 'motorboat' ? [-1.15, 0, 1.15] : [-1.05, 1.05];
-    const maxPuffs = this.quality === 'high' ? 68 : 30;
+    const maxPuffs = this.quality === 'high' ? 68 : this.quality === 'medium' ? 44 : 24;
     if (this.wakePuffs.length >= maxPuffs) return;
 
     for (const lat of streamOffsets) {
@@ -1292,7 +1310,12 @@ export class BoatManager {
   }
 
   private spawnSplashParticles(origin: THREE.Vector3, count: number): void {
-    const n = this.quality === 'high' ? count : Math.max(4, Math.floor(count * 0.5));
+    const n =
+      this.quality === 'high'
+        ? count
+        : this.quality === 'medium'
+        ? Math.max(5, Math.floor(count * 0.7))
+        : Math.max(4, Math.floor(count * 0.5));
     for (let i = 0; i < n; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xe0f2fe,

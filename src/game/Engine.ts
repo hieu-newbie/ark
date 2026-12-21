@@ -1,13 +1,15 @@
 import * as THREE from 'three';
-import {
-  BIOME_CONFIGS,
-  getBiomeAt,
-  getEnvironmentTemperature,
-} from './BiomeSystem';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { getEnvironmentTemperature, WATER_LEVEL } from './BiomeSystem';
 import { BoatManager } from './BoatManager';
 import { BuildingManager } from './BuildingManager';
 import { DinoManager } from './DinoManager';
+import { FoliageInteractor } from './FoliageSystem';
 import { InputManager } from './InputManager';
+import { ParticleSystem } from './ParticleSystem';
 import { PlayerController } from './PlayerController';
 import { ProjectileManager } from './ProjectileManager';
 import {
@@ -18,6 +20,7 @@ import {
   parseSaveJsonString,
   saveToLocalStorage,
 } from './SaveManager';
+import { SkySystem } from './SkySystem';
 import { getProceduralTextures } from './TextureGenerator';
 import { TrapManager } from './TrapManager';
 import { World } from './World';
@@ -33,7 +36,7 @@ import {
   WorldSnapshotPayload,
 } from '../network/MultiplayerManager';
 import { useGameStore } from '../store/gameStore';
-import { GraphicsQuality } from '../types/game';
+import { BiomeId, GraphicsQuality } from '../types/game';
 
 const REAL_SECONDS_PER_GAME_DAY = 180; // 1 ngày trong game = 3 phút thực tế
 
@@ -41,53 +44,6 @@ function detectTouchPlatform(): boolean {
   if (typeof window === 'undefined') return false;
   return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 }
-
-interface FireflyDatum {
-  offsetX: number;
-  offsetZ: number;
-  baseHeight: number;
-  phase: number;
-  speed: number;
-}
-
-const SKY_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vDir;
-  void main() {
-    vDir = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const SKY_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uTopColor;
-  uniform vec3 uMidColor;
-  uniform vec3 uHorizonColor;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunColor;
-  uniform float uSunGlow;
-  varying vec3 vDir;
-
-  void main() {
-    vec3 dir = normalize(vDir);
-    float h = clamp(dir.y, 0.0, 1.0);
-    float midMix = pow(h, 0.42);
-    float topMix = smoothstep(0.16, 0.85, h);
-
-    vec3 col = mix(uHorizonColor, uMidColor, midMix);
-    col = mix(col, uTopColor, topMix);
-
-    if (dir.y < 0.0) {
-      col = mix(uHorizonColor, uHorizonColor * 0.72, clamp(-dir.y * 3.0, 0.0, 1.0));
-    }
-
-    float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-    float halo = pow(sunDot, 10.0) * 0.36 * uSunGlow;
-    float corona = pow(sunDot, 72.0) * 0.65 * uSunGlow;
-    col += uSunColor * (halo + corona);
-
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
 
 export class Engine {
   public readonly input: InputManager;
@@ -99,9 +55,14 @@ export class Engine {
 
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
+  private usePostProcessing = false;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
 
+  private sky: SkySystem;
+  private particles: ParticleSystem;
   private world: World;
   private projectiles: ProjectileManager;
   private player: PlayerController;
@@ -109,49 +70,33 @@ export class Engine {
   private sunLight: THREE.DirectionalLight;
   private moonLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
-  private skyDome: THREE.Mesh;
-  private skyUniforms: {
-    uTopColor: { value: THREE.Color };
-    uMidColor: { value: THREE.Color };
-    uHorizonColor: { value: THREE.Color };
-    uSunDir: { value: THREE.Vector3 };
-    uSunColor: { value: THREE.Color };
-    uSunGlow: { value: number };
-  };
-  private sunMesh: THREE.Mesh;
-  private moonMesh: THREE.Mesh;
-  private moonHalo: THREE.Mesh;
-  private starPoints: THREE.Points;
-  private fireflyPoints: THREE.Points;
-  private fireflyTex: THREE.CanvasTexture;
-  private fireflies: FireflyDatum[] = [];
+  private rimFillLight: THREE.DirectionalLight;
   private currentNightFactor = 0;
+  private currentBiomeId: BiomeId = 'beach';
 
-  private fog: THREE.FogExp2;
-  private skyColor = new THREE.Color(0x9fd9f6);
-  private blendedAtmosphereColor = new THREE.Color(0x9fd9f6);
-  private targetAtmosphereColor = new THREE.Color(0x9fd9f6);
-  private biomeTintColor = new THREE.Color(0x9ad8f4);
-  private readonly tmpTopCol = new THREE.Color();
-  private readonly tmpMidCol = new THREE.Color();
-  private readonly tmpHorCol = new THREE.Color();
-  private readonly tmpSunCol = new THREE.Color();
-  private readonly sunDayColor = new THREE.Color(0xfff7e0);
-  private readonly sunSunsetColor = new THREE.Color(0xff924c);
-  private readonly hemiSkyDay = new THREE.Color(0xc4ebff);
-  private readonly hemiSkyNight = new THREE.Color(0x648fc9);
-  private readonly hemiGroundDay = new THREE.Color(0x47663a);
-  private readonly hemiGroundNight = new THREE.Color(0x2a4056);
+  private readonly sunDayColor = new THREE.Color(0xfff6dc);
+  private readonly sunSunsetColor = new THREE.Color(0xff8e47);
+  private readonly hemiSkyDay = new THREE.Color(0x9ad8ff);
+  private readonly hemiSkyNight = new THREE.Color(0x618bc4);
+  private readonly hemiGroundDay = new THREE.Color(0x8c7a64);
+  private readonly hemiGroundNight = new THREE.Color(0x3a4756);
+  private readonly rimDayColor = new THREE.Color(0xdbeafe);
+  private readonly rimNightColor = new THREE.Color(0x93c5fd);
+
   private readonly _tempVec1 = new THREE.Vector3();
+  private readonly camForward = new THREE.Vector3();
+  private readonly camRight = new THREE.Vector3();
   private readonly shadowDir = new THREE.Vector3();
   private readonly shadowRight = new THREE.Vector3();
   private readonly shadowUp = new THREE.Vector3();
   private readonly shadowWorldUp = new THREE.Vector3(0, 1, 0);
   private readonly shadowAnchor = new THREE.Vector3();
+  private readonly foliageInteractorsBuf: FoliageInteractor[] = [];
 
   private readonly clock = new THREE.Clock();
   private readonly isMobilePlatform: boolean;
   private currentShadowRes = 2048;
+  private currentShadowRadius = 75;
   private rafId = 0;
   private elapsed = 0;
   private gameHours = 8.5;
@@ -179,7 +124,8 @@ export class Engine {
     });
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -187,92 +133,67 @@ export class Engine {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = this.skyColor;
-    this.fog = new THREE.FogExp2(this.skyColor.getHex(), 0.0044);
-    this.scene.fog = this.fog;
-
-    this.camera = new THREE.PerspectiveCamera(68, width / height, 0.1, 760);
+    this.camera = new THREE.PerspectiveCamera(68, width / height, 0.1, 780);
     this.scene.add(this.camera);
 
-    // Bầu trời Gradient Sky Dome (bình minh cam hồng -> trưa xanh trong -> hoàng hôn tím cam -> đêm xanh đậm)
-    this.skyUniforms = {
-      uTopColor: { value: new THREE.Color(0x2074c8) },
-      uMidColor: { value: new THREE.Color(0x5bb2f2) },
-      uHorizonColor: { value: new THREE.Color(0xbce7fc) },
-      uSunDir: { value: new THREE.Vector3(0.5, 0.6, -0.3).normalize() },
-      uSunColor: { value: new THREE.Color(0xffe6a3) },
-      uSunGlow: { value: 0.7 },
-    };
-    this.skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(520, 24, 16),
-      new THREE.ShaderMaterial({
-        vertexShader: SKY_VERTEX_SHADER,
-        fragmentShader: SKY_FRAGMENT_SHADER,
-        uniforms: this.skyUniforms,
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-      })
-    );
-    this.skyDome.renderOrder = -10;
-    this.scene.add(this.skyDome);
+    // 1. Bầu trời động (Bình minh / Trưa / Hoàng hôn / Đêm sao + Cực quang Vùng Tuyết) & Sương mù chân trời
+    this.sky = new SkySystem(this.scene);
+    this.scene.add(this.sky.group);
 
-    // Ánh sáng bầu trời (HemisphereLight) + Mặt trời & Ánh trăng (DirectionalLight)
-    this.hemiLight = new THREE.HemisphereLight(0xc2eaff, 0x45633a, 1.0);
+    // 2. Hệ thống Ánh sáng Điện ảnh 3 tầng:
+    //    - HemisphereLight (bầu trời xanh #9ad8ff + ánh sáng phản xạ mặt đất #8c7a64) xóa hoàn toàn bóng tối bệt
+    //    - DirectionalLight Mặt trời đổ bóng mềm PCFSoftShadowMap bám theo người chơi bán kính 75m
+    //    - Rim/Fill Light dịu bám theo hướng camera giúp loài da tối (Trike, Spino, Rex) luôn nổi rõ mắt, sừng & vân da
+    this.hemiLight = new THREE.HemisphereLight(0x9ad8ff, 0x8c7a64, 1.08);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 1.95);
+    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 2.02);
     this.currentShadowRes = this.isMobilePlatform ? 512 : 2048;
+    this.currentShadowRadius = 75;
     this.sunLight.shadow.mapSize.set(this.currentShadowRes, this.currentShadowRes);
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 260;
-    const d = 60;
+    this.sunLight.shadow.camera.far = 290;
+    const d = this.currentShadowRadius;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.normalBias = 0.045;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
     this.moonLight = new THREE.DirectionalLight(0xaad2ff, 0.9);
     this.scene.add(this.moonLight);
 
-    // Thiên thể Mặt trời, Mặt trăng lớn + quầng sáng và các vì sao ban đêm
-    this.sunMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(12.5, 1),
-      new THREE.MeshBasicMaterial({ color: 0xfef08a, fog: false })
+    this.rimFillLight = new THREE.DirectionalLight(0xdbeafe, 0.5);
+    this.rimFillLight.castShadow = false;
+    this.scene.add(this.rimFillLight);
+    this.scene.add(this.rimFillLight.target);
+
+    // 3. Hệ thống Hạt Môi Trường (Bụi nắng, Đom đóm, Tuyết rơi, Tro/Tàn lửa) & Bể hạt Tác động (Bụi chân khổng lồ, Bọt nước)
+    this.particles = new ParticleSystem(this.currentQuality);
+    this.scene.add(this.particles.group);
+
+    // 4. Hậu kỳ Post-Processing: EffectComposer + UnrealBloomPass dịu (threshold >= 0.85) + OutputPass (chỉ bật ở mức Cao)
+    const composerTarget = new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      samples: this.isMobilePlatform ? 0 : 4,
+    });
+    this.composer = new EffectComposer(this.renderer, composerTarget);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(width, height);
+    const renderPass = new RenderPass(this.scene, this.camera);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.32,
+      0.45,
+      0.85
     );
-    this.scene.add(this.sunMesh);
-
-    this.moonMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(15.5, 2),
-      new THREE.MeshBasicMaterial({ color: 0xeaf4ff, fog: false })
-    );
-    this.scene.add(this.moonMesh);
-
-    this.moonHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(23.5, 12, 10),
-      new THREE.MeshBasicMaterial({
-        color: 0x93c5fd,
-        transparent: true,
-        opacity: 0.2,
-        depthWrite: false,
-        fog: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    this.scene.add(this.moonHalo);
-
-    this.starPoints = this.createStarField();
-    this.scene.add(this.starPoints);
-
-    // Đom đóm phát sáng bay lơ lửng vào ban đêm ở Rừng rậm / Bãi biển / Đầm lầy
-    const fireflySetup = this.createFireflies();
-    this.fireflyPoints = fireflySetup.points;
-    this.fireflyTex = fireflySetup.texture;
-    this.scene.add(this.fireflyPoints);
+    const outputPass = new OutputPass();
+    this.composer.addPass(renderPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(outputPass);
 
     // Thế giới đảo + Bẫy + Khủng long + Đạn/Bola + Bộ điều khiển + Nhân vật
     this.world = new World(this.currentQuality);
@@ -307,6 +228,26 @@ export class Engine {
     this.scene.add(this.player.avatar);
     this.scene.add(this.player.dustGroup);
     this.scene.add(this.player.torchLight);
+
+    // Kết nối hạt bọt nước khi nhân vật bơi/lội & bụi đất dưới chân khủng long khổng lồ
+    this.player.onWaterSplash = (x, z, count, scale) => {
+      this.particles.emitWaterSplash(x, z, count, scale);
+    };
+    this.dinos.onGiantFootstep = (x, y, z, scale, biome) => {
+      if (y <= WATER_LEVEL + 0.08) {
+        this.particles.emitWaterSplash(x, z, 6, scale * 0.9);
+      } else {
+        const dustHex =
+          biome === 'snow'
+            ? 0xe6f0fa
+            : biome === 'desert'
+            ? 0xc29362
+            : biome === 'swamp'
+            ? 0x6b6a52
+            : 0xd2bda0;
+        this.particles.emitDustBurst(x, y, z, 7, scale, dustHex);
+      }
+    };
 
     // Hệ thống Multiplayer Co-op P2P (PeerJS Host-Client)
     this.multiplayer = new MultiplayerManager(this.world, {
@@ -472,123 +413,38 @@ export class Engine {
     this.loop(performance.now());
   }
 
-  private createStarField(): THREE.Points {
-    const count = 420;
-    const positions = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(0.12 + Math.random() * 0.88);
-      const r = 440;
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.cos(phi);
-      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-    }
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      color: 0xf1f5f9,
-      size: 2.8,
-      transparent: true,
-      opacity: 0,
-      fog: false,
-      depthWrite: false,
-    });
-    const points = new THREE.Points(geom, mat);
-    points.frustumCulled = false;
-    return points;
-  }
-
-  private createFireflies(): { points: THREE.Points; texture: THREE.CanvasTexture } {
-    const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d')!;
-    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(254, 255, 210, 1)');
-    grad.addColorStop(0.35, 'rgba(190, 242, 100, 0.85)');
-    grad.addColorStop(1, 'rgba(132, 204, 22, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 64);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.needsUpdate = true;
-
-    const count = 90;
-    const positions = new Float32Array(count * 3);
-    this.fireflies = [];
-    for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const dist = 4 + Math.random() * 34;
-      this.fireflies.push({
-        offsetX: Math.cos(angle) * dist,
-        offsetZ: Math.sin(angle) * dist,
-        baseHeight: 0.75 + Math.random() * 2.4,
-        phase: Math.random() * Math.PI * 2,
-        speed: 0.7 + Math.random() * 1.1,
-      });
-    }
-
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      map: texture,
-      color: 0xd9f99d,
-      size: 0.52,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
-    const points = new THREE.Points(geom, mat);
-    points.frustumCulled = false;
-    points.visible = false;
-    return { points, texture };
-  }
-
-  private updateFireflies(focusPos: THREE.Vector3): void {
-    const biome = getBiomeAt(focusPos.x, focusPos.z);
-    const biomeAllowsFireflies =
-      biome === 'beach' || biome === 'jungle' || biome === 'swamp';
-    const targetOpacity =
-      biomeAllowsFireflies && this.currentNightFactor > 0.25
-        ? THREE.MathUtils.clamp((this.currentNightFactor - 0.25) / 0.55, 0, 0.92)
-        : 0;
-
-    const mat = this.fireflyPoints.material as THREE.PointsMaterial;
-    if (targetOpacity <= 0.01) {
-      this.fireflyPoints.visible = false;
-      mat.opacity = 0;
-      return;
-    }
-
-    this.fireflyPoints.visible = true;
-    mat.opacity = targetOpacity * (0.78 + Math.sin(this.elapsed * 3.6) * 0.22);
-
-    const posAttr = this.fireflyPoints.geometry.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < this.fireflies.length; i++) {
-      const f = this.fireflies[i];
-      const wx = focusPos.x + f.offsetX + Math.sin(this.elapsed * f.speed + f.phase) * 2.2;
-      const wz = focusPos.z + f.offsetZ + Math.cos(this.elapsed * f.speed * 0.85 + f.phase) * 2.2;
-      const groundY = Math.max(this.world.waterLevel + 0.2, this.world.getTerrainHeight(wx, wz));
-      const wy = groundY + f.baseHeight + Math.sin(this.elapsed * 2.2 + f.phase * 1.7) * 0.45;
-      posAttr.setXYZ(i, wx, wy, wz);
-    }
-    posAttr.needsUpdate = true;
-  }
-
   public applyQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality;
     const isHigh = quality === 'high';
+    const isMedium = quality === 'medium';
     const isMobile = this.isMobilePlatform;
 
-    // Trên điện thoại/cảm ứng khóa pixelRatio tối đa 1.5 (mức Thấp 1.15); trên PC tối đa 2.0
-    const maxPixelRatio = isMobile ? (isHigh ? 1.5 : 1.15) : isHigh ? 2 : 1.25;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
+    // 3 mức đồ họa tối ưu cho PC & Mobile:
+    // - Thấp: tắt bóng động (giữ Contact Shadow), tắt Bloom, mật độ cỏ 45%, pixelRatio <= 1.15
+    // - Trung bình (mặc định Mobile): bóng mềm tầm gần (±44m), sóng phản chiếu, cỏ 70%, tắt Bloom
+    // - Cao (mặc định PC): bóng mềm phủ xa (±75m), mặt nước phân tầng + bọt sóng, Bloom nhẹ, cỏ 100%
+    const maxPixelRatio = isMobile
+      ? isHigh
+        ? 1.5
+        : isMedium
+        ? 1.35
+        : 1.1
+      : isHigh
+      ? 2.0
+      : isMedium
+      ? 1.5
+      : 1.25;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
+    this.renderer.setPixelRatio(pixelRatio);
 
-    // Trên Mobile: mức Cao dùng shadowMap 512x512 để giữ mượt 60 FPS, mức Thấp tắt bóng động hoàn toàn
-    const desiredShadowRes = isMobile ? 512 : 2048;
+    const shadowsEnabled = quality !== 'low';
+    const desiredShadowRes = isHigh
+      ? isMobile
+        ? 1024
+        : 2048
+      : isMobile
+      ? 512
+      : 1024;
     if (this.currentShadowRes !== desiredShadowRes) {
       this.currentShadowRes = desiredShadowRes;
       this.sunLight.shadow.mapSize.set(desiredShadowRes, desiredShadowRes);
@@ -598,22 +454,34 @@ export class Engine {
       }
     }
 
-    this.renderer.shadowMap.enabled = isHigh;
-    this.renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-    this.sunLight.castShadow = isHigh;
-    this.fog.density = isHigh
-      ? isMobile
-        ? 0.0052
-        : 0.0044
-      : isMobile
-      ? 0.0082
-      : 0.0072;
+    const desiredShadowRadius = isHigh ? 75 : 44;
+    if (this.currentShadowRadius !== desiredShadowRadius) {
+      this.currentShadowRadius = desiredShadowRadius;
+      this.sunLight.shadow.camera.left = -desiredShadowRadius;
+      this.sunLight.shadow.camera.right = desiredShadowRadius;
+      this.sunLight.shadow.camera.top = desiredShadowRadius;
+      this.sunLight.shadow.camera.bottom = -desiredShadowRadius;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
+
+    this.renderer.shadowMap.enabled = shadowsEnabled;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.sunLight.castShadow = shadowsEnabled;
+
+    // Hậu kỳ Bloom chỉ kích hoạt ở mức Cao
+    this.usePostProcessing = isHigh;
+    const w = Math.max(this.container.clientWidth, 1);
+    const h = Math.max(this.container.clientHeight, 1);
+    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(w, h);
 
     this.world.applyQuality(quality);
     this.traps.applyQuality(quality);
     this.buildings.applyQuality(quality);
     this.boats.applyQuality(quality);
     this.dinos.applyQuality(quality);
+    this.particles.applyQuality(quality);
   }
 
   public interactNearestBuilding(): void {
@@ -1097,6 +965,8 @@ export class Engine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.composer.setSize(width, height);
+    this.bloomPass.setSize(width, height);
   }
 
   private updateDayNight(dt: number): void {
@@ -1107,44 +977,43 @@ export class Engine {
       this.dayCount += 1;
     }
 
-    // 6h mọc ở Đông (góc 0), 12h đỉnh trời (PI/2), 18h lặn ở Tây (PI), 0h đáy trời
-    const sunAngle = ((this.gameHours - 6) / 24) * Math.PI * 2;
-    const orbitRadius = 330;
-    const sunDirX = Math.cos(sunAngle);
-    const sunDirY = Math.sin(sunAngle);
-    const sunDirZ = -0.28;
-    this.skyUniforms.uSunDir.value.set(sunDirX, sunDirY, sunDirZ).normalize();
-
-    // Neo Sky Dome, Mặt trời, Mặt trăng và Sao theo vị trí Camera để chân trời luôn vô tận trên bản đồ 800x800
-    const camPos = this.camera.position;
-    this.skyDome.position.copy(camPos);
-    this.starPoints.position.copy(camPos);
-    this.sunMesh.position.set(
-      camPos.x + sunDirX * orbitRadius,
-      camPos.y + sunDirY * orbitRadius,
-      camPos.z + sunDirZ * orbitRadius
-    );
-    this.moonMesh.position.set(
-      camPos.x - sunDirX * orbitRadius,
-      camPos.y - sunDirY * orbitRadius,
-      camPos.z - sunDirZ * orbitRadius
-    );
-    this.moonHalo.position.copy(this.moonMesh.position);
-
-    // Đổ bóng Mặt trời bám sát người chơi (khung [-60, 60]) có làm tròn theo texel bóng để tuyệt đối không rung/nhấp nháy!
-    const shadowFocus =
+    const focusPos =
       useGameStore.getState().screen === 'playing'
         ? this.player.position
         : this.camera.position;
-    this.shadowDir.set(sunDirX * 82, Math.max(24, sunDirY * 105), -28).normalize();
+
+    const skyRes = this.sky.update(
+      dt,
+      this.elapsed,
+      this.gameHours,
+      this.camera.position,
+      focusPos,
+      this.currentQuality,
+      this.isMobilePlatform
+    );
+    this.currentNightFactor = skyRes.nightFactor;
+    this.currentBiomeId = skyRes.biomeId;
+
+    // Đồng bộ bầu khí quyển cho mặt nước đại dương (phản xạ chân trời + lấp lánh mặt trời)
+    this.world.syncAtmosphere(
+      skyRes.horizonColor,
+      skyRes.sunDir,
+      skyRes.sunColor,
+      skyRes.nightFactor
+    );
+
+    // Đổ bóng Mặt trời bám sát người chơi (phủ bán kính 75m ở Cao / 44m ở Trung bình) làm tròn theo lưới texel chống rung bóng
+    this.shadowDir
+      .set(skyRes.sunDir.x * 86, Math.max(26, skyRes.sunDir.y * 108), -28)
+      .normalize();
     this.shadowRight.crossVectors(this.shadowWorldUp, this.shadowDir).normalize();
     this.shadowUp.crossVectors(this.shadowDir, this.shadowRight).normalize();
 
-    const texelWorldSize = (60 * 2) / this.currentShadowRes;
+    const texelWorldSize = (this.currentShadowRadius * 2) / this.currentShadowRes;
     const snapStep = texelWorldSize * 4;
-    const projRight = Math.round(shadowFocus.dot(this.shadowRight) / snapStep) * snapStep;
-    const projUp = Math.round(shadowFocus.dot(this.shadowUp) / snapStep) * snapStep;
-    const projFwd = Math.round(shadowFocus.dot(this.shadowDir) / snapStep) * snapStep;
+    const projRight = Math.round(focusPos.dot(this.shadowRight) / snapStep) * snapStep;
+    const projUp = Math.round(focusPos.dot(this.shadowUp) / snapStep) * snapStep;
+    const projFwd = Math.round(focusPos.dot(this.shadowDir) / snapStep) * snapStep;
 
     this.shadowAnchor
       .set(0, 0, 0)
@@ -1155,121 +1024,43 @@ export class Engine {
     this.sunLight.target.position.copy(this.shadowAnchor);
     this.sunLight.position
       .copy(this.shadowAnchor)
-      .addScaledVector(this.shadowDir, 118);
+      .addScaledVector(this.shadowDir, 132);
     this.sunLight.target.updateMatrixWorld();
 
     this.moonLight.position.set(
-      this.player.position.x - sunDirX * 72,
-      Math.max(48, -sunDirY * 85),
+      this.player.position.x - skyRes.sunDir.x * 74,
+      Math.max(48, -skyRes.sunDir.y * 88),
       this.player.position.z + 28
     );
 
-    const sunElev = sunDirY; // -1..+1
-    const dayFactor = THREE.MathUtils.clamp((sunElev + 0.1) / 0.5, 0, 1);
-    const twilightFactor = THREE.MathUtils.clamp(1 - Math.abs(sunElev - 0.04) / 0.28, 0, 1);
-    const isDawn = this.gameHours < 12;
-    const dawnFactor = isDawn ? twilightFactor : 0;
-    const sunsetFactor = isDawn ? 0 : twilightFactor;
-    const nightFactor = 1 - dayFactor;
-    this.currentNightFactor = nightFactor;
+    // Rim/Fill Light dịu hướng theo camera -> sinh vật da tối (Trike, Spino, Rex) luôn nổi rõ mắt, sừng & vân da khi ngược sáng
+    this.camera.getWorldDirection(this.camForward);
+    this.camRight.crossVectors(this.camForward, this.shadowWorldUp).normalize();
+    this.rimFillLight.target.position.copy(focusPos);
+    this.rimFillLight.position
+      .copy(this.camera.position)
+      .addScaledVector(this.camRight, 14)
+      .addScaledVector(this.shadowWorldUp, 11)
+      .addScaledVector(this.camForward, -16);
+    this.rimFillLight.target.updateMatrixWorld();
 
-    // Dải chuyển màu bầu trời Sky Dome: Bình minh cam hồng -> Trưa xanh trong -> Hoàng hôn tím cam -> Đêm xanh đậm
-    const topNight = 0x081329;
-    const topDay = 0x1d70c4;
-    const topDawn = 0x3b4d8c;
-    const topSunset = 0x2f2563;
+    this.sunLight.color
+      .copy(this.sunDayColor)
+      .lerp(this.sunSunsetColor, skyRes.twilightFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(0, 2.02, skyRes.dayFactor);
 
-    const midNight = 0x13294d;
-    const midDay = 0x5cb3f2;
-    const midDawn = 0xdf7b8f;
-    const midSunset = 0xc95574;
+    this.moonLight.intensity = THREE.MathUtils.lerp(0.08, 1.02, skyRes.nightFactor);
 
-    const horNight = 0x213f6b;
-    const horDay = 0xbbe6fc;
-    const horDawn = 0xfba874;
-    const horSunset = 0xf48248;
+    this.hemiLight.color.copy(this.hemiSkyNight).lerp(this.hemiSkyDay, skyRes.dayFactor);
+    this.hemiLight.groundColor
+      .copy(this.hemiGroundNight)
+      .lerp(this.hemiGroundDay, skyRes.dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.88, 1.12, skyRes.dayFactor);
 
-    this.tmpTopCol.setHex(topNight).lerp(this.tmpSunCol.setHex(topDay), dayFactor);
-    this.tmpTopCol.lerp(this.tmpSunCol.setHex(topDawn), dawnFactor * 0.72);
-    this.tmpTopCol.lerp(this.tmpSunCol.setHex(topSunset), sunsetFactor * 0.78);
-
-    this.tmpMidCol.setHex(midNight).lerp(this.tmpSunCol.setHex(midDay), dayFactor);
-    this.tmpMidCol.lerp(this.tmpSunCol.setHex(midDawn), dawnFactor * 0.78);
-    this.tmpMidCol.lerp(this.tmpSunCol.setHex(midSunset), sunsetFactor * 0.8);
-
-    this.tmpHorCol.setHex(horNight).lerp(this.tmpSunCol.setHex(horDay), dayFactor);
-    this.tmpHorCol.lerp(this.tmpSunCol.setHex(horDawn), dawnFactor * 0.82);
-    this.tmpHorCol.lerp(this.tmpSunCol.setHex(horSunset), sunsetFactor * 0.86);
-
-    // Pha màu sương mù FogExp2 màu xanh ấm / vàng nắng (ban ngày) & thay đổi tự nhiên theo quần xã
-    const samplePos =
-      useGameStore.getState().screen === 'playing'
-        ? this.player.position
-        : this.camera.position;
-    const biomeId = getBiomeAt(samplePos.x, samplePos.z);
-    const biomeCfg = BIOME_CONFIGS[biomeId];
-    this.biomeTintColor.setHex(biomeCfg.fogTintHex);
-    const biomeNightScale = THREE.MathUtils.lerp(0.36, 1.0, dayFactor);
-    this.biomeTintColor.multiplyScalar(biomeNightScale);
-
-    // Ban ngày thêm chút sắc vàng nắng ấm hòa vào đường chân trời tạo chiều sâu khí quyển 3D
-    const warmSunHaze = this.tmpSunCol.setHex(0xdfd8bd);
-    this.targetAtmosphereColor
-      .copy(this.tmpHorCol)
-      .lerp(warmSunHaze, dayFactor * 0.18)
-      .lerp(this.biomeTintColor, biomeCfg.fogBlend);
-    this.blendedAtmosphereColor.lerp(
-      this.targetAtmosphereColor,
-      dt > 0 ? Math.min(1, dt * 2.5) : 1
-    );
-
-    const baseFogDensity =
-      this.currentQuality === 'high'
-        ? this.isMobilePlatform
-          ? 0.0052
-          : 0.0044
-        : this.isMobilePlatform
-        ? 0.0082
-        : 0.0072;
-    const biomeDensityMult =
-      biomeId === 'swamp'
-        ? 1.48
-        : biomeId === 'snow'
-        ? 1.24
-        : biomeId === 'desert'
-        ? 1.15
-        : 1.0;
-    const targetDensity = baseFogDensity * biomeDensityMult * THREE.MathUtils.lerp(1.16, 1.0, dayFactor);
-    this.fog.density += (targetDensity - this.fog.density) * (dt > 0 ? Math.min(1, dt * 2.5) : 1);
-
-    this.skyUniforms.uTopColor.value.copy(this.tmpTopCol);
-    this.skyUniforms.uMidColor.value
-      .copy(this.tmpMidCol)
-      .lerp(this.blendedAtmosphereColor, 0.25);
-    this.skyUniforms.uHorizonColor.value.copy(this.blendedAtmosphereColor);
-    this.skyUniforms.uSunColor.value
-      .setHex(0xfff1b8)
-      .lerp(this.tmpSunCol.setHex(0xff7e47), twilightFactor);
-    this.skyUniforms.uSunGlow.value = THREE.MathUtils.clamp(dayFactor * 0.75 + twilightFactor * 0.85, 0, 1.25);
-
-    this.scene.background = this.blendedAtmosphereColor;
-    this.fog.color.copy(this.blendedAtmosphereColor);
-
-    this.sunLight.color.copy(this.sunDayColor).lerp(this.sunSunsetColor, twilightFactor);
-    this.sunLight.intensity = THREE.MathUtils.lerp(0, 1.92, dayFactor);
-
-    // Ánh trăng xanh bạc cường độ vừa phải giúp ban đêm có chiều sâu & nhìn rõ địa hình, cây cối, khủng long
-    this.moonLight.intensity = THREE.MathUtils.lerp(0.08, 1.05, nightFactor);
-    (this.moonHalo.material as THREE.MeshBasicMaterial).opacity =
-      THREE.MathUtils.lerp(0.04, 0.24, nightFactor);
-
-    this.hemiLight.color.copy(this.hemiSkyNight).lerp(this.hemiSkyDay, dayFactor);
-
-    this.hemiLight.groundColor.copy(this.hemiGroundNight).lerp(this.hemiGroundDay, dayFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.86, 1.05, dayFactor);
-
-    (this.starPoints.material as THREE.PointsMaterial).opacity =
-      THREE.MathUtils.clamp((nightFactor - 0.2) / 0.72, 0, 0.95);
+    this.rimFillLight.color
+      .copy(this.rimNightColor)
+      .lerp(this.rimDayColor, skyRes.dayFactor);
+    this.rimFillLight.intensity = THREE.MathUtils.lerp(0.32, 0.52, skyRes.dayFactor);
   }
 
   private updateMenuCamera(): void {
@@ -1367,7 +1158,16 @@ export class Engine {
         this.world.getCullRadius()
       );
       this.projectiles.update(dt, this.world, this.dinos);
-      this.updateFireflies(this.player.position);
+      this.world.setFoliageInteractors(
+        this.dinos.collectFoliageInteractors(this.player.position, this.foliageInteractorsBuf)
+      );
+      this.particles.update(
+        dt,
+        this.elapsed,
+        this.player.position,
+        this.currentBiomeId,
+        this.currentNightFactor
+      );
 
       // Đồng bộ P2P Multiplayer (18Hz người chơi, 10Hz khủng long từ Host, nội suy đồng đội 3D)
       this.multiplayer.update(dt, this.elapsed);
@@ -1419,7 +1219,13 @@ export class Engine {
     } else {
       this.updateMenuCamera();
       this.updateDayNight(dt * 0.25);
-      this.updateFireflies(this.camera.position);
+      this.particles.update(
+        dt,
+        this.elapsed,
+        this.camera.position,
+        this.currentBiomeId,
+        this.currentNightFactor
+      );
       this.multiplayer.update(dt, this.elapsed);
     }
 
@@ -1500,7 +1306,11 @@ export class Engine {
       }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.usePostProcessing) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   };
 
   public dispose(): void {
@@ -1520,20 +1330,10 @@ export class Engine {
     this.boats.dispose();
     this.projectiles.dispose();
     this.world.dispose();
-
-    this.skyDome.geometry.dispose();
-    (this.skyDome.material as THREE.Material).dispose();
-    this.sunMesh.geometry.dispose();
-    (this.sunMesh.material as THREE.Material).dispose();
-    this.moonMesh.geometry.dispose();
-    (this.moonMesh.material as THREE.Material).dispose();
-    this.moonHalo.geometry.dispose();
-    (this.moonHalo.material as THREE.Material).dispose();
-    this.starPoints.geometry.dispose();
-    (this.starPoints.material as THREE.Material).dispose();
-    this.fireflyPoints.geometry.dispose();
-    (this.fireflyPoints.material as THREE.Material).dispose();
-    this.fireflyTex.dispose();
+    this.sky.dispose();
+    this.particles.dispose();
+    this.bloomPass.dispose();
+    this.composer.dispose();
     getProceduralTextures().dispose();
 
     this.renderer.dispose();

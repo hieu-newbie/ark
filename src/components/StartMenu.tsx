@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Compass,
   Gamepad2,
+  Layers,
   Monitor,
   Play,
   RotateCcw,
@@ -124,11 +125,11 @@ export const StartMenu: React.FC<StartMenuProps> = ({
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
               Mức đồ họa
             </p>
-            <div className="grid grid-cols-1 gap-2">
+            <div className="grid grid-cols-1 gap-1.5">
               <button
                 type="button"
                 onClick={() => setQuality('low')}
-                className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs sm:text-sm font-medium transition cursor-pointer ${
+                className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left text-xs font-medium transition cursor-pointer ${
                   settings.quality === 'low'
                     ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
                     : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
@@ -136,15 +137,35 @@ export const StartMenu: React.FC<StartMenuProps> = ({
               >
                 <Zap className="w-4 h-4 shrink-0 text-amber-300" />
                 <div>
-                  <div>Thấp (Mượt cho Mobile)</div>
-                  <div className="text-[11px] text-slate-400">Tắt đổ bóng, tối ưu FPS tối đa</div>
+                  <div className="font-bold">Thấp (Tiết kiệm pin / Mobile yếu)</div>
+                  <div className="text-[10px] text-slate-400">
+                    Tắt bóng động, giữ Contact Shadow, cỏ 45%
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setQuality('medium')}
+                className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left text-xs font-medium transition cursor-pointer ${
+                  settings.quality === 'medium'
+                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                    : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                <Layers className="w-4 h-4 shrink-0 text-teal-300" />
+                <div>
+                  <div className="font-bold">Trung bình (Mặc định Mobile)</div>
+                  <div className="text-[10px] text-slate-400">
+                    Bóng mềm tầm gần, sóng phản chiếu, cỏ 70%
+                  </div>
                 </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => setQuality('high')}
-                className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs sm:text-sm font-medium transition cursor-pointer ${
+                className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left text-xs font-medium transition cursor-pointer ${
                   settings.quality === 'high'
                     ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
                     : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
@@ -152,8 +173,10 @@ export const StartMenu: React.FC<StartMenuProps> = ({
               >
                 <Sparkles className="w-4 h-4 shrink-0 text-sky-300" />
                 <div>
-                  <div>Cao (Có đổ bóng)</div>
-                  <div className="text-[11px] text-slate-400">Bóng đổ mặt trời, khử răng cưa</div>
+                  <div className="font-bold">Cao (Mặc định PC • Điện ảnh)</div>
+                  <div className="text-[10px] text-slate-400">
+                    Bóng 75m, Bloom, bọt sóng bờ biển, cỏ 100%
+                  </div>
                 </div>
               </button>
             </div>

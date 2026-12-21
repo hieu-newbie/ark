@@ -3,6 +3,7 @@ import * as THREE from 'three';
 export interface ProceduralTextureSet {
   terrainDiffuse: THREE.CanvasTexture;
   terrainBump: THREE.CanvasTexture;
+  terrainRoughness: THREE.CanvasTexture;
   sandDiffuse: THREE.CanvasTexture;
   grassDiffuse: THREE.CanvasTexture;
   snowDiffuse: THREE.CanvasTexture;
@@ -15,8 +16,11 @@ export interface ProceduralTextureSet {
   leatherDiffuse: THREE.CanvasTexture;
   leatherBump: THREE.CanvasTexture;
   waterBump: THREE.CanvasTexture;
+  waterNormal1: THREE.CanvasTexture;
+  waterNormal2: THREE.CanvasTexture;
   shoreFoamAlpha: THREE.CanvasTexture;
   blobShadow: THREE.CanvasTexture;
+  softParticle: THREE.CanvasTexture;
   dinoScalesDiffuse: THREE.CanvasTexture;
   dinoScalesBump: THREE.CanvasTexture;
   dinoStripesDiffuse: THREE.CanvasTexture;
@@ -97,9 +101,11 @@ function drawWrappedEllipse(
 function generateTerrainPair(): {
   diffuse: THREE.CanvasTexture;
   bump: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
 } {
   const [cCol, ctxCol] = createCanvas();
   const [cBump, ctxBump] = createCanvas();
+  const [cRough, ctxRough] = createCanvas();
   const rand = makeRand(101);
 
   // Nền trung tính sáng để nhân với Vertex Colors mà không làm xỉn màu 6 quần xã
@@ -107,6 +113,9 @@ function generateTerrainPair(): {
   ctxCol.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
   ctxBump.fillStyle = '#808080';
   ctxBump.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+  // Roughness map nền ~0.88 (224/255), biến thiên vi mô từ 0.72 (cát ẩm/đá mài) -> 0.98 (đất/cỏ nhám)
+  ctxRough.fillStyle = '#e0e0e0';
+  ctxRough.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
   // Mảng đốm cỏ / đất / tuyết xốp lớn tạo chiều sâu bề mặt
   for (let i = 0; i < 240; i++) {
@@ -134,9 +143,18 @@ function generateTerrainPair(): {
       rot,
       bright ? 'rgba(220,220,220,0.22)' : 'rgba(40,40,40,0.22)'
     );
+    drawWrappedEllipse(
+      ctxRough,
+      x,
+      y,
+      rx,
+      ry,
+      rot,
+      bright ? 'rgba(182,182,182,0.34)' : 'rgba(252,252,252,0.34)'
+    );
   }
 
-  // Hạt cát mịn & nhánh cỏ nhỏ li ti
+  // Hạt cát mịn, sỏi li ti & nhánh cỏ nhỏ tạo hiệu ứng tách ánh sáng thật
   for (let i = 0; i < 1600; i++) {
     const x = rand() * TEX_SIZE;
     const y = rand() * TEX_SIZE;
@@ -149,12 +167,17 @@ function generateTerrainPair(): {
     const bv = rand() > 0.5 ? 210 : 55;
     ctxBump.fillStyle = `rgba(${bv},${bv},${bv},0.35)`;
     ctxBump.fillRect(x, y, w, h);
+
+    const rv = rand() > 0.45 ? 248 : 175;
+    ctxRough.fillStyle = `rgba(${rv},${rv},${rv},0.28)`;
+    ctxRough.fillRect(x, y, w, h);
   }
 
   return {
     // Repeat = (1, 1) vì mỗi chunk địa hình 128x128 tính trực tiếp UV theo tọa độ thế giới (wx / 12, wz / 12) để nối liền mạch tuyệt đối
     diffuse: finalizeTexture(cCol, 1, 1, true),
     bump: finalizeTexture(cBump, 1, 1, false),
+    roughness: finalizeTexture(cRough, 1, 1, false),
   };
 }
 
@@ -786,6 +809,96 @@ function generateWaterBump(): THREE.CanvasTexture {
   return finalizeTexture(c, 34, 34, false);
 }
 
+/**
+ * Sinh Normal Map sóng biển liền mạch (tangent-space RGB) từ trường sóng tuần hoàn đa tần số,
+ * giúp mặt nước có ánh nắng lấp lánh và phản chiếu bầu trời sắc nét ở 2 tầng cuộn ngược chiều nhau.
+ */
+function generateWaterNormalMap(seed: number, strength: number, fineScale: boolean): THREE.CanvasTexture {
+  const [c, ctx] = createCanvas();
+  const img = ctx.createImageData(TEX_SIZE, TEX_SIZE);
+  const rand = makeRand(seed);
+
+  // Tập các thành phần sóng tuần hoàn nguyên (k_x, k_y là số nguyên => tile 100% liền mạch 4 cạnh!)
+  const waves: Array<{ kx: number; ky: number; amp: number; phase: number }> = [];
+  const count = fineScale ? 18 : 14;
+  for (let i = 0; i < count; i++) {
+    const baseFreq = fineScale ? 3 + Math.floor(rand() * 7) : 1 + Math.floor(rand() * 5);
+    const kx = (rand() > 0.5 ? 1 : -1) * baseFreq;
+    const ky = (rand() > 0.5 ? 1 : -1) * (1 + Math.floor(rand() * (fineScale ? 6 : 4)));
+    waves.push({
+      kx,
+      ky,
+      amp: (0.45 + rand() * 0.75) / Math.hypot(kx, ky),
+      phase: rand() * Math.PI * 2,
+    });
+  }
+
+  const heightField = new Float32Array(TEX_SIZE * TEX_SIZE);
+  const twoPi = Math.PI * 2;
+  for (let py = 0; py < TEX_SIZE; py++) {
+    const v = py / TEX_SIZE;
+    for (let px = 0; px < TEX_SIZE; px++) {
+      const u = px / TEX_SIZE;
+      let h = 0;
+      for (let w = 0; w < waves.length; w++) {
+        const wv = waves[w];
+        const arg = twoPi * (wv.kx * u + wv.ky * v) + wv.phase;
+        h += Math.sin(arg) * wv.amp + 0.25 * Math.cos(arg * 2 + 0.5) * wv.amp;
+      }
+      heightField[py * TEX_SIZE + px] = h;
+    }
+  }
+
+  const data = img.data;
+  for (let py = 0; py < TEX_SIZE; py++) {
+    const yUp = (py - 1 + TEX_SIZE) % TEX_SIZE;
+    const yDn = (py + 1) % TEX_SIZE;
+    for (let px = 0; px < TEX_SIZE; px++) {
+      const xLt = (px - 1 + TEX_SIZE) % TEX_SIZE;
+      const xRt = (px + 1) % TEX_SIZE;
+
+      const dX = (heightField[py * TEX_SIZE + xRt] - heightField[py * TEX_SIZE + xLt]) * strength;
+      const dY = (heightField[yDn * TEX_SIZE + px] - heightField[yUp * TEX_SIZE + px]) * strength;
+
+      let nx = -dX;
+      let ny = -dY;
+      let nz = 1.0;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const idx = (py * TEX_SIZE + px) * 4;
+      data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  return finalizeTexture(c, 1, 1, false);
+}
+
+function generateSoftParticleTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0.0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.4, 'rgba(255,255,255,0.75)');
+  grad.addColorStop(0.78, 'rgba(255,255,255,0.18)');
+  grad.addColorStop(1.0, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function generateShoreFoamTexture(): THREE.CanvasTexture {
   const [c, ctx] = createCanvas();
   const rand = makeRand(808);
@@ -820,10 +933,12 @@ function generateShoreFoamTexture(): THREE.CanvasTexture {
 function generateBlobShadowTexture(): THREE.CanvasTexture {
   const [c, ctx] = createCanvas();
   const half = TEX_SIZE / 2;
-  const grad = ctx.createRadialGradient(half, half, 10, half, half, half - 4);
-  grad.addColorStop(0, 'rgba(8, 15, 26, 0.74)');
-  grad.addColorStop(0.55, 'rgba(8, 15, 26, 0.42)');
-  grad.addColorStop(1, 'rgba(8, 15, 26, 0)');
+  // Bóng tiếp xúc (Contact Shadow) lõi đậm ấm tự nhiên + viền tỏa mờ mịn loại bỏ cảm giác vật thể lơ lửng
+  const grad = ctx.createRadialGradient(half, half, 6, half, half, half - 4);
+  grad.addColorStop(0, 'rgba(10, 14, 22, 0.84)');
+  grad.addColorStop(0.32, 'rgba(12, 18, 28, 0.62)');
+  grad.addColorStop(0.65, 'rgba(12, 18, 28, 0.28)');
+  grad.addColorStop(1, 'rgba(12, 18, 28, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
@@ -873,12 +988,16 @@ export function getProceduralTextures(): ProceduralTextureSet {
   );
 
   const waterBump = generateWaterBump();
+  const waterNormal1 = generateWaterNormalMap(711, 2.4, false);
+  const waterNormal2 = generateWaterNormalMap(733, 1.85, true);
   const shoreFoamAlpha = generateShoreFoamTexture();
   const blobShadow = generateBlobShadowTexture();
+  const softParticle = generateSoftParticleTexture();
 
   const allTextures = [
     terrain.diffuse,
     terrain.bump,
+    terrain.roughness,
     sandDiffuse,
     grassDiffuse,
     snowDiffuse,
@@ -891,8 +1010,11 @@ export function getProceduralTextures(): ProceduralTextureSet {
     leather.diffuse,
     leather.bump,
     waterBump,
+    waterNormal1,
+    waterNormal2,
     shoreFoamAlpha,
     blobShadow,
+    softParticle,
     scales.diffuse,
     scales.bump,
     stripes.diffuse,
@@ -912,6 +1034,7 @@ export function getProceduralTextures(): ProceduralTextureSet {
   cachedSet = {
     terrainDiffuse: terrain.diffuse,
     terrainBump: terrain.bump,
+    terrainRoughness: terrain.roughness,
     sandDiffuse,
     grassDiffuse,
     snowDiffuse,
@@ -924,8 +1047,11 @@ export function getProceduralTextures(): ProceduralTextureSet {
     leatherDiffuse: leather.diffuse,
     leatherBump: leather.bump,
     waterBump,
+    waterNormal1,
+    waterNormal2,
     shoreFoamAlpha,
     blobShadow,
+    softParticle,
     dinoScalesDiffuse: scales.diffuse,
     dinoScalesBump: scales.bump,
     dinoStripesDiffuse: stripes.diffuse,

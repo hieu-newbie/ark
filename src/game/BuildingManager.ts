@@ -867,7 +867,7 @@ export class BuildingManager {
     built.group.position.copy(opts.position);
     built.group.rotation.y = opts.rotationY;
 
-    const enableShadow = this.quality === 'high';
+    const enableShadow = this.quality !== 'low';
     built.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = enableShadow;
@@ -1341,7 +1341,7 @@ export class BuildingManager {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    const enable = quality === 'high';
+    const enable = quality !== 'low';
     for (const b of this.buildings) {
       b.group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {

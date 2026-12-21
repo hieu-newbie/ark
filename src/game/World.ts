@@ -11,15 +11,15 @@ import {
 } from '../types/game';
 import {
   getBiomeAt,
-  getCoastRadius,
   getSafeSpawnCoords,
   getTerrainHeight as sampleTerrainHeight,
-  OCEAN_SIZE,
+  getTerrainSlopeAngles,
   WATER_LEVEL,
 } from './BiomeSystem';
 import { ChunkManager, ChunkTrunkCollider, WorldChunk } from './ChunkManager';
-import { FoliageSystem } from './FoliageSystem';
+import { FoliageInteractor, FoliageSystem } from './FoliageSystem';
 import { getProceduralTextures } from './TextureGenerator';
+import { WaterSystem } from './WaterSystem';
 import { getWorldSeed, setWorldSeed as setGeneratorWorldSeed } from './WorldGenerator';
 
 export interface WorldResourceNode extends ResourceNodeData {
@@ -49,10 +49,42 @@ interface CloudBankEntry {
 
 const RESPAWN_SECONDS = 45;
 const GRID_CELL_SIZE = 32;
-const WATER_SEGMENTS = 64;
-const WATER_GRID_STEP = OCEAN_SIZE / WATER_SEGMENTS; // 1280 / 64 = 20.0 đơn vị chính xác
-const WATER_BUMP_REPEAT = 34;
 const CLOUD_WRAP_SPAN = 920; // Lặp vô hạn mây trên diện tích 920x920 bám quanh người chơi
+
+/** Tiêm hiệu ứng gió đung đưa nhẹ cho tán lá cây cổ thụ, cây cọ và cây đầm lầy */
+function applyCanopyWindSway(
+  material: THREE.MeshStandardMaterial,
+  windUniform: { value: number },
+  swayAmp: number,
+  cacheKey: string
+): void {
+  material.customProgramCacheKey = () => cacheKey;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uCanopyWind = windUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform float uCanopyWind;
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        vec4 canopyW = modelMatrix * vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          canopyW = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+        #endif
+        float cWave = sin(uCanopyWind * 1.45 + canopyW.x * 0.16 + canopyW.z * 0.12)
+                    + 0.45 * cos(uCanopyWind * 2.3 + canopyW.z * 0.22);
+        transformed.x += cWave * ${swayAmp.toFixed(4)};
+        transformed.z += cWave * ${(swayAmp * 0.72).toFixed(4)};
+        `
+      );
+  };
+}
 
 function createSeededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -129,16 +161,14 @@ function createBroadLeafFrondGeometry(): THREE.BufferGeometry {
 export class World {
   public readonly group = new THREE.Group();
   public readonly waterLevel = WATER_LEVEL;
+  public readonly water: WaterSystem;
   public onResourceHit?: (resourceId: string, damage: number, depleted: boolean) => void;
 
   private terrainMaterial!: THREE.MeshStandardMaterial;
   private chunkManager!: ChunkManager;
-
-  private waterMesh!: THREE.Mesh;
-  private shoreFoamMesh!: THREE.Mesh;
-  private waterBaseY!: Float32Array;
-  private waterDriftX = 0;
-  private waterDriftY = 0;
+  private readonly canopyWindUniform = { value: 0 };
+  private readonly contactShadowGeom = new THREE.PlaneGeometry(1, 1);
+  private contactShadowMat!: THREE.MeshBasicMaterial;
 
   private cloudLayerLow = new THREE.Group();
   private cloudLayerHigh = new THREE.Group();
@@ -172,10 +202,31 @@ export class World {
     this.isMobileDevice =
       typeof window !== 'undefined' &&
       ('ontouchstart' in window || navigator.maxTouchPoints > 0);
-    this.cullRadius = quality === 'high' ? (this.isMobileDevice ? 135 : 175) : this.isMobileDevice ? 92 : 105;
+    this.cullRadius =
+      quality === 'high'
+        ? this.isMobileDevice
+          ? 145
+          : 185
+        : quality === 'medium'
+        ? this.isMobileDevice
+          ? 125
+          : 145
+        : this.isMobileDevice
+        ? 92
+        : 108;
+    this.contactShadowGeom.rotateX(-Math.PI / 2);
+    this.contactShadowMat = new THREE.MeshBasicMaterial({
+      map: getProceduralTextures().blobShadow,
+      transparent: true,
+      opacity: 0.66,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
     this.sharedGeoms = new Set<THREE.BufferGeometry>([
       this.sharedLeafFrondGeom,
       this.sharedBerryGeom,
+      this.contactShadowGeom,
     ]);
 
     this.initSharedMaterials();
@@ -193,11 +244,12 @@ export class World {
     });
     this.group.add(this.chunkManager.group);
 
-    this.buildWater();
-    this.buildShoreFoam();
+    // Mặt biển đại dương thế hệ mới (2 lớp Normal Map cuộn ngược chiều + phân tầng độ sâu + bọt sóng bờ biển)
+    this.water = new WaterSystem(quality);
+    this.group.add(this.water.group);
     this.buildClouds();
 
-    // Hệ thống thảm thực vật dày (Cỏ rậm, Dương xỉ tiền sử, Hoa dại, Đá cuội, Vỏ sò, Cành khô) có gió thổi
+    // Hệ thống thảm thực vật dày (Cỏ rậm, Dương xỉ tiền sử, Hoa dại, Đá cuội, Vỏ sò, Cành khô) có gió thổi & rẽ cỏ
     this.foliage = new FoliageSystem(quality);
     this.group.add(this.foliage.group);
 
@@ -205,6 +257,7 @@ export class World {
     this.chunkManager.forceLoadAround(spawn.x, spawn.z);
     this.applyQuality(quality);
     this.foliage.rebuildAround(spawn.x, spawn.z);
+    this.water.update(0, spawn);
   }
 
   public getSeed(): number {
@@ -232,6 +285,7 @@ export class World {
       this.bgTrunkGrid.clear();
       this.chunkManager.forceLoadAround(target.x, target.z);
       this.foliage.rebuildAround(target.x, target.z);
+      this.water.invalidateDepthCache();
     } else {
       this.chunkManager.forceLoadAround(target.x, target.z);
       this.foliage.rebuildAround(target.x, target.z);
@@ -324,8 +378,9 @@ export class World {
       vertexColors: true,
       map: tex.terrainDiffuse,
       bumpMap: tex.terrainBump,
-      bumpScale: 0.36,
-      roughness: 0.94,
+      bumpScale: 0.42,
+      roughnessMap: tex.terrainRoughness,
+      roughness: 1.0,
       metalness: 0.0,
       flatShading: true,
     });
@@ -410,11 +465,12 @@ export class World {
       }),
       jungleLeafInstanced: new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        vertexColors: true,
         map: tex.foliageDiffuse,
         bumpMap: tex.foliageBump,
         bumpScale: 0.16,
         emissive: 0x132e15,
-        emissiveIntensity: 0.22,
+        emissiveIntensity: 0.2,
         roughness: 0.88,
         metalness: 0.0,
         flatShading: true,
@@ -455,6 +511,7 @@ export class World {
       }),
       swampLeaf: new THREE.MeshStandardMaterial({
         color: 0x4f7037,
+        vertexColors: true,
         map: tex.foliageDiffuse,
         bumpMap: tex.foliageBump,
         bumpScale: 0.16,
@@ -607,6 +664,14 @@ export class World {
         flatShading: true,
       }),
     };
+
+    // Thêm hiệu ứng gió đung đưa mượt trên GPU cho tán lá cây
+    applyCanopyWindSway(this.sharedMats.palmLeaf, this.canopyWindUniform, 0.11, 'ark-canopy-palm-v1');
+    applyCanopyWindSway(this.sharedMats.palmLeafLight, this.canopyWindUniform, 0.12, 'ark-canopy-palm-l-v1');
+    applyCanopyWindSway(this.sharedMats.jungleLeaf, this.canopyWindUniform, 0.08, 'ark-canopy-jungle-v1');
+    applyCanopyWindSway(this.sharedMats.jungleLeafLight, this.canopyWindUniform, 0.095, 'ark-canopy-jungle-l-v1');
+    applyCanopyWindSway(this.sharedMats.jungleLeafInstanced, this.canopyWindUniform, 0.09, 'ark-canopy-jinst-v1');
+    applyCanopyWindSway(this.sharedMats.swampLeaf, this.canopyWindUniform, 0.075, 'ark-canopy-swamp-v1');
   }
 
   public getTerrainHeight(x: number, z: number): number {
@@ -626,111 +691,17 @@ export class World {
     return new THREE.Vector3(s.x, s.y, s.z);
   }
 
-  private buildWater(): void {
-    const tex = getProceduralTextures();
-    // Mặt đại dương vô hạn (1280x1280 luôn bám theo người chơi, gợn sóng & UV khóa theo tọa độ thế giới)
-    const geom = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, WATER_SEGMENTS, WATER_SEGMENTS);
-    geom.rotateX(-Math.PI / 2);
-
-    const pos = geom.attributes.position as THREE.BufferAttribute;
-    this.waterBaseY = new Float32Array(pos.count);
-    for (let i = 0; i < pos.count; i++) {
-      this.waterBaseY[i] = pos.getY(i);
-    }
-
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0x0f88ba,
-      emissive: 0x052b40,
-      emissiveIntensity: 0.24,
-      bumpMap: tex.waterBump,
-      bumpScale: 0.44,
-      roughness: 0.22,
-      metalness: 0.12,
-      transparent: true,
-      opacity: 0.84,
-      flatShading: true,
-    });
-
-    this.waterMesh = new THREE.Mesh(geom, mat);
-    this.waterMesh.position.y = this.waterLevel;
-    this.waterMesh.receiveShadow = true;
-    this.group.add(this.waterMesh);
+  public setFoliageInteractors(interactors: FoliageInteractor[]): void {
+    this.foliage.setInteractors(interactors);
   }
 
-  /** Dải bọt sóng trắng ven bờ cát bám sát đường bờ Đảo Khởi Đầu (tự ẩn khi đi sang quần đảo xa) */
-  private buildShoreFoam(): void {
-    const tex = getProceduralTextures();
-    const segments = 180;
-    const positions = new Float32Array((segments + 1) * 2 * 3);
-    const uvs = new Float32Array((segments + 1) * 2 * 2);
-    const indices: number[] = [];
-
-    for (let i = 0; i <= segments; i++) {
-      const t = i / segments;
-      const angle = t * Math.PI * 2;
-      const ca = Math.cos(angle);
-      const sa = Math.sin(angle);
-
-      const estR = getCoastRadius(ca * 300, sa * 300);
-      let lo = Math.max(120, estR - 55);
-      let hi = estR + 55;
-      for (let iter = 0; iter < 10; iter++) {
-        const mid = (lo + hi) * 0.5;
-        if (sampleTerrainHeight(ca * mid, sa * mid) > WATER_LEVEL) {
-          lo = mid;
-        } else {
-          hi = mid;
-        }
-      }
-      const exactR = (lo + hi) * 0.5;
-      const innerR = exactR - 2.6;
-      const outerR = exactR + 4.4;
-
-      const vIdx = i * 2;
-      positions[vIdx * 3] = ca * innerR;
-      positions[vIdx * 3 + 1] = this.waterLevel + 0.08;
-      positions[vIdx * 3 + 2] = sa * innerR;
-
-      positions[(vIdx + 1) * 3] = ca * outerR;
-      positions[(vIdx + 1) * 3 + 1] = this.waterLevel + 0.08;
-      positions[(vIdx + 1) * 3 + 2] = sa * outerR;
-
-      uvs[vIdx * 2] = t;
-      uvs[vIdx * 2 + 1] = 0;
-      uvs[(vIdx + 1) * 2] = t;
-      uvs[(vIdx + 1) * 2 + 1] = 1;
-
-      if (i < segments) {
-        const a = vIdx;
-        const b = vIdx + 1;
-        const c = vIdx + 2;
-        const d = vIdx + 3;
-        indices.push(a, b, c, b, d, c);
-      }
-    }
-
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geom.setIndex(indices);
-    geom.computeVertexNormals();
-
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0xf4fcff,
-      emissive: 0xcbeeff,
-      emissiveIntensity: 0.16,
-      map: tex.shoreFoamAlpha,
-      transparent: true,
-      opacity: 0.78,
-      roughness: 0.9,
-      metalness: 0.0,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-
-    this.shoreFoamMesh = new THREE.Mesh(geom, mat);
-    this.shoreFoamMesh.renderOrder = 1;
-    this.group.add(this.shoreFoamMesh);
+  public syncAtmosphere(
+    horizonColor: THREE.Color,
+    sunDir: THREE.Vector3,
+    sunColor: THREE.Color,
+    nightFactor: number
+  ): void {
+    this.water.syncAtmosphere(horizonColor, sunDir, sunColor, nightFactor);
   }
 
   /** Cụm mây mềm 2 tầng bồng bềnh lặp tuần hoàn vô hạn quanh vị trí người chơi */
@@ -896,9 +867,35 @@ export class World {
     }
 
     const posY = kind === 'fish' ? this.waterLevel - 0.18 : y - 0.15;
+    const rotY = rand() * Math.PI * 2;
     group.position.set(x, posY, z);
-    group.rotation.y = rand() * Math.PI * 2;
+    group.rotation.y = rotY;
     group.scale.setScalar(kind === 'fish' ? 1 : baseScale);
+
+    // Đĩa Contact Shadow mềm bám sát độ dốc mặt đất dưới gốc cây, tảng đá và bụi quả (xóa cảm giác lơ lửng)
+    if (kind !== 'fish') {
+      const shadowDia =
+        kind === 'tree'
+          ? biome === 'desert'
+            ? 2.2
+            : 4.8
+          : kind === 'rock' || kind === 'metal_rock'
+          ? 3.4
+          : 2.0;
+      const shadowMesh = new THREE.Mesh(this.contactShadowGeom, this.contactShadowMat);
+      shadowMesh.userData.isContactShadow = true;
+      shadowMesh.position.y = 0.22;
+      shadowMesh.scale.set(shadowDia, 1, shadowDia);
+      const { pitchX, rollZ } = getTerrainSlopeAngles(x, z);
+      const cosR = Math.cos(-rotY);
+      const sinR = Math.sin(-rotY);
+      shadowMesh.rotation.set(
+        pitchX * cosR - rollZ * sinR,
+        0,
+        pitchX * sinR + rollZ * cosR
+      );
+      group.add(shadowMesh);
+    }
 
     return {
       id,
@@ -1185,7 +1182,7 @@ export class World {
       group.add(root);
     }
 
-    const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.2, 0), this.sharedMats.swampLeaf);
+    const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.2, 0), this.sharedMats.jungleLeaf);
     crown1.position.y = h + 0.55;
     crown1.scale.set(1.38, 0.64, 1.28);
     group.add(crown1);
@@ -1369,10 +1366,19 @@ export class World {
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
     this.cullRadius =
-      quality === 'high' ? (this.isMobileDevice ? 135 : 175) : this.isMobileDevice ? 92 : 105;
-    const enableShadows = quality === 'high';
+      quality === 'high'
+        ? this.isMobileDevice
+          ? 145
+          : 185
+        : quality === 'medium'
+        ? this.isMobileDevice
+          ? 125
+          : 145
+        : this.isMobileDevice
+        ? 92
+        : 108;
 
-    this.waterMesh.receiveShadow = enableShadows;
+    this.water.applyQuality(quality);
     this.chunkManager.applyQuality(quality);
     this.foliage.applyQuality(quality);
   }
@@ -1776,7 +1782,7 @@ export class World {
       fish: 0x38bdf8,
     };
 
-    const count = this.quality === 'high' ? 6 : 3;
+    const count = this.quality === 'high' ? 6 : this.quality === 'medium' ? 4 : 3;
     const mat = new THREE.MeshStandardMaterial({
       color: colorMap[node.kind],
       roughness: 0.9,
@@ -1812,41 +1818,11 @@ export class World {
     // 1. Streaming Chunk Động quanh người chơi (tự giải phóng chunk cũ, không rò rỉ bộ nhớ)
     this.chunkManager.update(fx, fz);
 
-    // 2. Mặt đại dương vô hạn bám theo người chơi theo bội số bước lưới 20m + bù UV theo tọa độ thế giới
-    const waterSnapX = Math.round(fx / WATER_GRID_STEP) * WATER_GRID_STEP;
-    const waterSnapZ = Math.round(fz / WATER_GRID_STEP) * WATER_GRID_STEP;
-    this.waterMesh.position.set(waterSnapX, this.waterLevel, waterSnapZ);
+    // 2. Gió đung đưa tán cây & Mặt đại dương thế hệ mới (sóng 2 lớp Normal Map + phân tầng độ sâu + bọt sóng bờ biển)
+    this.canopyWindUniform.value = elapsed;
+    this.water.update(elapsed, focusPos);
 
-    const tex = getProceduralTextures();
-    this.waterDriftX = (this.waterDriftX + dt * 0.042) % 1;
-    this.waterDriftY = (this.waterDriftY + dt * 0.026) % 1;
-    const uvPerWorld = WATER_BUMP_REPEAT / OCEAN_SIZE;
-    tex.waterBump.offset.x = (((waterSnapX * uvPerWorld + this.waterDriftX) % 1) + 1) % 1;
-    tex.waterBump.offset.y = (((-waterSnapZ * uvPerWorld + this.waterDriftY) % 1) + 1) % 1;
-
-    // Tính sóng biển trực tiếp theo tọa độ thế giới (wx, wz) để sóng KHÔNG trượt theo người chơi
-    const waterPos = this.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < waterPos.count; i++) {
-      const wx = waterPos.getX(i) + waterSnapX;
-      const wz = waterPos.getZ(i) + waterSnapZ;
-      const wave =
-        Math.sin(wx * 0.05 + elapsed * 1.35) * 0.2 +
-        Math.cos(wz * 0.045 + elapsed * 1.1) * 0.16;
-      waterPos.setY(i, this.waterBaseY[i] + wave);
-    }
-    waterPos.needsUpdate = true;
-
-    // 3. Bọt sóng ven bờ Đảo Khởi Đầu (tự ẩn khi người chơi đã đi sang quần đảo ngoài khơi)
-    const nearStarterIsland = fx * fx + fz * fz < 640 * 640;
-    this.shoreFoamMesh.visible = nearStarterIsland;
-    if (nearStarterIsland) {
-      tex.shoreFoamAlpha.offset.x = (tex.shoreFoamAlpha.offset.x + dt * 0.015) % 1;
-      const foamMat = this.shoreFoamMesh.material as THREE.MeshStandardMaterial;
-      foamMat.opacity = 0.58 + Math.sin(elapsed * 1.8) * 0.2;
-      this.shoreFoamMesh.position.y = Math.sin(elapsed * 1.6) * 0.04;
-    }
-
-    // 4. Mây bầu trời trôi chậm và lặp tuần hoàn vô hạn quanh người chơi
+    // 3. Mây bầu trời trôi chậm và lặp tuần hoàn vô hạn quanh người chơi
     for (let i = 0; i < this.cloudBanks.length; i++) {
       const cb = this.cloudBanks[i];
       const wx = wrapAround(cb.baseX + elapsed * cb.driftSpeedX, fx, CLOUD_WRAP_SPAN);
@@ -1940,11 +1916,10 @@ export class World {
   public dispose(): void {
     this.chunkManager.dispose();
     this.foliage.dispose();
+    this.water.dispose();
     this.terrainMaterial.dispose();
-    this.waterMesh.geometry.dispose();
-    (this.waterMesh.material as THREE.Material).dispose();
-    this.shoreFoamMesh.geometry.dispose();
-    (this.shoreFoamMesh.material as THREE.Material).dispose();
+    this.contactShadowGeom.dispose();
+    this.contactShadowMat.dispose();
     this.cloudPuffGeom.dispose();
     this.cloudMats.forEach((m) => m.dispose());
     this.sharedLeafFrondGeom.dispose();

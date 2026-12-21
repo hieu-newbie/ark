@@ -125,9 +125,29 @@ export function getBiomeAt(x: number, z: number): BiomeId {
 export function getTerrainColorRGB(
   x: number,
   z: number,
-  y: number
+  y: number,
+  slope = 0
 ): [number, number, number] {
-  return getWorldTerrainColorRGB(x, z, y);
+  return getWorldTerrainColorRGB(x, z, y, slope);
+}
+
+/** Tính vector pháp tuyến địa hình tại (x, z) để căn đĩa Contact Shadow bám sát độ dốc mặt đất */
+export function getTerrainSlopeAngles(
+  x: number,
+  z: number
+): { pitchX: number; rollZ: number; slope: number } {
+  const step = 0.75;
+  const hC = getWorldTerrainHeight(x, z);
+  const hX = getWorldTerrainHeight(x + step, z);
+  const hZ = getWorldTerrainHeight(x, z + step);
+  const dX = (hX - hC) / step;
+  const dZ = (hZ - hC) / step;
+  const slope = Math.hypot(dX, dZ);
+  return {
+    pitchX: Math.atan(dZ),
+    rollZ: -Math.atan(dX),
+    slope,
+  };
 }
 
 /**

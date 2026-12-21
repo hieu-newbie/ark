@@ -10,6 +10,7 @@ import {
   ToolItemKey,
   TrapItemKey,
 } from '../types/game';
+import { getTerrainSlopeAngles } from './BiomeSystem';
 import { BOAT_SPECS, BoatManager, PlacedBoat } from './BoatManager';
 import { BuildingManager } from './BuildingManager';
 import { DinoEntity, DinoManager } from './DinoManager';
@@ -52,10 +53,12 @@ export class PlayerController {
   public readonly dustGroup = new THREE.Group();
   public readonly torchLight = new THREE.PointLight(0xffa040, 0, 26, 1.35);
   public readonly position = new THREE.Vector3();
+  public onWaterSplash?: (x: number, z: number, count: number, scale?: number) => void;
 
   private sprintDusts: SprintDustPuff[] = [];
   private dustGeom = new THREE.IcosahedronGeometry(0.16, 1);
   private dustSpawnAcc = 0;
+  private splashSpawnAcc = 0;
   private dustFootSide = 1;
 
   private velocity = new THREE.Vector3();
@@ -265,7 +268,7 @@ export class PlayerController {
           this.fpsToolMount.position.set(-0.02, 0.02, -0.24);
         }
 
-        const enableShadows = store.settings.quality === 'high';
+        const enableShadows = store.settings.quality !== 'low';
         this.tpsToolRig.group.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
             obj.castShadow = enableShadows;
@@ -714,6 +717,15 @@ export class PlayerController {
 
     this.animateLimbs(dt, isMoving, wantsSprint);
     this.updateSprintDust(dt, wantsSprint && isMoving && this.isGrounded && !inShallowWater);
+    if (inShallowWater && isMoving) {
+      this.splashSpawnAcc += dt;
+      if (this.splashSpawnAcc >= 0.14) {
+        this.splashSpawnAcc = 0;
+        this.onWaterSplash?.(this.position.x, this.position.z, 5, wantsSprint ? 1.15 : 0.85);
+      }
+    } else {
+      this.splashSpawnAcc = 0;
+    }
     this.syncAvatarAndCamera();
     this.updateTorchLight(dt);
 
@@ -1797,6 +1809,18 @@ export class PlayerController {
     const jumpAlt = Math.max(0, this.position.y - groundY);
     this.blobShadow.visible = true;
     this.blobShadow.position.y = -jumpAlt + 0.06;
+    // Bám sát độ dốc mặt đất tự nhiên (đồi cát, sườn núi) khi đứng trên địa hình
+    if (supportY === null && boatDeckY === null && this.position.y >= this.world.waterLevel - 0.1) {
+      const { pitchX, rollZ } = getTerrainSlopeAngles(this.position.x, this.position.z);
+      const avatarYaw = this.avatar.rotation.y;
+      const cosY = Math.cos(avatarYaw);
+      const sinY = Math.sin(avatarYaw);
+      const localTiltX = rollZ * sinY - pitchX * cosY;
+      const localTiltY = rollZ * cosY + pitchX * sinY;
+      this.blobShadow.rotation.set(-Math.PI / 2 + localTiltX, localTiltY, 0);
+    } else {
+      this.blobShadow.rotation.set(-Math.PI / 2, 0, 0);
+    }
     const shadowScale = Math.max(0.45, 1 - jumpAlt * 0.12);
     this.blobShadow.scale.setScalar(shadowScale);
     (this.blobShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(

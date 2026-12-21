@@ -478,32 +478,41 @@ export function getWorldBiomeAt(x: number, z: number): BiomeId {
 }
 
 /**
- * Pha trộn màu RGB [0..1] liền mạch cho Vertex Colors của từng chunk địa hình & Bản đồ Thế giới Vô hạn.
+ * Pha trộn màu RGB [0..1] đa tầng cho Vertex Colors của từng chunk địa hình & Bản đồ Thế giới Vô hạn:
+ * - Cát ướt sẫm sát mép nước -> Cát vàng sáng -> Cỏ xanh rậm -> Đất nâu & Đá xám lộ thiên ở sườn dốc (slope > 0.45).
  */
 export function getWorldTerrainColorRGB(
   x: number,
   z: number,
-  y: number
+  y: number,
+  slope = 0
 ): [number, number, number] {
   const w = getWorldBiomeWeights(x, z);
 
-  // Đáy biển sâu -> bờ cát ướt
+  // Đáy biển sâu -> cát ngầm sáng dần gần mặt nước (nhìn xuyên qua nước ngọc bích ven bờ!)
   if (y < -0.35 && w.swamp < 0.45) {
-    const t = smoothstep(-9, -0.35, y);
-    return [0.16 + t * 0.44, 0.28 + t * 0.3, 0.36 + t * 0.14];
+    const t = smoothstep(-10.5, -0.35, y);
+    const shallowSand = smoothstep(-3.2, -0.35, y);
+    const r0 = 0.14 + t * 0.34 + shallowSand * 0.24;
+    const g0 = 0.24 + t * 0.3 + shallowSand * 0.18;
+    const b0 = 0.32 + t * 0.14 + shallowSand * 0.04;
+    return [Math.min(1, r0), Math.min(1, g0), Math.min(1, b0)];
   }
 
-  const micro = Math.sin(x * 0.14) * Math.cos(z * 0.14) * 0.03;
+  // Biến thiên hữu cơ 2 tần số tạo đốm cỏ/đất tự nhiên trên sườn đồi
+  const micro =
+    Math.sin(x * 0.14) * Math.cos(z * 0.14) * 0.028 +
+    Math.sin((x + z) * 0.045) * Math.cos((x - z) * 0.052) * 0.024;
 
-  const beachGrass = smoothstep(2.2, 4.4, y);
-  const beachR = 0.9 * (1 - beachGrass) + 0.42 * beachGrass + micro;
-  const beachG = 0.78 * (1 - beachGrass) + 0.68 * beachGrass + micro;
-  const beachB = 0.49 * (1 - beachGrass) + 0.28 * beachGrass;
+  const beachGrass = smoothstep(2.15, 4.35, y);
+  const beachR = 0.92 * (1 - beachGrass) + 0.38 * beachGrass + micro;
+  const beachG = 0.8 * (1 - beachGrass) + 0.66 * beachGrass + micro;
+  const beachB = 0.51 * (1 - beachGrass) + 0.25 * beachGrass;
 
-  const jungleHigh = smoothstep(8, 19, y);
-  const jungleR = 0.2 + jungleHigh * 0.12 + micro;
-  const jungleG = 0.54 - jungleHigh * 0.07 + micro;
-  const jungleB = 0.22 + jungleHigh * 0.05;
+  const jungleHigh = smoothstep(8, 20, y);
+  const jungleR = 0.2 + jungleHigh * 0.14 + micro;
+  const jungleG = 0.53 - jungleHigh * 0.08 + micro;
+  const jungleB = 0.21 + jungleHigh * 0.06;
 
   const snowRock = smoothstep(26, 36, y) * 0.25;
   const snowR = 0.91 - snowRock * 0.38 + micro * 0.4;
@@ -511,9 +520,9 @@ export function getWorldTerrainColorRGB(
   const snowB = 0.99 - snowRock * 0.26;
 
   const volBlend = smoothstep(0.18, 0.72, w.volcano);
-  const desertR = 0.86 - volBlend * 0.62 + micro;
-  const desertG = 0.62 - volBlend * 0.44 + micro;
-  const desertB = 0.3 - volBlend * 0.12;
+  const desertR = 0.87 - volBlend * 0.62 + micro;
+  const desertG = 0.63 - volBlend * 0.44 + micro;
+  const desertB = 0.31 - volBlend * 0.12;
 
   const mud = smoothstep(1.2, -0.1, y);
   const swampR = 0.28 + mud * 0.05 + micro;
@@ -539,12 +548,39 @@ export function getWorldTerrainColorRGB(
     desertB * w.desert +
     swampB * w.swamp;
 
-  // Viền cát ướt ngay sát mép nước (trừ đầm lầy và vách tuyết)
-  if (y < 1.15 && w.swamp < 0.45 && w.snow < 0.5) {
-    const wet = smoothstep(1.15, -0.1, y) * 0.55;
-    r = r * (1 - wet) + 0.78 * wet;
-    g = g * (1 - wet) + 0.69 * wet;
-    b = b * (1 - wet) + 0.46 * wet;
+  // Sườn dốc trung bình (0.28..0.52): lộ lớp đất nâu tự nhiên -> dốc cao (slope > 0.45): lộ đá vách núi sắc nét!
+  if (slope > 0.26 && y > 0.85) {
+    const dirtFactor = smoothstep(0.26, 0.52, slope) * (1 - smoothstep(0.5, 0.72, slope)) * 0.52;
+    const dirtR = 0.44 + micro * 0.5;
+    const dirtG = 0.34 + micro * 0.4;
+    const dirtB = 0.23;
+    r = r * (1 - dirtFactor) + dirtR * dirtFactor;
+    g = g * (1 - dirtFactor) + dirtG * dirtFactor;
+    b = b * (1 - dirtFactor) + dirtB * dirtFactor;
+
+    const cliffFactor = smoothstep(0.45, 0.78, slope) * 0.86;
+    if (cliffFactor > 0.001) {
+      const cliffR =
+        w.volcano > 0.35 ? 0.24 : w.snow > 0.45 ? 0.56 : w.desert > 0.45 ? 0.54 : 0.45;
+      const cliffG =
+        w.volcano > 0.35 ? 0.25 : w.snow > 0.45 ? 0.62 : w.desert > 0.45 ? 0.45 : 0.48;
+      const cliffB =
+        w.volcano > 0.35 ? 0.28 : w.snow > 0.45 ? 0.68 : w.desert > 0.45 ? 0.36 : 0.51;
+      r = r * (1 - cliffFactor) + (cliffR + micro * 0.5) * cliffFactor;
+      g = g * (1 - cliffFactor) + (cliffG + micro * 0.5) * cliffFactor;
+      b = b * (1 - cliffFactor) + cliffB * cliffFactor;
+    }
+  }
+
+  // Dải cát ướt sẫm màu ngay sát mép nước (-0.25..0.95) tạo chuyển tiếp tự nhiên với bọt sóng
+  if (y < 1.05 && w.swamp < 0.45 && w.snow < 0.5) {
+    const wetBand = smoothstep(1.05, 0.05, y) * 0.68;
+    const dampSandR = 0.64;
+    const dampSandG = 0.54;
+    const dampSandB = 0.36;
+    r = r * (1 - wetBand) + dampSandR * wetBand;
+    g = g * (1 - wetBand) + dampSandG * wetBand;
+    b = b * (1 - wetBand) + dampSandB * wetBand;
   }
 
   return [

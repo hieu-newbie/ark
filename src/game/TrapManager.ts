@@ -520,7 +520,7 @@ export class TrapManager {
     built.group.position.copy(this.ghostPosition);
     built.group.rotation.y = this.ghostRotationY;
 
-    const enableShadow = this.quality === 'high';
+    const enableShadow = this.quality !== 'low';
     built.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = enableShadow;
@@ -599,7 +599,7 @@ export class TrapManager {
     const pos = new THREE.Vector3(st.position.x, st.position.y, st.position.z);
     built.group.position.copy(pos);
     built.group.rotation.y = st.rotationY;
-    const enableShadow = this.quality === 'high';
+    const enableShadow = this.quality !== 'low';
     built.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = enableShadow;
@@ -794,7 +794,7 @@ export class TrapManager {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    const enable = quality === 'high';
+    const enable = quality !== 'low';
     for (const trap of this.traps) {
       trap.group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
@@ -916,7 +916,7 @@ export class TrapManager {
     }>
   ): void {
     this.clearAllTraps();
-    const enableShadow = this.quality === 'high';
+    const enableShadow = this.quality !== 'low';
     for (const st of list) {
       if (!ITEMS[st.kind]) continue;
       this.idSeq += 1;

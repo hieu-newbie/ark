@@ -111,10 +111,10 @@ function makeToast(
   };
 }
 
-function detectInitialQuality(): 'low' | 'high' {
+function detectInitialQuality(): 'low' | 'medium' | 'high' {
   if (typeof window === 'undefined') return 'high';
   const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  return isTouch ? 'low' : 'high';
+  return isTouch ? 'medium' : 'high';
 }
 
 function applyXpGain(

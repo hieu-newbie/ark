@@ -4,6 +4,7 @@ import {
   Download,
   Gamepad2,
   Home,
+  Layers,
   Monitor,
   Play,
   RotateCcw,
@@ -396,35 +397,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-3">
             <div className="rounded-2xl border border-white/10 bg-slate-950/65 p-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                Chất lượng đồ họa
+                Chất lượng đồ họa (3 mức tối ưu PC &amp; Mobile)
               </p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setQuality('low')}
-                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition cursor-pointer ${
+                  className={`flex min-h-[52px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
                     settings.quality === 'low'
                       ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-200'
                       : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <Zap className="w-4 h-4 text-amber-300" />
-                  <span>Thấp (Mobile)</span>
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                    <Zap className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>Thấp</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 leading-tight">
+                    Tiết kiệm pin • Tắt bóng động, cỏ 45%
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuality('medium')}
+                  className={`flex min-h-[52px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                    settings.quality === 'medium'
+                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-200'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                    <Layers className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                    <span>Trung bình</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 leading-tight">
+                    Mặc định Mobile • Bóng gần, sóng phản chiếu, cỏ 70%
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setQuality('high')}
-                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition cursor-pointer ${
+                  className={`flex min-h-[52px] flex-col items-start justify-center gap-0.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
                     settings.quality === 'high'
                       ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-200'
                       : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <Sparkles className="w-4 h-4 text-sky-300" />
-                  <span>Cao (Đổ bóng)</span>
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                    <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    <span>Cao</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 leading-tight">
+                    Mặc định PC • Bóng 75m, Bloom, bọt sóng, cỏ 100%
+                  </span>
                 </button>
               </div>
             </div>

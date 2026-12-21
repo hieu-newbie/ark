@@ -5,6 +5,7 @@ import { MAX_TAMED_DINOS, nextItemUid, useGameStore } from '../store/gameStore';
 
 export { MAX_TAMED_DINOS };
 import {
+  BiomeId,
   CryopodDinoData,
   DinoAIState,
   DinoSnapshot,
@@ -22,9 +23,10 @@ import {
   TamedDinoSummary,
   ToolItemKey,
 } from '../types/game';
-import { getBiomeAt, pickSpeciesForBiome } from './BiomeSystem';
+import { getBiomeAt, getTerrainSlopeAngles, pickSpeciesForBiome } from './BiomeSystem';
 import { BuildingManager } from './BuildingManager';
 import { buildDinoMesh, buildGlbDinoModel, DinoMeshRig } from './DinoMeshFactory';
+import { FoliageInteractor } from './FoliageSystem';
 import { ClonedGLBModel, glbModelCache } from './GLBModelCache';
 import { NetDinoHitPayload, NetDinoState } from '../network/MultiplayerManager';
 import { ProjectileManager } from './ProjectileManager';
@@ -131,6 +133,7 @@ export interface DinoEntity {
   hitTimer: number;
   walkPhase: number;
   wingPhase: number;
+  footstepAcc: number;
 
   corpseTimer: number;
   corpseHarvestLeft: number;
@@ -203,6 +206,23 @@ const TARGET_WILD_MAX = 28;
 const ACTIVE_SPAWN_RADIUS = 180;
 const DESPAWN_RADIUS = 260;
 
+const GIANT_FOOTSTEP_SPECIES = new Set<DinoSpecies>([
+  'rex',
+  'spinosaurus',
+  'giganotosaurus',
+  'titanosaur',
+  'brontosaurus',
+  'dreadnoughtus',
+  'mammoth',
+  'carcharodontosaurus',
+  'deinotherium',
+  'acrocanthosaurus',
+  'therizinosaurus',
+  'cerberax',
+  'trike',
+  'stegosaurus',
+]);
+
 export class DinoManager {
   public readonly group = new THREE.Group();
 
@@ -227,6 +247,13 @@ export class DinoManager {
   ) => void;
   public onDinoLeaveBoat?: (dinoId: string) => void;
   public onMountAttack?: (dinoId: string, yaw: number) => void;
+  public onGiantFootstep?: (
+    x: number,
+    y: number,
+    z: number,
+    scale: number,
+    biome: BiomeId
+  ) => void;
 
   private localOwnerId = 'local-player';
   private localOwnerName = 'Người sống sót';
@@ -839,7 +866,7 @@ export class DinoManager {
     const yaw = Math.random() * Math.PI * 2;
     rig.group.rotation.y = yaw;
 
-    this.applyShadowsToObject(rig.group, this.quality === 'high', rig.blobShadow);
+    this.applyShadowsToObject(rig.group, this.quality !== 'low', rig.blobShadow);
     this.tagDinoMeshes(rig.group, id, rig.blobShadow);
     this.group.add(rig.group);
 
@@ -932,6 +959,7 @@ export class DinoManager {
       hitTimer: 0,
       walkPhase: Math.random() * Math.PI * 2,
       wingPhase: Math.random() * Math.PI * 2,
+      footstepAcc: Math.random() * 0.4,
 
       corpseTimer: 0,
       corpseHarvestLeft: 3,
@@ -1128,7 +1156,7 @@ export class DinoManager {
 
     this.applyShadowsToObject(
       newRig.group,
-      this.quality === 'high',
+      this.quality !== 'low',
       newRig.blobShadow
     );
 
@@ -1192,10 +1220,78 @@ export class DinoManager {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    const enable = quality === 'high';
+    const enable = quality !== 'low';
     for (const dino of this.dinos) {
       this.applyShadowsToObject(dino.group, enable, dino.blobShadow);
     }
+    for (const p of this.poops) {
+      this.applyShadowsToObject(p.mesh, enable);
+    }
+  }
+
+  /**
+   * Thu thập tối đa 6 vật thể tương tác rẽ cỏ/dương xỉ (slot 0 là người chơi + 5 sinh vật mặt đất gần nhất).
+   * Tái sử dụng mảng `out` để tránh cấp phát rác bộ nhớ (0 GC mỗi khung hình).
+   */
+  public collectFoliageInteractors(
+    playerPos: THREE.Vector3,
+    out: FoliageInteractor[]
+  ): FoliageInteractor[] {
+    if (out.length === 0) {
+      out.push({ x: playerPos.x, y: playerPos.y, z: playerPos.z, radius: 1.45 });
+    } else {
+      out[0].x = playerPos.x;
+      out[0].y = playerPos.y;
+      out[0].z = playerPos.z;
+      out[0].radius = 1.45;
+    }
+
+    let count = 1;
+    const maxDistSq = 42 * 42;
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (!d.group.visible || d.isFlying || d.aiState === 'shoulder' || d.aiState === 'dead') {
+        continue;
+      }
+      const dx = d.position.x - playerPos.x;
+      const dz = d.position.z - playerPos.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxDistSq) continue;
+
+      const rad = Math.max(1.25, Math.min(5.5, d.colliderRadius * 1.15));
+      if (count < 6) {
+        if (out.length <= count) {
+          out.push({ x: d.position.x, y: d.position.y, z: d.position.z, radius: rad });
+        } else {
+          out[count].x = d.position.x;
+          out[count].y = d.position.y;
+          out[count].z = d.position.z;
+          out[count].radius = rad;
+        }
+        count += 1;
+      } else {
+        // Thay thế phần tử xa người chơi nhất trong top 5 nếu con này gần hơn
+        let farthestIdx = 1;
+        let farthestSq = -1;
+        for (let k = 1; k < 6; k++) {
+          const ex = out[k].x - playerPos.x;
+          const ez = out[k].z - playerPos.z;
+          const dsq = ex * ex + ez * ez;
+          if (dsq > farthestSq) {
+            farthestSq = dsq;
+            farthestIdx = k;
+          }
+        }
+        if (distSq < farthestSq) {
+          out[farthestIdx].x = d.position.x;
+          out[farthestIdx].y = d.position.y;
+          out[farthestIdx].z = d.position.z;
+          out[farthestIdx].radius = rad;
+        }
+      }
+    }
+    out.length = count;
+    return out;
   }
 
   public getDinoById(id: string): DinoEntity | undefined {
@@ -2465,7 +2561,7 @@ export class DinoManager {
     mesh.scale.setScalar(scale);
     mesh.position.set(px, py + 0.04, pz);
     mesh.rotation.y = Math.random() * Math.PI * 2;
-    this.applyShadowsToObject(mesh, this.quality === 'high');
+    this.applyShadowsToObject(mesh, this.quality !== 'low');
     this.group.add(mesh);
 
     this.poops.push({
@@ -5625,25 +5721,60 @@ export class DinoManager {
     const cfg = DINO_SPECIES[dino.species];
     const isDown = dino.aiState === 'unconscious' || dino.aiState === 'dead';
 
-    // Bóng tròn mềm (Blob Shadow) luôn bám sát mặt đất (kể cả mức đồ họa Thấp), mờ dần khi thú bay lên cao
+    // Bóng tiếp xúc (Contact Shadow) bám sát độ dốc mặt đất (kể cả mức đồ họa Thấp), mờ dần khi thú bay lên cao
+    let cachedGroundY = dino.position.y;
     if (dino.aiState === 'shoulder' || cfg.habitat === 'aquatic') {
       dino.blobShadow.visible = false;
     } else {
       dino.blobShadow.visible = true;
-      const groundY = Math.max(
-        this.world.getTerrainHeight(dino.position.x, dino.position.z),
-        this.world.waterLevel + 0.04
-      );
+      const terrainY = this.world.getTerrainHeight(dino.position.x, dino.position.z);
+      cachedGroundY = Math.max(terrainY, this.world.waterLevel + 0.04);
       const scale = dino.variant === 'alpha' ? 1.15 : 1;
-      const alt = Math.max(0, dino.position.y - groundY);
+      const alt = Math.max(0, dino.position.y - cachedGroundY);
       dino.blobShadow.position.y = -alt / scale + 0.06;
+
+      if (terrainY >= this.world.waterLevel - 0.1 && alt < 1.5) {
+        const { pitchX, rollZ } = getTerrainSlopeAngles(dino.position.x, dino.position.z);
+        const cosY = Math.cos(dino.yaw);
+        const sinY = Math.sin(dino.yaw);
+        const localTiltX = rollZ * sinY - pitchX * cosY;
+        const localTiltY = rollZ * cosY + pitchX * sinY;
+        dino.blobShadow.rotation.set(-Math.PI / 2 + localTiltX, localTiltY, 0);
+      } else {
+        dino.blobShadow.rotation.set(-Math.PI / 2, 0, 0);
+      }
+
       const shadowScale = THREE.MathUtils.clamp(1 - alt * 0.025, 0.42, 1.0);
       dino.blobShadow.scale.setScalar(shadowScale);
       (dino.blobShadow.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(
-        0.72 - alt * 0.028,
+        0.74 - alt * 0.028,
         0.14,
-        0.72
+        0.74
       );
+    }
+
+    // Bụi đất tung lên (hoặc bọt nước khi lội) dưới bước chân các loài khủng long khổng lồ
+    if (
+      this.onGiantFootstep &&
+      !isDown &&
+      !dino.isFlying &&
+      cfg.habitat !== 'aquatic' &&
+      dino.group.visible &&
+      moveSpeed > 1.2 &&
+      GIANT_FOOTSTEP_SPECIES.has(dino.species)
+    ) {
+      dino.footstepAcc += dt * (0.72 + moveSpeed * 0.16);
+      if (dino.footstepAcc >= 1.0) {
+        dino.footstepAcc -= 1.0;
+        const stepScale = Math.min(2.6, Math.max(0.85, dino.colliderRadius * 0.48));
+        this.onGiantFootstep(
+          dino.position.x,
+          cachedGroundY,
+          dino.position.z,
+          stepScale,
+          getBiomeAt(dino.position.x, dino.position.z)
+        );
+      }
     }
 
     // Nháy đỏ nhẹ trên thân khi bị đánh trúng (áp dụng cho cả Procedural & .glb)
@@ -6023,7 +6154,7 @@ export class DinoManager {
 
   /** Tia sáng hoàng kim lấp lánh khi dùng Thuốc Thuần Hóa x10 */
   private spawnGoldenSparkles(origin: THREE.Vector3, height: number, radius: number): void {
-    const count = this.quality === 'high' ? 14 : 7;
+    const count = this.quality === 'high' ? 14 : this.quality === 'medium' ? 10 : 6;
     const spread = Math.max(1.2, radius * 1.1);
     for (let i = 0; i < count; i++) {
       const colorHex = i % 2 === 0 ? 0xfbbf24 : 0xfef08a;
@@ -6078,7 +6209,7 @@ export class DinoManager {
   }
 
   private spawnHitParticles(origin: THREE.Vector3, colorHex: number): void {
-    const count = this.quality === 'high' ? 6 : 3;
+    const count = this.quality === 'high' ? 6 : this.quality === 'medium' ? 4 : 3;
     const mat = new THREE.MeshStandardMaterial({
       color: colorHex,
       roughness: 0.8,

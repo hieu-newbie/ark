@@ -277,7 +277,10 @@ export function validateSaveData(
   }
 
   const rawSettings = (obj.settings ?? {}) as Partial<GameSettings>;
-  const quality = rawSettings.quality === 'low' ? 'low' : 'high';
+  const quality =
+    rawSettings.quality === 'low' || rawSettings.quality === 'medium' || rawSettings.quality === 'high'
+      ? rawSettings.quality
+      : 'high';
   const controlMode =
     rawSettings.controlMode === 'pc' || rawSettings.controlMode === 'mobile'
       ? rawSettings.controlMode
