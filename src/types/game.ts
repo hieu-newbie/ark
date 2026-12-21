@@ -1,0 +1,732 @@
+export type GraphicsQuality = 'low' | 'high';
+
+export type ControlMode = 'auto' | 'pc' | 'mobile';
+
+export type CameraMode = 'first' | 'third';
+
+export type GameScreen = 'menu' | 'playing';
+
+export type ResourceItemKey =
+  | 'wood'
+  | 'thatch'
+  | 'stone'
+  | 'flint'
+  | 'metal'
+  | 'metal_ingot'
+  | 'fiber'
+  | 'berry'
+  | 'narcoberry'
+  | 'raw_meat'
+  | 'cooked_meat'
+  | 'raw_fish'
+  | 'spoiled_meat'
+  | 'dino_poop'
+  | 'poison_narcotic'
+  | 'gunpowder'
+  | 'medical_brew'
+  | 'waterskin'
+  | 'canteen'
+  | 'hide'
+  | 'charcoal'
+  | 'black_pearl'
+  | 'alpha_trophy';
+
+export type ToolItemKey =
+  | 'stone_pick'
+  | 'stone_hatchet'
+  | 'metal_pick'
+  | 'metal_hatchet'
+  | 'metal_sickle'
+  | 'torch'
+  | 'spear'
+  | 'pike'
+  | 'wooden_club'
+  | 'bow'
+  | 'crossbow'
+  | 'longneck_rifle'
+  | 'shotgun'
+  | 'assault_rifle'
+  | 'tek_rifle'
+  | 'spyglass'
+  | 'cryopod'
+  | 'cryopod_filled'
+  | 'bola';
+
+export type BuildingItemKey =
+  | 'campfire'
+  | 'sleeping_bag'
+  | 'simple_bed'
+  | 'storage_box'
+  | 'mortar_pestle'
+  | 'refining_forge'
+  | 'smithy'
+  | 'fabricator'
+  | 'thatch_foundation'
+  | 'thatch_wall'
+  | 'wood_foundation'
+  | 'wood_wall'
+  | 'wood_door'
+  | 'stone_foundation'
+  | 'stone_wall'
+  | 'dino_gate'
+  | 'metal_foundation'
+  | 'metal_wall';
+
+export type TrapItemKey = 'stone_pillar' | 'large_bear_trap' | BuildingItemKey;
+
+export type ArmorSlot = 'chest' | 'legs';
+
+export type ArmorItemKey =
+  | 'cloth_armor'
+  | 'hide_chest'
+  | 'hide_legs'
+  | 'fur_armor'
+  | 'flak_chest'
+  | 'flak_legs'
+  | 'tek_armor';
+
+export type BowAmmoKey = 'stone_arrow' | 'tranq_arrow';
+export type RifleAmmoKey = 'rifle_ammo' | 'tranq_dart' | 'shocking_tranq_dart';
+export type ShotgunAmmoKey = 'shotgun_ammo';
+export type AmmoItemKey = BowAmmoKey | RifleAmmoKey | ShotgunAmmoKey;
+
+/** 5 hạng Yên cưỡi đa năng thay cho hàng chục công thức yên riêng lẻ */
+export type SaddleItemKey =
+  | 'saddle_tier1'
+  | 'saddle_utility'
+  | 'saddle_tier2'
+  | 'saddle_apex'
+  | 'saddle_dragon';
+
+export type ItemId =
+  | ResourceItemKey
+  | ToolItemKey
+  | TrapItemKey
+  | ArmorItemKey
+  | AmmoItemKey
+  | SaddleItemKey;
+
+export type ItemCategory =
+  | 'resource'
+  | 'consumable'
+  | 'tool'
+  | 'weapon'
+  | 'armor'
+  | 'ammo'
+  | 'saddle'
+  | 'trap'
+  | 'trophy';
+
+export type EngramCategory =
+  | 'tools_weapons'
+  | 'armor_survival'
+  | 'saddles'
+  | 'building_traps'
+  | 'tek';
+
+export type ResourceNodeKind = 'tree' | 'rock' | 'metal_rock' | 'bush' | 'fish';
+
+export type BiomeId = 'beach' | 'jungle' | 'snow' | 'desert' | 'swamp' | 'ocean';
+
+export type TemperatureStatus = 'normal' | 'cold' | 'hot';
+
+export type CreatureArchetype =
+  | 'theropod'
+  | 'quadruped_armored'
+  | 'sauropod'
+  | 'mammal_predator'
+  | 'bird_flyer'
+  | 'pterosaur'
+  | 'dragon'
+  | 'aquatic_shark'
+  | 'aquatic_cephalopod'
+  | 'croc_amphibian'
+  | 'turtle'
+  | 'small_pet_insect';
+
+export type CreatureCategory =
+  | 'land_combat'
+  | 'utility_support'
+  | 'ocean_amphibian'
+  | 'flyer'
+  | 'dragontopia'
+  | 'shoulder_pet';
+
+export type CreatureRarity = 'common' | 'uncommon' | 'rare' | 'mythic';
+
+export type CreatureDiet = 'herbivore' | 'carnivore' | 'piscivore' | 'omnivore';
+
+export type CreatureSkillType =
+  | 'fire_breath'
+  | 'lightning_breath'
+  | 'ice_breath'
+  | 'poison_spit'
+  | 'shadow_orb'
+  | 'light_beam'
+  | 'tri_breath'
+  | 'dragon_nova'
+  | 'spine_barrage'
+  | 'web_shot'
+  | 'sonic_blast'
+  | 'ink_cloud'
+  | 'rage_roar'
+  | 'rally_roar'
+  | 'stun_roar'
+  | 'pack_howl'
+  | 'heal_pulse'
+  | 'quake_stomp'
+  | 'tail_sweep'
+  | 'fire_charge'
+  | 'shadow_pounce'
+  | 'claw_frenzy'
+  | 'bleed_bite'
+  | 'glide_boost'
+  | 'radar_pulse'
+  | 'shell_fortress'
+  | 'water_surge';
+
+export type CreatureScaleAxis = 'height' | 'length';
+
+export interface CreatureAccessories {
+  horns?: boolean;
+  bullHorns?: boolean; // Cặp sừng bò uốn cong 2 bên (Giant Bison)
+  spikes?: boolean;
+  sail?: boolean; // Vây buồm lưng (Spinosaurus bán nguyệt lớn, Acrocanthosaurus)
+  stegoPlates?: boolean; // 2 hàng vây giáp hình thoi dọc sống lưng (Stegosaurus)
+  tailSpikes?: boolean; // 4 gai đuôi thagomizer (Stegosaurus)
+  tailClub?: boolean; // Chùy đuôi lớn (Ankylosaurus, Doedicurus, Gargantar)
+  wings?: boolean;
+  extraWings?: boolean; // 4 cánh cho Xeranox & Rhyniognatha
+  heads?: 1 | 2 | 3; // 2 đầu cho Khoron, 3 đầu cho Cerberax
+  crest?: boolean;
+  tusks?: boolean;
+  downwardTusks?: boolean; // Ngà cong ngược hướng xuống đặc trưng Deinotherium
+  trunk?: boolean; // Vòi dài + dáng voi cổ đại (Mammoth, Deinotherium)
+  lureLight?: boolean; // Đèn phát sáng cho Anglerfish / Bulbdog
+  furMane?: boolean;
+  claws?: boolean;
+  spiderLegs?: boolean;
+  crabClaws?: boolean; // Dáng cua 2 càng khổng lồ (Karkinos)
+  frill?: boolean;
+  crocSnout?: boolean; // Mõm dài hẹp kiểu cá sấu (Spinosaurus, Baryonyx)
+  quadrupedStance?: boolean; // Dáng 4 chân thấp/bán 2 chân (Spinosaurus)
+  birdPet?: boolean; // Dáng chim 2 chân + mỏ cong (Dodo, Parrot)
+  frogBody?: boolean; // Dáng ếch không đuôi (Beelzebufo)
+  beaverTail?: boolean; // Đuôi dẹt rộng (Castoroides)
+}
+
+export interface CreatureSkillConfig {
+  type: CreatureSkillType;
+  name: string;
+  description: string;
+  cooldown: number;
+  staminaCost: number;
+  colorHex: number;
+  damageMultiplier?: number;
+}
+
+export type DinoSpecies =
+  // Chiến đấu Cạn (23)
+  | 'giganotosaurus'
+  | 'carcharodontosaurus'
+  | 'rex'
+  | 'therizinosaurus'
+  | 'dreadnoughtus'
+  | 'acrocanthosaurus'
+  | 'cerberax'
+  | 'boaratos'
+  | 'pyromane'
+  | 'shadowmane'
+  | 'megaraptor'
+  | 'megatherium'
+  | 'thylacoleo'
+  | 'velonasaur'
+  | 'managarmr'
+  | 'araneo'
+  | 'allosaurus'
+  | 'carnotaurus'
+  | 'raptor'
+  | 'dilophosaur'
+  | 'direwolf'
+  | 'dire_bear'
+  | 'woolly_rhino'
+  // Khai thác, Hỗ trợ & Thú vai (23)
+  | 'ankylosaurus'
+  | 'doedicurus'
+  | 'deinotherium'
+  | 'mammoth'
+  | 'castoroides'
+  | 'magmasaur'
+  | 'giant_bison'
+  | 'stegosaurus'
+  | 'trike'
+  | 'brontosaurus'
+  | 'parasaur'
+  | 'dodo'
+  | 'yutyrannus'
+  | 'daeodon'
+  | 'maewing'
+  | 'armadoggo'
+  | 'cat'
+  | 'drakeling'
+  | 'parrot'
+  | 'sinomacrops'
+  | 'bulbdog'
+  | 'otter'
+  | 'cosmo'
+  // Đại dương & Lưỡng cư (19)
+  | 'tusoteuthis'
+  | 'shastasaurus'
+  | 'palaeoctopus'
+  | 'helicoprion'
+  | 'basilosaurus'
+  | 'mosasaurus'
+  | 'plesiosaur'
+  | 'megalodon'
+  | 'dunkleosteus'
+  | 'anglerfish'
+  | 'archelon'
+  | 'grand_tortugar'
+  | 'deinosuchus'
+  | 'spinosaurus'
+  | 'baryonyx'
+  | 'karkinos'
+  | 'beelzebufo'
+  | 'sarco'
+  | 'carbonemys'
+  // Thú bay & 12 Rồng Dragontopia (24)
+  | 'argentavis'
+  | 'rhyniognatha'
+  | 'quetzal'
+  | 'desmodus'
+  | 'fire_wyvern'
+  | 'lightning_wyvern'
+  | 'ice_wyvern'
+  | 'snow_owl'
+  | 'rock_drake'
+  | 'griffin'
+  | 'pteranodon'
+  | 'tapejara'
+  | 'qilin'
+  | 'zuffin'
+  | 'silvanor'
+  | 'vitryon'
+  | 'nanuqo'
+  | 'pyraxus'
+  | 'gargantar'
+  | 'umbra'
+  | 'lumina'
+  | 'khoron'
+  | 'xeranox'
+  | 'drathorak';
+
+export interface TamedDinoMarker {
+  id: string;
+  name: string;
+  species: DinoSpecies;
+  x: number;
+  z: number;
+  isRidden: boolean;
+}
+
+export type DinoHabitat = 'land' | 'semi_aquatic' | 'aquatic' | 'air';
+
+export type DinoBehavior = 'passive' | 'neutral' | 'aggressive' | 'territorial';
+
+export type DinoTameType = 'knockout' | 'passive';
+
+export type DinoVariant = 'normal' | 'tek' | 'alpha';
+
+export type DinoSizeClass = 'small' | 'medium' | 'large';
+
+export type DinoAIState =
+  | 'wander'
+  | 'flee'
+  | 'torpor_flee'
+  | 'warning'
+  | 'chase'
+  | 'attack'
+  | 'unconscious'
+  | 'dead'
+  | 'tamed_follow'
+  | 'tamed_stay'
+  | 'ridden'
+  | 'shoulder'
+  | 'carried';
+
+export interface CryopodDinoData {
+  species: DinoSpecies;
+  variant: DinoVariant;
+  name: string;
+  displayName: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  maxWeight: number;
+  hasSaddle: boolean;
+  tamedPreference: 'tamed_follow' | 'tamed_stay';
+  inventory: InventoryItem[];
+}
+
+export interface ItemDefinition {
+  id: ItemId;
+  name: string;
+  shortName: string;
+  description: string;
+  category: ItemCategory;
+  stackable: boolean;
+  weight: number;
+  maxDurability?: number;
+  damage?: number;
+  torpor?: number;
+  torporDot?: number;
+  torporDotDuration?: number;
+  spoilSeconds?: number;
+  reach?: number;
+  isRanged?: boolean;
+  emitsLight?: boolean;
+  foodRestore?: number;
+  waterRestore?: number;
+  hpRestore?: number;
+  isWaterContainer?: boolean;
+  armor?: number;
+  armorSlot?: ArmorSlot;
+  coldImmune?: boolean;
+  heatImmune?: boolean;
+  coldResist?: number;
+  heatResist?: number;
+  speedBonus?: number;
+  saddleTier?: SaddleItemKey;
+  accentColor: string;
+}
+
+export interface RecipeIngredient {
+  itemId: ItemId;
+  amount: number;
+  altItemId?: ItemId;
+  altAmount?: number;
+}
+
+export interface RecipeDefinition {
+  id: string;
+  engramId: string;
+  outputItemId: ItemId;
+  outputQuantity: number;
+  xpReward: number;
+  craftTimeMs: number;
+  ingredients: RecipeIngredient[];
+}
+
+export interface EngramDefinition {
+  id: string;
+  name: string;
+  description: string;
+  requiredLevel: number;
+  cost: number;
+  category: EngramCategory;
+  iconItemId: ItemId;
+  unlocksRecipes: string[];
+  unlockedByDefault?: boolean;
+}
+
+export interface InventoryItem {
+  uid: string;
+  itemId: ItemId;
+  quantity: number;
+  durability?: number;
+  maxDurability?: number;
+  spoilRemaining?: number; // Thời gian hết hạn còn lại (giây) cho Thịt sống / Thịt cá
+  cryoData?: CryopodDinoData; // Dữ liệu thú lưu bên trong Cầu Cryopod
+}
+
+export interface EquippedArmorState {
+  chest: InventoryItem | null;
+  legs: InventoryItem | null;
+}
+
+export interface RespawnPoint {
+  x: number;
+  y: number;
+  z: number;
+  kind: 'sleeping_bag' | 'simple_bed';
+  trapId: string;
+}
+
+export interface PlayerStats {
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  food: number;
+  maxFood: number;
+  water: number;
+  maxWater: number;
+  maxWeight: number;
+  meleeMultiplier: number; // 1.0 = 100%
+}
+
+export type StatUpgradeKey = 'hp' | 'stamina' | 'weight' | 'melee';
+
+export interface GameMultipliers {
+  harvestRate: number; // 1x..10x
+  tamingSpeed: number; // 1x..10x
+  xpMultiplier: number; // 1x..10x
+  foodWaterDrain: number; // 0.2x..2.0x
+}
+
+export interface GameSettings {
+  quality: GraphicsQuality;
+  controlMode: ControlMode;
+  multipliers: GameMultipliers;
+}
+
+export type RespawnMode = 'bed' | 'beach';
+
+export interface BedMarker {
+  id: string;
+  kind: 'sleeping_bag' | 'simple_bed';
+  name: string;
+  x: number;
+  z: number;
+}
+
+export interface BuildingHint {
+  id: string;
+  kind: BuildingItemKey;
+  name: string;
+  distance: number;
+  isDoor: boolean;
+  isOpen: boolean;
+  hasStationUI: boolean;
+  isLit: boolean;
+}
+
+export interface StationSnapshot {
+  id: string;
+  kind: BuildingItemKey;
+  name: string;
+  isLit: boolean;
+  fuelRemaining: number;
+  processProgress: number; // 0..1
+  inventory: InventoryItem[];
+  maxSlots: number;
+  position: { x: number; y: number; z: number };
+  isRespawnPoint: boolean;
+}
+
+export interface ResourceNodeData {
+  id: string;
+  kind: ResourceNodeKind;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  depleted: boolean;
+  respawnTimer: number;
+}
+
+export interface TargetHint {
+  id: string;
+  name: string;
+  kind: ResourceNodeKind;
+  hp: number;
+  maxHp: number;
+}
+
+export interface PickupToast {
+  id: string;
+  text: string;
+  variant?: 'default' | 'levelup' | 'warning';
+  createdAt: number;
+}
+
+/** Cấu hình Data-Driven thống nhất cho toàn bộ 60+ sinh vật + 12 khung hình thể 3D */
+export interface CreatureConfig {
+  id: DinoSpecies;
+  species: DinoSpecies;
+  name: string;
+  category: CreatureCategory;
+  rarity: CreatureRarity;
+  habitat: DinoHabitat;
+  biomes: BiomeId[];
+  sizeClass: DinoSizeClass;
+  archetype: CreatureArchetype;
+  role: string;
+  behavior: DinoBehavior;
+  diet: CreatureDiet;
+  tameType: DinoTameType;
+  canMount: boolean;
+  isShoulderPet: boolean;
+  canFly?: boolean;
+  canSwim?: boolean;
+  canJump?: boolean;
+  canCarry?: boolean;
+  hasRage?: boolean; // Thanh Cuồng nộ cho Giganotosaurus
+  shoulderWeightMult?: number; // vd: 0.5 cho Cat (-50%), 0.75 cho Drakeling/Sinomacrops
+  shoulderInsulates?: boolean; // Otter điều hòa nhiệt độ
+  shoulderLightColor?: number; // Bulbdog / Drakeling / Pyromane phát sáng
+  weightReductions: Partial<Record<ItemId, number>>;
+  specialAbility: string;
+  abilities: string[];
+  description: string;
+
+  // Chỉ số sinh tồn & chiến đấu
+  hp: number;
+  torpor: number;
+  damage: number;
+  speed: number;
+  weight: number;
+  baseHp: number;
+  baseTorpor: number;
+  baseStamina: number;
+  baseWeight: number;
+
+  favoriteFood: 'berry' | 'raw_meat' | 'raw_fish';
+  acceptedFoods: ItemId[];
+  tamingPerFeed: number;
+  saddleItemId?: SaddleItemKey;
+
+  walkSpeed: number;
+  runSpeed: number;
+  swimSpeed?: number;
+  flySpeed?: number;
+  wildDamage: number;
+  riddenDamage: number;
+  attackRange: number;
+  detectRange: number;
+  radius: number;
+  height: number;
+  harvestKinds?: ResourceNodeKind[];
+  harvestMultiplier?: number;
+  torporDecayPerSec: number;
+  supportsTek?: boolean;
+  supportsAlpha?: boolean;
+  skill?: CreatureSkillConfig;
+
+  // Thông số tạo hình 3D theo 12 Khung Hình Thể (Archetype) & Chuẩn kích thước theo Player = 1.8m
+  scaleAxis: CreatureScaleAxis;
+  targetSize: number; // Chiều cao (height) hoặc chiều dài lớn nhất X/Z (length) chuẩn tính theo mét
+  saddleOffset: { y: number; z: number }; // Tỉ lệ vị trí yên ngồi theo chiều cao & chiều dài model
+  scale: number;
+  primaryColor: number;
+  secondaryColor: number;
+  accentColor: number;
+  emissiveColor?: number;
+  skinPattern?: 'scales' | 'stripes' | 'armor' | 'feathers' | 'leather' | 'plain';
+  accessories?: CreatureAccessories;
+}
+
+export type DinoSpeciesConfig = CreatureConfig;
+
+export interface DinoSnapshot {
+  id: string;
+  species: DinoSpecies;
+  variant: DinoVariant;
+  sizeClass: DinoSizeClass;
+  name: string;
+  displayName: string;
+  habitat: DinoHabitat;
+  category: CreatureCategory;
+  rarity: CreatureRarity;
+  tameType: DinoTameType;
+  level: number;
+  hp: number;
+  maxHp: number;
+  torpor: number;
+  maxTorpor: number;
+  stamina: number;
+  maxStamina: number;
+  weight: number;
+  maxWeight: number;
+  rage: number; // 0..100 cho Giganotosaurus
+  hasRage: boolean;
+  tamingProgress: number;
+  tamed: boolean;
+  hasSaddle: boolean;
+  canMount: boolean;
+  isShoulderPet: boolean;
+  canFly: boolean;
+  canSwim: boolean;
+  canCarry: boolean;
+  isFlying: boolean;
+  isCurled: boolean;
+  isBolaTrapped: boolean;
+  bolaRemaining: number;
+  bearTrapRemaining: number;
+  waterBuffTimer: number;
+  rallyBuffTimer: number;
+  poisonRemaining: number;
+  skillCooldown: number;
+  skillName: string | null;
+  carriedDinoName: string | null;
+  inventory: InventoryItem[];
+  aiState: DinoAIState;
+  behavior: DinoBehavior;
+  favoriteFood: 'berry' | 'raw_meat' | 'raw_fish';
+  acceptedFoods: ItemId[];
+  saddleItemId?: SaddleItemKey;
+  distance: number;
+  corpseRemaining?: number;
+}
+
+export interface TrapHint {
+  id: string;
+  kind: TrapItemKey;
+  name: string;
+  triggered: boolean;
+  distance: number;
+  canCook?: boolean;
+}
+
+export interface PoopHint {
+  id: string;
+  distance: number;
+}
+
+/** Cấu trúc dữ liệu Công trình cho các Phase mở rộng tiếp theo */
+export type BuildingMaterial = 'thatch' | 'wood' | 'stone' | 'metal';
+export type BuildingPieceType = 'foundation' | 'wall' | 'doorframe' | 'roof' | 'campfire';
+
+export interface BuildingPiece {
+  id: string;
+  type: BuildingPieceType;
+  material: BuildingMaterial;
+  hp: number;
+  maxHp: number;
+  position: { x: number; y: number; z: number };
+  rotationY: number;
+}
+
+/** === PHASE 5: MULTIPLAYER CO-OP (PEERJS P2P) & CHAT === */
+export type MultiplayerRole = 'solo' | 'host' | 'client';
+export type MultiplayerStatus = 'idle' | 'creating' | 'connecting' | 'connected' | 'error';
+
+export interface LobbyMember {
+  peerId: string;
+  name: string;
+  isHost: boolean;
+  colorHex: string;
+}
+
+export interface RemotePlayerMarker {
+  peerId: string;
+  name: string;
+  x: number;
+  z: number;
+  yaw: number;
+  colorHex: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+  isSystem?: boolean;
+  colorHex?: string;
+}

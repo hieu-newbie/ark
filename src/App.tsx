@@ -1,0 +1,440 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChatBox } from './components/ChatBox';
+import { DinoModal } from './components/DinoModal';
+import { Hotbar } from './components/Hotbar';
+import { HUD } from './components/HUD';
+import { InventoryModal } from './components/InventoryModal';
+import { LobbyModal } from './components/LobbyModal';
+import { MobileControls } from './components/MobileControls';
+import { SettingsModal } from './components/SettingsModal';
+import { StartMenu } from './components/StartMenu';
+import { StationModal } from './components/StationModal';
+import { WorldMapModal } from './components/WorldMapModal';
+import { Engine } from './game/Engine';
+import { InputManager } from './game/InputManager';
+import { useGameStore } from './store/gameStore';
+
+function detectTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+}
+
+export const App: React.FC = () => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<Engine | null>(null);
+  const [inputManager, setInputManager] = useState<InputManager | null>(null);
+  const [hasTouch, setHasTouch] = useState<boolean>(detectTouchDevice);
+  const [inventoryInitialTab, setInventoryInitialTab] = useState<
+    'inventory' | 'crafting' | 'engrams' | 'dinodex'
+  >('inventory');
+
+  const screen = useGameStore((s) => s.screen);
+  const controlMode = useGameStore((s) => s.settings.controlMode);
+  const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
+  const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
+  const isSettingsOpen = useGameStore((s) => s.isSettingsOpen);
+  const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
+  const activeDinoSnapshot = useGameStore((s) => s.activeDinoSnapshot);
+  const activeStationSnapshot = useGameStore((s) => s.activeStationSnapshot);
+  const startGame = useGameStore((s) => s.startGame);
+  const returnToMenu = useGameStore((s) => s.returnToMenu);
+  const setInventoryOpen = useGameStore((s) => s.setInventoryOpen);
+  const setWorldMapOpen = useGameStore((s) => s.setWorldMapOpen);
+  const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
+  const setLobbyOpen = useGameStore((s) => s.setLobbyOpen);
+  const setMultiplayerState = useGameStore((s) => s.setMultiplayerState);
+  const closeDinoModal = useGameStore((s) => s.closeDinoModal);
+  const closeStationModal = useGameStore((s) => s.closeStationModal);
+
+  useEffect(() => {
+    const onResize = () => setHasTouch(detectTouchDevice());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const engine = new Engine(container);
+    engineRef.current = engine;
+    setInputManager(engine.input);
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+      setInputManager(null);
+    };
+  }, []);
+
+  const isMobileMode = useMemo(() => {
+    if (controlMode === 'mobile') return true;
+    if (controlMode === 'pc') return false;
+    return hasTouch;
+  }, [controlMode, hasTouch]);
+
+  const handleContinueGame = () => {
+    engineRef.current?.loadSavedGame();
+    startGame();
+    if (!isMobileMode) {
+      engineRef.current?.input.requestPointerLock();
+    }
+  };
+
+  const handleNewGame = () => {
+    engineRef.current?.startNewGameSession();
+    startGame();
+    if (!isMobileMode) {
+      engineRef.current?.input.requestPointerLock();
+    }
+  };
+
+  const handleEnterCoopWorld = () => {
+    setLobbyOpen(false);
+    startGame();
+    if (!isMobileMode) {
+      engineRef.current?.input.requestPointerLock();
+    }
+  };
+
+  const handleOpenLobby = () => {
+    engineRef.current?.input.exitPointerLock();
+    engineRef.current?.input.reset();
+    setLobbyOpen(true);
+  };
+
+  const handleHostRoom = async (playerName: string) => {
+    if (!engineRef.current) return;
+    await engineRef.current.hostCoopRoom(playerName);
+  };
+
+  const handleJoinRoom = async (roomCode: string, playerName: string) => {
+    if (!engineRef.current) return;
+    await engineRef.current.joinCoopRoom(roomCode, playerName);
+    setLobbyOpen(false);
+    startGame();
+  };
+
+  const handleLeaveRoom = () => {
+    engineRef.current?.leaveCoopRoom();
+  };
+
+  const handleSendChat = (text: string) => {
+    engineRef.current?.sendChatMessage(text);
+  };
+
+  const handleSavePersonalAndReturn = () => {
+    engineRef.current?.savePersonalInventoryAndReturn();
+  };
+
+  const handleDismissHostDisconnect = () => {
+    setMultiplayerState({ mpHostDisconnected: false });
+  };
+
+  const handleOpenSettings = () => {
+    engineRef.current?.input.exitPointerLock();
+    engineRef.current?.input.reset();
+    setSettingsOpen(true);
+  };
+
+  const handleSaveNow = () => {
+    engineRef.current?.saveGameNow(false);
+  };
+
+  const handleExportSave = () => {
+    engineRef.current?.exportSaveJson();
+  };
+
+  const handleImportSave = (jsonText: string) => {
+    if (!engineRef.current) {
+      return { ok: false as const, error: 'Động cơ game chưa sẵn sàng.' };
+    }
+    return engineRef.current.importSaveJson(jsonText);
+  };
+
+  const handleReturnToMenu = () => {
+    if (!engineRef.current?.multiplayer.isClient()) {
+      engineRef.current?.saveGameNow(false);
+    }
+    engineRef.current?.input.exitPointerLock();
+    engineRef.current?.input.reset();
+    setSettingsOpen(false);
+    returnToMenu();
+  };
+
+  const handleToggleInventory = () => {
+    const willOpen = !isInventoryOpen;
+    if (willOpen) {
+      setInventoryInitialTab('inventory');
+      engineRef.current?.input.exitPointerLock();
+      engineRef.current?.input.reset();
+    }
+    setInventoryOpen(willOpen);
+  };
+
+  const handleToggleWorldMap = () => {
+    const willOpen = !isWorldMapOpen;
+    if (willOpen) {
+      engineRef.current?.input.exitPointerLock();
+      engineRef.current?.input.reset();
+    }
+    setWorldMapOpen(willOpen);
+  };
+
+  const handleOpenDinoModal = () => {
+    engineRef.current?.openInteractableDinoModal();
+  };
+
+  const handleInteractBuilding = () => {
+    engineRef.current?.interactNearestBuilding();
+  };
+
+  const handleDismantleBuilding = () => {
+    engineRef.current?.dismantleNearestBuilding();
+  };
+
+  const handleRotateBuilding = () => {
+    engineRef.current?.rotateGhostBuilding();
+  };
+
+  const handleToggleStationFire = (buildingId: string) => {
+    engineRef.current?.buildings.toggleStationFire(buildingId);
+  };
+
+  const handleTransferToStation = (buildingId: string, playerItemUid: string, amount?: number) => {
+    engineRef.current?.buildings.transferToStation(buildingId, playerItemUid, amount);
+  };
+
+  const handleTransferFromStation = (
+    buildingId: string,
+    stationItemUid: string,
+    amount?: number
+  ) => {
+    engineRef.current?.buildings.transferFromStation(buildingId, stationItemUid, amount);
+  };
+
+  const handleTakeStationOutputs = (buildingId: string) => {
+    engineRef.current?.buildings.takeAllOutputsFromStation(buildingId);
+  };
+
+  const handleSetRespawnBed = (buildingId: string) => {
+    engineRef.current?.buildings.setRespawnBed(buildingId);
+  };
+
+  const handleOpenCraftingFromStation = () => {
+    closeStationModal();
+    setInventoryInitialTab('crafting');
+    setInventoryOpen(true);
+  };
+
+  const handleDismantleStationById = (buildingId: string) => {
+    engineRef.current?.buildings.dismantleBuilding(buildingId);
+  };
+
+  const handleDismantleTrap = () => {
+    engineRef.current?.dismantleNearestTrap();
+  };
+
+  const handleCollectPoop = () => {
+    engineRef.current?.collectNearestPoop();
+  };
+
+  const handleCookCampfire = () => {
+    engineRef.current?.cookAtNearestCampfire();
+  };
+
+  const handleCaptureCryopod = () => {
+    engineRef.current?.captureInteractableDinoInCryopod();
+  };
+
+  const handleCaptureDinoById = (dinoId: string) => {
+    engineRef.current?.dinos.captureDinoInCryopod(dinoId);
+  };
+
+  const handleFeedTame = (dinoId: string) => {
+    engineRef.current?.dinos.feedUnconsciousDino(dinoId);
+  };
+
+  const handleForceNarco = (dinoId: string) => {
+    engineRef.current?.dinos.forceFeedNarcoberry(dinoId);
+  };
+
+  const handleForceNarcotic = (dinoId: string) => {
+    engineRef.current?.dinos.forceFeedNarcotic(dinoId);
+  };
+
+  const handleFeedHeal = (dinoId: string) => {
+    engineRef.current?.dinos.feedTamedDino(dinoId);
+  };
+
+  const handleSetBehavior = (dinoId: string, mode: 'tamed_follow' | 'tamed_stay') => {
+    engineRef.current?.dinos.setTamedBehavior(dinoId, mode);
+  };
+
+  const handleEquipSaddle = (dinoId: string) => {
+    engineRef.current?.dinos.equipSaddle(dinoId);
+  };
+
+  const handleMountDino = (dinoId: string) => {
+    engineRef.current?.mountDino(dinoId);
+  };
+
+  const handleDismountDino = () => {
+    engineRef.current?.dismountDino();
+  };
+
+  const handleEquipShoulder = (dinoId: string) => {
+    engineRef.current?.dinos.equipShoulderPet(dinoId);
+  };
+
+  const handleReleaseShoulder = () => {
+    engineRef.current?.releaseShoulderPet();
+  };
+
+  const handleToggleCarry = () => {
+    engineRef.current?.toggleCarry();
+  };
+
+  const handleUseSkill = () => {
+    engineRef.current?.triggerMountSkill();
+  };
+
+  const handleTransferToDino = (dinoId: string, playerItemUid: string) => {
+    engineRef.current?.dinos.transferToDino(dinoId, playerItemUid);
+  };
+
+  const handleTransferFromDino = (dinoId: string, dinoItemUid: string) => {
+    engineRef.current?.dinos.transferFromDino(dinoId, dinoItemUid);
+  };
+
+  const handleRequestLock = () => {
+    engineRef.current?.input.requestPointerLock();
+  };
+
+  return (
+    <main
+      className="relative h-screen w-screen overflow-hidden bg-slate-950 touch-none select-none"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {/* Khung chứa Canvas 3D Three.js */}
+      <div
+        ref={containerRef}
+        className="absolute inset-0 h-full w-full touch-none"
+      />
+
+      {screen === 'menu' && (
+        <StartMenu
+          onContinue={handleContinueGame}
+          onNewGame={handleNewGame}
+          onOpenLobby={handleOpenLobby}
+        />
+      )}
+
+      {screen === 'playing' && (
+        <>
+          <HUD
+            isMobileMode={isMobileMode}
+            onOpenMenu={handleOpenSettings}
+            onOpenLobby={handleOpenLobby}
+            onSavePersonalAndReturn={handleSavePersonalAndReturn}
+            onDismissHostDisconnect={handleDismissHostDisconnect}
+            onToggleInventory={handleToggleInventory}
+            onToggleWorldMap={handleToggleWorldMap}
+            onOpenDinoModal={handleOpenDinoModal}
+            onCaptureCryopod={handleCaptureCryopod}
+            onInteractBuilding={handleInteractBuilding}
+            onDismantleBuilding={handleDismantleBuilding}
+            onCookCampfire={handleCookCampfire}
+            onCollectPoop={handleCollectPoop}
+            onDismantleTrap={handleDismantleTrap}
+            onReleaseShoulderPet={handleReleaseShoulder}
+            onRequestLock={handleRequestLock}
+          />
+          <ChatBox isMobileMode={isMobileMode} onSendChat={handleSendChat} />
+          <Hotbar
+            onDismount={handleDismountDino}
+            onToggleCarry={handleToggleCarry}
+            onUseSkill={handleUseSkill}
+          />
+          {isMobileMode && (
+            <MobileControls
+              input={inputManager}
+              onOpenDinoModal={handleOpenDinoModal}
+              onCaptureCryopod={handleCaptureCryopod}
+              onInteractBuilding={handleInteractBuilding}
+              onDismantleBuilding={handleDismantleBuilding}
+              onRotateBuilding={handleRotateBuilding}
+              onCookCampfire={handleCookCampfire}
+              onCollectPoop={handleCollectPoop}
+              onDismantleTrap={handleDismantleTrap}
+              onDismount={handleDismountDino}
+              onToggleCarry={handleToggleCarry}
+              onUseSkill={handleUseSkill}
+            />
+          )}
+          {isInventoryOpen && (
+            <InventoryModal
+              initialTab={inventoryInitialTab}
+              onClose={() => setInventoryOpen(false)}
+            />
+          )}
+          {isWorldMapOpen && (
+            <WorldMapModal onClose={() => setWorldMapOpen(false)} />
+          )}
+          {isSettingsOpen && (
+            <SettingsModal
+              onClose={() => setSettingsOpen(false)}
+              onSaveNow={handleSaveNow}
+              onExportSave={handleExportSave}
+              onImportSave={handleImportSave}
+              onOpenLobby={handleOpenLobby}
+              onReturnToMenu={handleReturnToMenu}
+            />
+          )}
+          {activeStationSnapshot && (
+            <StationModal
+              station={activeStationSnapshot}
+              onClose={closeStationModal}
+              onToggleFire={handleToggleStationFire}
+              onTransferToStation={handleTransferToStation}
+              onTransferFromStation={handleTransferFromStation}
+              onTakeOutputs={handleTakeStationOutputs}
+              onSetRespawnBed={handleSetRespawnBed}
+              onOpenCrafting={handleOpenCraftingFromStation}
+              onDismantle={handleDismantleStationById}
+            />
+          )}
+          {activeDinoSnapshot && (
+            <DinoModal
+              dino={activeDinoSnapshot}
+              onClose={closeDinoModal}
+              onFeedTame={handleFeedTame}
+              onForceNarco={handleForceNarco}
+              onForceNarcotic={handleForceNarcotic}
+              onFeedHeal={handleFeedHeal}
+              onSetBehavior={handleSetBehavior}
+              onEquipSaddle={handleEquipSaddle}
+              onMount={handleMountDino}
+              onEquipShoulder={handleEquipShoulder}
+              onCaptureCryopod={handleCaptureDinoById}
+              onTransferToDino={handleTransferToDino}
+              onTransferFromDino={handleTransferFromDino}
+            />
+          )}
+        </>
+      )}
+
+      {isLobbyOpen && (
+        <LobbyModal
+          onClose={() => setLobbyOpen(false)}
+          onHostRoom={handleHostRoom}
+          onJoinRoom={handleJoinRoom}
+          onLeaveRoom={handleLeaveRoom}
+          onEnterWorld={handleEnterCoopWorld}
+        />
+      )}
+    </main>
+  );
+};
+
+export default App;

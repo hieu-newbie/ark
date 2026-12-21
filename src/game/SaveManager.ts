@@ -1,0 +1,325 @@
+import { ITEMS } from '../data/items';
+import {
+  BowAmmoKey,
+  CameraMode,
+  DinoSpecies,
+  DinoVariant,
+  EquippedArmorState,
+  GameMultipliers,
+  GameSettings,
+  InventoryItem,
+  PlayerStats,
+  RespawnPoint,
+  RifleAmmoKey,
+  TrapItemKey,
+} from '../types/game';
+import { SerializedBuilding } from './BuildingManager';
+
+export const SAVE_STORAGE_KEY = 'ark_pocket_3d_save_v1';
+export const CURRENT_SAVE_VERSION = 1;
+
+export const DEFAULT_MULTIPLIERS: GameMultipliers = {
+  harvestRate: 1,
+  tamingSpeed: 1,
+  xpMultiplier: 1,
+  foodWaterDrain: 1,
+};
+
+export interface SerializedTamedDino {
+  id: string;
+  species: DinoSpecies;
+  variant: DinoVariant;
+  name: string;
+  displayName: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  maxWeight: number;
+  hasSaddle: boolean;
+  tamedPreference: 'tamed_follow' | 'tamed_stay';
+  isShoulder: boolean;
+  position: { x: number; y: number; z: number };
+  yaw: number;
+  inventory: InventoryItem[];
+}
+
+export interface SerializedTrap {
+  id: string;
+  kind: TrapItemKey;
+  position: { x: number; y: number; z: number };
+  rotationY: number;
+}
+
+export interface ArkSaveData {
+  version: 1;
+  savedAt: number;
+  dayCount: number;
+  timeOfDay: number;
+  settings: GameSettings;
+  player: {
+    position: { x: number; y: number; z: number };
+    yaw: number;
+    pitch: number;
+    cameraMode: CameraMode;
+    stats: PlayerStats;
+    level: number;
+    xp: number;
+    statPoints: number;
+    engramPoints: number;
+    unlockedEngrams: string[];
+    items: InventoryItem[];
+    equippedArmor: EquippedArmorState;
+    hotbar: (string | null)[];
+    activeHotbarIndex: number;
+    preferredArrow: BowAmmoKey;
+    preferredRifleAmmo: RifleAmmoKey;
+    respawnPoint: RespawnPoint | null;
+    discoveredSpecies: DinoSpecies[];
+    tamedSpecies: DinoSpecies[];
+    shoulderPetId: string | null;
+    shoulderPetName: string | null;
+    shoulderPetSpecies: DinoSpecies | null;
+  };
+  tamedDinos: SerializedTamedDino[];
+  buildings: SerializedBuilding[];
+  traps: SerializedTrap[];
+}
+
+export interface SaveSummary {
+  dayCount: number;
+  level: number;
+  savedAt: number;
+  tamedCount: number;
+  buildingCount: number;
+}
+
+export function clampMultipliers(raw?: Partial<GameMultipliers>): GameMultipliers {
+  const clamp = (v: unknown, min: number, max: number, fallback: number) => {
+    const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+    return Math.max(min, Math.min(max, Number(n.toFixed(1))));
+  };
+  return {
+    harvestRate: clamp(raw?.harvestRate, 1, 10, DEFAULT_MULTIPLIERS.harvestRate),
+    tamingSpeed: clamp(raw?.tamingSpeed, 1, 10, DEFAULT_MULTIPLIERS.tamingSpeed),
+    xpMultiplier: clamp(raw?.xpMultiplier, 1, 10, DEFAULT_MULTIPLIERS.xpMultiplier),
+    foodWaterDrain: clamp(raw?.foodWaterDrain, 0.2, 2.0, DEFAULT_MULTIPLIERS.foodWaterDrain),
+  };
+}
+
+function sanitizeItems(raw: unknown): InventoryItem[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: InventoryItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Partial<InventoryItem>;
+    if (typeof item.uid !== 'string' || typeof item.itemId !== 'string') continue;
+    if (!ITEMS[item.itemId as keyof typeof ITEMS]) continue;
+    const qty = typeof item.quantity === 'number' && item.quantity > 0 ? Math.floor(item.quantity) : 1;
+    valid.push({
+      uid: item.uid,
+      itemId: item.itemId,
+      quantity: qty,
+      ...(typeof item.durability === 'number' ? { durability: item.durability } : {}),
+      ...(typeof item.maxDurability === 'number' ? { maxDurability: item.maxDurability } : {}),
+      ...(typeof item.spoilRemaining === 'number' ? { spoilRemaining: item.spoilRemaining } : {}),
+      ...(item.cryoData ? { cryoData: item.cryoData } : {}),
+    });
+  }
+  return valid;
+}
+
+export function validateSaveData(
+  raw: unknown
+): { ok: true; data: ArkSaveData } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Tệp không phải đối tượng JSON lưu game hợp lệ.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.version !== CURRENT_SAVE_VERSION) {
+    return {
+      ok: false,
+      error: `Phiên bản tệp lưu không tương thích (yêu cầu version ${CURRENT_SAVE_VERSION}).`,
+    };
+  }
+  if (!obj.player || typeof obj.player !== 'object') {
+    return { ok: false, error: 'Thiếu dữ liệu nhân vật (`player`) trong tệp lưu.' };
+  }
+
+  const p = obj.player as Record<string, unknown>;
+  const pos = p.position as { x?: unknown; y?: unknown; z?: unknown } | undefined;
+  const stats = p.stats as Partial<PlayerStats> | undefined;
+  if (
+    !pos ||
+    typeof pos.x !== 'number' ||
+    typeof pos.y !== 'number' ||
+    typeof pos.z !== 'number' ||
+    !stats ||
+    typeof stats.hp !== 'number' ||
+    typeof stats.maxHp !== 'number'
+  ) {
+    return { ok: false, error: 'Dữ liệu tọa độ hoặc chỉ số sinh tồn của nhân vật bị hỏng.' };
+  }
+
+  const rawSettings = (obj.settings ?? {}) as Partial<GameSettings>;
+  const quality = rawSettings.quality === 'low' ? 'low' : 'high';
+  const controlMode =
+    rawSettings.controlMode === 'pc' || rawSettings.controlMode === 'mobile'
+      ? rawSettings.controlMode
+      : 'auto';
+
+  const items = sanitizeItems(p.items);
+  const rawHotbar = Array.isArray(p.hotbar) ? p.hotbar : [];
+  const hotbar: (string | null)[] = Array.from({ length: 6 }, (_, i) => {
+    const uid = rawHotbar[i];
+    return typeof uid === 'string' && items.some((it) => it.uid === uid) ? uid : null;
+  });
+
+  const rawArmor = (p.equippedArmor ?? {}) as Partial<EquippedArmorState>;
+  const equippedArmor: EquippedArmorState = {
+    chest: rawArmor.chest && ITEMS[rawArmor.chest.itemId] ? rawArmor.chest : null,
+    legs: rawArmor.legs && ITEMS[rawArmor.legs.itemId] ? rawArmor.legs : null,
+  };
+
+  const data: ArkSaveData = {
+    version: 1,
+    savedAt: typeof obj.savedAt === 'number' ? obj.savedAt : Date.now(),
+    dayCount: typeof obj.dayCount === 'number' && obj.dayCount >= 1 ? Math.floor(obj.dayCount) : 1,
+    timeOfDay:
+      typeof obj.timeOfDay === 'number' && Number.isFinite(obj.timeOfDay)
+        ? ((obj.timeOfDay % 24) + 24) % 24
+        : 8.5,
+    settings: {
+      quality,
+      controlMode,
+      multipliers: clampMultipliers(rawSettings.multipliers),
+    },
+    player: {
+      position: { x: pos.x, y: pos.y, z: pos.z },
+      yaw: typeof p.yaw === 'number' && Number.isFinite(p.yaw) ? p.yaw : 0,
+      pitch: typeof p.pitch === 'number' && Number.isFinite(p.pitch) ? p.pitch : -0.08,
+      cameraMode: p.cameraMode === 'first' ? 'first' : 'third',
+      stats: {
+        hp: Math.max(1, stats.hp),
+        maxHp: Math.max(100, stats.maxHp),
+        stamina: typeof stats.stamina === 'number' ? stats.stamina : 100,
+        maxStamina: typeof stats.maxStamina === 'number' ? stats.maxStamina : 100,
+        food: typeof stats.food === 'number' ? stats.food : 100,
+        maxFood: typeof stats.maxFood === 'number' ? stats.maxFood : 100,
+        water: typeof stats.water === 'number' ? stats.water : 100,
+        maxWater: typeof stats.maxWater === 'number' ? stats.maxWater : 100,
+        maxWeight: typeof stats.maxWeight === 'number' ? stats.maxWeight : 200,
+        meleeMultiplier:
+          typeof stats.meleeMultiplier === 'number' && stats.meleeMultiplier > 0
+            ? stats.meleeMultiplier
+            : 1,
+      },
+      level: typeof p.level === 'number' ? Math.max(1, Math.min(50, Math.floor(p.level))) : 1,
+      xp: typeof p.xp === 'number' && p.xp >= 0 ? Math.floor(p.xp) : 0,
+      statPoints: typeof p.statPoints === 'number' && p.statPoints >= 0 ? Math.floor(p.statPoints) : 0,
+      engramPoints:
+        typeof p.engramPoints === 'number' && p.engramPoints >= 0 ? Math.floor(p.engramPoints) : 0,
+      unlockedEngrams: Array.isArray(p.unlockedEngrams)
+        ? p.unlockedEngrams.filter((e): e is string => typeof e === 'string')
+        : [],
+      items,
+      equippedArmor,
+      hotbar,
+      activeHotbarIndex:
+        typeof p.activeHotbarIndex === 'number'
+          ? Math.max(0, Math.min(5, Math.floor(p.activeHotbarIndex)))
+          : 0,
+      preferredArrow: p.preferredArrow === 'stone_arrow' ? 'stone_arrow' : 'tranq_arrow',
+      preferredRifleAmmo:
+        p.preferredRifleAmmo === 'rifle_ammo' || p.preferredRifleAmmo === 'shocking_tranq_dart'
+          ? p.preferredRifleAmmo
+          : 'tranq_dart',
+      respawnPoint:
+        p.respawnPoint && typeof p.respawnPoint === 'object'
+          ? (p.respawnPoint as RespawnPoint)
+          : null,
+      discoveredSpecies: Array.isArray(p.discoveredSpecies)
+        ? (p.discoveredSpecies as DinoSpecies[])
+        : [],
+      tamedSpecies: Array.isArray(p.tamedSpecies) ? (p.tamedSpecies as DinoSpecies[]) : [],
+      shoulderPetId: typeof p.shoulderPetId === 'string' ? p.shoulderPetId : null,
+      shoulderPetName: typeof p.shoulderPetName === 'string' ? p.shoulderPetName : null,
+      shoulderPetSpecies:
+        typeof p.shoulderPetSpecies === 'string' ? (p.shoulderPetSpecies as DinoSpecies) : null,
+    },
+    tamedDinos: Array.isArray(obj.tamedDinos) ? (obj.tamedDinos as SerializedTamedDino[]) : [],
+    buildings: Array.isArray(obj.buildings) ? (obj.buildings as SerializedBuilding[]) : [],
+    traps: Array.isArray(obj.traps) ? (obj.traps as SerializedTrap[]) : [],
+  };
+
+  return { ok: true, data };
+}
+
+export function saveToLocalStorage(data: ArkSaveData): boolean {
+  try {
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadFromLocalStorage(): ArkSaveData | null {
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    const checked = validateSaveData(parsed);
+    return checked.ok ? checked.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLocalStorageSave(): void {
+  try {
+    window.localStorage.removeItem(SAVE_STORAGE_KEY);
+  } catch {
+    // Bỏ qua khi trình duyệt chặn bộ nhớ cục bộ
+  }
+}
+
+export function getSaveSummary(): SaveSummary | null {
+  const data = loadFromLocalStorage();
+  if (!data) return null;
+  return {
+    dayCount: data.dayCount,
+    level: data.player.level,
+    savedAt: data.savedAt,
+    tamedCount: data.tamedDinos.length,
+    buildingCount: data.buildings.length,
+  };
+}
+
+export function exportSaveToJsonFile(data: ArkSaveData): void {
+  const json = JSON.stringify(data, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `ark-pocket-save-ngay-${data.dayCount}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function parseSaveJsonString(
+  text: string
+): { ok: true; data: ArkSaveData } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return validateSaveData(parsed);
+  } catch {
+    return {
+      ok: false,
+      error: 'Không thể đọc tệp JSON (định dạng cú pháp bị lỗi hoặc không phải tệp Save).',
+    };
+  }
+}

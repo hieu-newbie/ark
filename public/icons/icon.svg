@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#064e3b"/>
+    </linearGradient>
+    <linearGradient id="obelisk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#34d399" stroke-opacity="0.28" stroke-width="10"/>
+  <!-- Biểu tượng Tháp ARK Low-Poly phát sáng -->
+  <polygon points="256,64 352,256 256,428 160,256" fill="url(#obelisk)" opacity="0.95"/>
+  <polygon points="256,64 352,256 256,256" fill="#e0f2fe" opacity="0.25"/>
+  <polygon points="256,126 306,256 256,360 206,256" fill="#0f172a"/>
+  <polygon points="256,162 288,256 256,322 224,256" fill="#34d399"/>
+  <text x="256" y="476" text-anchor="middle" font-family="system-ui, sans-serif" font-size="44" font-weight="900" fill="#f8fafc" letter-spacing="4">ARK 3D</text>
+</svg>

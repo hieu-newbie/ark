@@ -1,0 +1,503 @@
+import React from 'react';
+import {
+  ArrowDownToLine,
+  ArrowLeftRight,
+  BedDouble,
+  Box,
+  CheckCircle2,
+  Flame,
+  Hammer,
+  MapPin,
+  Package,
+  Power,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ITEMS } from '../data/items';
+import { useGameStore } from '../store/gameStore';
+import { InventoryItem, ItemId, StationSnapshot } from '../types/game';
+import { ItemIcon } from './ItemIcon';
+
+interface StationModalProps {
+  station: StationSnapshot;
+  onClose: () => void;
+  onToggleFire: (buildingId: string) => void;
+  onTransferToStation: (buildingId: string, playerItemUid: string, amount?: number) => void;
+  onTransferFromStation: (buildingId: string, stationItemUid: string, amount?: number) => void;
+  onTakeOutputs: (buildingId: string) => void;
+  onSetRespawnBed: (buildingId: string) => void;
+  onOpenCrafting: () => void;
+  onDismantle: (buildingId: string) => void;
+}
+
+export const StationModal: React.FC<StationModalProps> = ({
+  station,
+  onClose,
+  onToggleFire,
+  onTransferToStation,
+  onTransferFromStation,
+  onTakeOutputs,
+  onSetRespawnBed,
+  onOpenCrafting,
+  onDismantle,
+}) => {
+  const playerItems = useGameStore((s) => s.items);
+
+  const isCampfire = station.kind === 'campfire';
+  const isForge = station.kind === 'refining_forge';
+  const isBurner = isCampfire || isForge;
+  const isBed = station.kind === 'sleeping_bag' || station.kind === 'simple_bed';
+  const isCraftingBench =
+    station.kind === 'mortar_pestle' ||
+    station.kind === 'smithy' ||
+    station.kind === 'fabricator';
+
+  const findPlayerItem = (itemId: ItemId): InventoryItem | undefined =>
+    playerItems.find((it) => it.itemId === itemId && it.quantity > 0);
+
+  const woodInPlayer = findPlayerItem('wood');
+  const rawMeatInPlayer = findPlayerItem('raw_meat') ?? findPlayerItem('raw_fish');
+  const metalInPlayer = findPlayerItem('metal');
+
+  const countInStation = (itemId: ItemId): number =>
+    station.inventory
+      .filter((it) => it.itemId === itemId)
+      .reduce((acc, it) => acc + it.quantity, 0);
+
+  const stationWood = countInStation('wood');
+  const stationRaw = countInStation('raw_meat') + countInStation('raw_fish');
+  const stationMetal = countInStation('metal');
+  const readyOutputs = isCampfire
+    ? countInStation('cooked_meat') + countInStation('charcoal')
+    : isForge
+    ? countInStation('metal_ingot') + countInStation('charcoal')
+    : 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-2 sm:p-4 select-none"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex flex-col w-full max-w-3xl max-h-[92vh] rounded-3xl border border-white/15 bg-slate-900/95 shadow-2xl overflow-hidden text-slate-100"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-slate-950/70 px-4 py-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`flex h-10 w-10 items-center justify-center rounded-2xl border shrink-0 ${
+                isBurner
+                  ? station.isLit
+                    ? 'border-orange-400/70 bg-orange-500/25 text-orange-300'
+                    : 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                  : isBed
+                  ? 'border-sky-400/50 bg-sky-500/20 text-sky-300'
+                  : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
+              }`}
+            >
+              {isBurner ? (
+                <Flame className={`w-5 h-5 ${station.isLit ? 'animate-pulse' : ''}`} />
+              ) : isBed ? (
+                <BedDouble className="w-5 h-5" />
+              ) : isCraftingBench ? (
+                <Hammer className="w-5 h-5" />
+              ) : (
+                <Box className="w-5 h-5" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base sm:text-lg font-extrabold text-white truncate">
+                  {station.name}
+                </h2>
+                {isBurner && (
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      station.isLit
+                        ? 'border-orange-400/70 bg-orange-500/25 text-orange-200'
+                        : 'border-white/15 bg-white/5 text-slate-300'
+                    }`}
+                  >
+                    {station.isLit ? 'Đang cháy' : 'Đang tắt'}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400 truncate">
+                {ITEMS[station.kind].description}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng bảng công trình"
+            className="flex min-w-[44px] min-h-[44px] h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15 active:scale-95 transition cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Nội dung chính */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3.5">
+          {/* Khu vực Lửa trại / Lò nung đá */}
+          {isBurner && (
+            <div className="rounded-2xl border border-orange-400/35 bg-gradient-to-br from-orange-950/45 to-slate-950/80 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="space-y-0.5">
+                  <div className="text-xs sm:text-sm font-bold text-orange-200">
+                    {isCampfire
+                      ? 'Nướng mỗi 3 giây: 1 Thịt sống / Thịt cá → 1 Thịt chín (+35 Đói, +10 Máu) + Than củi'
+                      : 'Nung mỗi 4 giây: 2 Quặng kim loại → 1 Thỏi kim loại + Than củi'}
+                  </div>
+                  <div className="text-[11px] text-slate-300 flex flex-wrap gap-3 tabular-nums">
+                    <span>
+                      Nhiên liệu Gỗ trong lò:{' '}
+                      <strong className="text-amber-300">{stationWood}</strong>
+                      {station.fuelRemaining > 0 && ` (còn ${Math.ceil(station.fuelRemaining)}s)`}
+                    </span>
+                    <span>
+                      {isCampfire ? 'Thịt tươi chờ nướng:' : 'Quặng chờ nung:'}{' '}
+                      <strong className="text-emerald-300">
+                        {isCampfire ? stationRaw : stationMetal}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleFire(station.id)}
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs sm:text-sm font-extrabold active:scale-95 transition cursor-pointer ${
+                    station.isLit
+                      ? 'border-rose-400/70 bg-rose-500/25 hover:bg-rose-500/35 text-rose-100'
+                      : 'border-orange-400 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-slate-950 shadow-lg shadow-orange-950/50'
+                  }`}
+                >
+                  <Power className="w-4 h-4" />
+                  <span>{station.isLit ? 'Tắt lửa' : 'Đốt lửa'}</span>
+                </button>
+              </div>
+
+              {/* Thanh tiến trình nướng / nung */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>
+                    {station.isLit
+                      ? isCampfire
+                        ? stationRaw > 0
+                          ? 'Đang nướng Thịt chín...'
+                          : 'Lửa đang cháy — bỏ thêm Thịt sống / Thịt cá để nướng'
+                        : stationMetal >= 2
+                        ? 'Đang nung Thỏi kim loại...'
+                        : 'Lửa đang cháy — cần tối thiểu 2 Quặng kim loại để nung'
+                      : 'Bỏ Gỗ làm nhiên liệu rồi bấm Đốt lửa'}
+                  </span>
+                  <span className="font-bold tabular-nums text-orange-300">
+                    {Math.round(station.processProgress * 100)}%
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-300 transition-all duration-150"
+                    style={{ width: `${Math.round(station.processProgress * 100)}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Nút nạp nguyên liệu nhanh & lấy thành phẩm */}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!woodInPlayer}
+                  onClick={() =>
+                    woodInPlayer &&
+                    onTransferToStation(
+                      station.id,
+                      woodInPlayer.uid,
+                      Math.min(5, woodInPlayer.quantity)
+                    )
+                  }
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                    woodInPlayer
+                      ? 'border-amber-400/55 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 cursor-pointer active:scale-95'
+                      : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5" />
+                  <span>
+                    + Bỏ {woodInPlayer ? Math.min(5, woodInPlayer.quantity) : 0} Gỗ (Nhiên liệu)
+                  </span>
+                </button>
+
+                {isCampfire && (
+                  <button
+                    type="button"
+                    disabled={!rawMeatInPlayer}
+                    onClick={() =>
+                      rawMeatInPlayer &&
+                      onTransferToStation(
+                        station.id,
+                        rawMeatInPlayer.uid,
+                        Math.min(5, rawMeatInPlayer.quantity)
+                      )
+                    }
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                      rawMeatInPlayer
+                        ? 'border-rose-400/55 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 cursor-pointer active:scale-95'
+                        : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    <span>
+                      + Bỏ {rawMeatInPlayer ? Math.min(5, rawMeatInPlayer.quantity) : 0}{' '}
+                      {rawMeatInPlayer ? ITEMS[rawMeatInPlayer.itemId].name : 'Thịt sống'}
+                    </span>
+                  </button>
+                )}
+
+                {isForge && (
+                  <button
+                    type="button"
+                    disabled={!metalInPlayer}
+                    onClick={() =>
+                      metalInPlayer &&
+                      onTransferToStation(
+                        station.id,
+                        metalInPlayer.uid,
+                        Math.min(10, metalInPlayer.quantity)
+                      )
+                    }
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                      metalInPlayer
+                        ? 'border-yellow-400/55 bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-100 cursor-pointer active:scale-95'
+                        : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    <span>
+                      + Bỏ {metalInPlayer ? Math.min(10, metalInPlayer.quantity) : 0} Quặng kim loại
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={readyOutputs <= 0}
+                  onClick={() => onTakeOutputs(station.id)}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                    readyOutputs > 0
+                      ? 'border-emerald-400/65 bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 cursor-pointer active:scale-95'
+                      : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  <span>Lấy thành phẩm ({readyOutputs})</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Khu vực Túi ngủ / Giường gỗ */}
+          {isBed && (
+            <div className="rounded-2xl border border-sky-400/35 bg-sky-950/35 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-sky-200">
+                  <MapPin className="w-4 h-4 text-sky-300" />
+                  <span>
+                    Tọa độ hồi sinh: X {Math.round(station.position.x)} • Z{' '}
+                    {Math.round(station.position.z)}
+                  </span>
+                </div>
+                {station.isRespawnPoint && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-0.5 text-xs font-bold text-emerald-200">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Điểm hồi sinh đang chọn
+                  </span>
+                )}
+              </div>
+
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {station.kind === 'sleeping_bag'
+                  ? 'Túi ngủ là điểm hồi sinh dùng 1 lần (biến mất sau khi bạn hồi sinh tại đây). Vị trí được đánh dấu bằng biểu tượng Giường màu xanh trên Bản đồ Toàn đảo [M].'
+                  : 'Giường gỗ là điểm hồi sinh cố định vĩnh viễn. Khi gục ngã, bạn có thể chọn "Hồi sinh tại Giường" để quay thẳng về căn cứ!'}
+              </p>
+
+              <button
+                type="button"
+                onClick={() => onSetRespawnBed(station.id)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-sky-400/70 bg-sky-500/25 hover:bg-sky-500/35 px-4 py-2 text-xs sm:text-sm font-extrabold text-sky-100 active:scale-95 transition cursor-pointer"
+              >
+                <BedDouble className="w-4 h-4" />
+                <span>
+                  {station.isRespawnPoint
+                    ? 'Đang là Điểm hồi sinh chính'
+                    : 'Đặt làm Điểm hồi sinh chính'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Khu vực bàn chế tạo */}
+          {isCraftingBench && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/35 bg-emerald-950/30 p-3.5">
+              <div className="text-xs sm:text-sm text-emerald-100">
+                <div className="font-bold">{station.name} đang sẵn sàng hoạt động</div>
+                <div className="text-[11px] text-slate-300 mt-0.5">
+                  Bạn có thể cất nguyên liệu tại đây hoặc mở nhanh bảng Chế tạo để rèn trang bị cao cấp.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenCrafting}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs sm:text-sm font-extrabold text-slate-950 active:scale-95 transition cursor-pointer"
+              >
+                <Hammer className="w-4 h-4" />
+                <span>Mở bảng Chế tạo</span>
+              </button>
+            </div>
+          )}
+
+          {/* Chuyển đồ 2 chiều giữa Kho công trình (Rương 20 ô / Lửa trại / Lò nung) và Túi đồ nhân vật */}
+          {station.maxSlots > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Kho công trình */}
+              <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-3 flex flex-col">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
+                    <Box className="w-4 h-4 text-amber-300" />
+                    <span>
+                      Kho {station.name} ({station.inventory.length}/{station.maxSlots} ô)
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400">Bấm để lấy về túi</span>
+                </div>
+
+                {station.inventory.length === 0 ? (
+                  <div className="flex-1 min-h-[140px] flex items-center justify-center rounded-xl border border-dashed border-white/10 text-xs text-slate-500 text-center p-4">
+                    Kho đang trống. Chọn vật phẩm từ Túi đồ bên cạnh để cất vào đây.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
+                    {station.inventory.map((it) => {
+                      const def = ITEMS[it.itemId];
+                      return (
+                        <button
+                          key={it.uid}
+                          type="button"
+                          onClick={() => onTransferFromStation(station.id, it.uid)}
+                          className="flex min-h-[48px] items-center gap-2 rounded-xl border border-amber-400/25 bg-white/5 hover:bg-amber-500/15 px-2.5 py-1.5 text-left transition active:scale-95 cursor-pointer"
+                        >
+                          <ItemIcon itemId={it.itemId} className="w-5 h-5 shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-white truncate">
+                              {it.cryoData ? `Cryo: ${it.cryoData.displayName}` : def.name}
+                            </div>
+                            <div className="text-[10px] text-slate-300 flex items-center gap-1.5 tabular-nums">
+                              <span>x{it.quantity}</span>
+                              {it.spoilRemaining !== undefined && (
+                                <span className="text-amber-300">
+                                  ⏳ {Math.ceil(it.spoilRemaining)}s
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Túi đồ nhân vật */}
+              <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-3 flex flex-col">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-200">
+                    <ArrowLeftRight className="w-4 h-4 text-emerald-300" />
+                    <span>Túi đồ của bạn ({playerItems.length})</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400">Bấm để chuyển vào kho</span>
+                </div>
+
+                {playerItems.length === 0 ? (
+                  <div className="flex-1 min-h-[140px] flex items-center justify-center rounded-xl border border-dashed border-white/10 text-xs text-slate-500 text-center p-4">
+                    Túi đồ của bạn đang trống.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
+                    {playerItems.map((it) => {
+                      const def = ITEMS[it.itemId];
+                      return (
+                        <div
+                          key={it.uid}
+                          className="flex min-h-[46px] items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <ItemIcon itemId={it.itemId} className="w-5 h-5 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white truncate">
+                                {it.cryoData ? `Cryo: ${it.cryoData.displayName}` : def.name}
+                              </div>
+                              <div className="text-[10px] text-slate-400 flex items-center gap-1.5 tabular-nums">
+                                <span>SL: {it.quantity}</span>
+                                {it.spoilRemaining !== undefined && (
+                                  <span className="text-amber-300">
+                                    ⏳ {Math.ceil(it.spoilRemaining)}s
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            {def.stackable && it.quantity > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => onTransferToStation(station.id, it.uid, 1)}
+                                className="min-h-[36px] rounded-lg border border-white/15 bg-white/10 hover:bg-white/20 px-2 py-1 text-[11px] font-bold text-slate-200 active:scale-95 transition cursor-pointer"
+                              >
+                                +1
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onTransferToStation(station.id, it.uid)}
+                              className="min-h-[36px] rounded-lg border border-emerald-400/50 bg-emerald-500/20 hover:bg-emerald-500/35 px-2.5 py-1 text-[11px] font-bold text-emerald-100 active:scale-95 transition cursor-pointer"
+                            >
+                              {it.quantity > 1 ? 'Cất hết' : 'Cất vào'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer: Phá dỡ hoàn 50% nguyên liệu */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-slate-950/70 px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => onDismantle(station.id)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 px-3.5 py-2 text-xs font-bold text-rose-200 active:scale-95 transition cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>Phá dỡ (+50% nguyên liệu)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 hover:bg-white/20 px-4 py-2 text-xs sm:text-sm font-bold text-white active:scale-95 transition cursor-pointer"
+          >
+            <span>Đóng</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

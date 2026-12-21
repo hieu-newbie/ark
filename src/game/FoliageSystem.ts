@@ -1,0 +1,746 @@
+import * as THREE from 'three';
+import { GraphicsQuality } from '../types/game';
+import { getBiomeAt, getTerrainHeight as sampleTerrainHeight } from './BiomeSystem';
+import { getProceduralTextures } from './TextureGenerator';
+
+/** Hàm băm tọa độ xác định giúp thảm thực vật cố định vị trí khi người chơi di chuyển trên map 800x800 */
+function hash2D(gx: number, gz: number, salt: number): number {
+  let h = (gx * 374761393 + gz * 668265263 + salt * 1442695041) | 0;
+  h = ((h ^ (h >> 13)) * 1274126177) | 0;
+  return ((h ^ (h >> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Tiêm hiệu ứng gió thổi nhẹ vào vertex shader (onBeforeCompile) cho InstancedMesh:
+ * Gốc cố định trên mặt đất (position.y ~ 0), ngọn cỏ & lá dương xỉ đung đưa theo sin(time + x * 0.2).
+ */
+function applyWindShader(
+  material: THREE.MeshStandardMaterial,
+  windUniform: { value: number },
+  swayAmp: number,
+  heightFactor: number,
+  cacheKey: string
+): void {
+  material.customProgramCacheKey = () => cacheKey;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform float uWindTime;
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        float windH = clamp(position.y * ${heightFactor.toFixed(3)}, 0.0, 1.35);
+        float windBend = windH * windH;
+        #ifdef USE_INSTANCING
+          vec3 instWorld = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        #else
+          vec3 instWorld = vec3(0.0);
+        #endif
+        float gust = sin(uWindTime * 1.9 + instWorld.x * 0.2 + instWorld.z * 0.14)
+                   + 0.42 * cos(uWindTime * 3.1 + instWorld.z * 0.28 - instWorld.x * 0.11);
+        transformed.x += gust * ${swayAmp.toFixed(4)} * windBend;
+        transformed.z += gust * ${(swayAmp * 0.65).toFixed(4)} * windBend;
+        transformed.y -= abs(gust) * ${(swayAmp * 0.16).toFixed(4)} * windBend;
+        `
+      );
+  };
+}
+
+/**
+ * Cụm 6 lá cỏ đan chéo ngẫu nhiên độ cao & độ cong, có chuyển sắc Vertex Color
+ * từ xanh đậm ở gốc đến vàng xanh tươi ở ngọn.
+ */
+function createDenseGrassClumpGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+
+  const blades = 6;
+  const rootColor = new THREE.Color(0x2d6424);
+  const midColor = new THREE.Color(0x63ab36);
+  const tipColor = new THREE.Color(0xc5e056);
+
+  const pushVert = (
+    p: [number, number, number],
+    col: THREE.Color,
+    u: number,
+    v: number
+  ) => {
+    positions.push(p[0], p[1], p[2]);
+    colors.push(col.r, col.g, col.b);
+    uvs.push(u, v);
+  };
+
+  for (let i = 0; i < blades; i++) {
+    const jitter = ((i * 73) % 17) / 17;
+    const angle = (i / blades) * Math.PI * 2 + (jitter - 0.5) * 0.45;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    const px = -sa;
+    const pz = ca;
+
+    const rootOff = 0.05 + (i % 3) * 0.055;
+    const halfW = 0.072 + (i % 2) * 0.022;
+    const hScale = 0.78 + jitter * 0.58;
+    const mid1H = 0.24 * hScale;
+    const mid2H = 0.48 * hScale;
+    const tipH = 0.68 * hScale;
+
+    const lean1 = rootOff + 0.09 * hScale;
+    const lean2 = rootOff + 0.23 * hScale;
+    const leanTip = rootOff + 0.4 * hScale;
+
+    const bL: [number, number, number] = [ca * rootOff + px * halfW, 0, sa * rootOff + pz * halfW];
+    const bR: [number, number, number] = [ca * rootOff - px * halfW, 0, sa * rootOff - pz * halfW];
+    const m1L: [number, number, number] = [ca * lean1 + px * halfW * 0.74, mid1H, sa * lean1 + pz * halfW * 0.74];
+    const m1R: [number, number, number] = [ca * lean1 - px * halfW * 0.74, mid1H, sa * lean1 - pz * halfW * 0.74];
+    const m2L: [number, number, number] = [ca * lean2 + px * halfW * 0.42, mid2H, sa * lean2 + pz * halfW * 0.42];
+    const m2R: [number, number, number] = [ca * lean2 - px * halfW * 0.42, mid2H, sa * lean2 - pz * halfW * 0.42];
+    const tip: [number, number, number] = [ca * leanTip, tipH, sa * leanTip];
+
+    const cMid1 = rootColor.clone().lerp(midColor, 0.55);
+    const cMid2 = midColor.clone().lerp(tipColor, 0.52);
+
+    // Đoạn gốc -> giữa 1
+    pushVert(bL, rootColor, 0, 0);
+    pushVert(bR, rootColor, 1, 0);
+    pushVert(m1L, cMid1, 0.12, 0.35);
+    pushVert(bR, rootColor, 1, 0);
+    pushVert(m1R, cMid1, 0.88, 0.35);
+    pushVert(m1L, cMid1, 0.12, 0.35);
+
+    // Giữa 1 -> giữa 2
+    pushVert(m1L, cMid1, 0.12, 0.35);
+    pushVert(m1R, cMid1, 0.88, 0.35);
+    pushVert(m2L, cMid2, 0.25, 0.7);
+    pushVert(m1R, cMid1, 0.88, 0.35);
+    pushVert(m2R, cMid2, 0.75, 0.7);
+    pushVert(m2L, cMid2, 0.25, 0.7);
+
+    // Giữa 2 -> ngọn nhọn
+    pushVert(m2L, cMid2, 0.25, 0.7);
+    pushVert(m2R, cMid2, 0.75, 0.7);
+    pushVert(tip, tipColor, 0.5, 1.0);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * Bụi Dương xỉ tiền sử (Prehistoric Fern): 8 nhánh lá bản rộng vươn cong rủ ra xung quanh,
+ * tạo độ rậm rạp đặc trưng của rừng ARK.
+ */
+function createPrehistoricFernGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+
+  const coreCol = new THREE.Color(0x1f5623);
+  const midCol = new THREE.Color(0x3a8733);
+  const tipCol = new THREE.Color(0x7cc446);
+
+  const pushTri = (
+    a: [number, number, number],
+    ca: THREE.Color,
+    ua: [number, number],
+    b: [number, number, number],
+    cb: THREE.Color,
+    ub: [number, number],
+    c: [number, number, number],
+    cc: THREE.Color,
+    uc: [number, number]
+  ) => {
+    positions.push(...a, ...b, ...c);
+    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+    uvs.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
+  };
+
+  const fronds = 8;
+  for (let i = 0; i < fronds; i++) {
+    const upper = i % 2 === 1;
+    const angle = (i / fronds) * Math.PI * 2 + (upper ? 0.22 : 0);
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    const px = -sa;
+    const pz = ca;
+
+    const lenScale = upper ? 0.82 : 1.12;
+    const lift = upper ? 0.16 : 0.0;
+
+    // 4 đốt dọc theo sống lá dương xỉ vươn lên rồi rủ nhẹ
+    const p0: [number, number, number] = [ca * 0.04, 0.03, sa * 0.04];
+    const p1: [number, number, number] = [ca * 0.34 * lenScale, (0.34 + lift) * lenScale, sa * 0.34 * lenScale];
+    const p2: [number, number, number] = [ca * 0.78 * lenScale, (0.52 + lift * 0.9) * lenScale, sa * 0.78 * lenScale];
+    const p3: [number, number, number] = [ca * 1.18 * lenScale, (0.44 + lift * 0.55) * lenScale, sa * 1.18 * lenScale];
+    const tip: [number, number, number] = [ca * 1.48 * lenScale, (0.24 + lift * 0.2) * lenScale, sa * 1.48 * lenScale];
+
+    const w1 = 0.22 * lenScale;
+    const w2 = 0.31 * lenScale;
+    const w3 = 0.19 * lenScale;
+
+    const l1: [number, number, number] = [p1[0] + px * w1, p1[1] - 0.03, p1[2] + pz * w1];
+    const r1: [number, number, number] = [p1[0] - px * w1, p1[1] - 0.03, p1[2] - pz * w1];
+    const l2: [number, number, number] = [p2[0] + px * w2, p2[1] - 0.05, p2[2] + pz * w2];
+    const r2: [number, number, number] = [p2[0] - px * w2, p2[1] - 0.05, p2[2] - pz * w2];
+    const l3: [number, number, number] = [p3[0] + px * w3, p3[1] - 0.04, p3[2] + pz * w3];
+    const r3: [number, number, number] = [p3[0] - px * w3, p3[1] - 0.04, p3[2] - pz * w3];
+
+    // Gốc -> đốt 1 (hình quạt có gân giữa nổi nhẹ)
+    pushTri(p0, coreCol, [0.5, 0], l1, midCol, [0, 0.3], p1, midCol, [0.5, 0.3]);
+    pushTri(p0, coreCol, [0.5, 0], p1, midCol, [0.5, 0.3], r1, midCol, [1, 0.3]);
+
+    // Đốt 1 -> đốt 2 (bản lá xòe rộng)
+    pushTri(p1, midCol, [0.5, 0.3], l1, midCol, [0, 0.3], l2, midCol, [0, 0.65]);
+    pushTri(p1, midCol, [0.5, 0.3], l2, midCol, [0, 0.65], p2, midCol, [0.5, 0.65]);
+    pushTri(p1, midCol, [0.5, 0.3], p2, midCol, [0.5, 0.65], r2, midCol, [1, 0.65]);
+    pushTri(p1, midCol, [0.5, 0.3], r2, midCol, [1, 0.65], r1, midCol, [1, 0.3]);
+
+    // Đốt 2 -> đốt 3 (thuôn dần)
+    pushTri(p2, midCol, [0.5, 0.65], l2, midCol, [0, 0.65], l3, tipCol, [0.15, 0.85]);
+    pushTri(p2, midCol, [0.5, 0.65], l3, tipCol, [0.15, 0.85], p3, tipCol, [0.5, 0.85]);
+    pushTri(p2, midCol, [0.5, 0.65], p3, tipCol, [0.5, 0.85], r3, tipCol, [0.85, 0.85]);
+    pushTri(p2, midCol, [0.5, 0.65], r3, tipCol, [0.85, 0.85], r2, midCol, [1, 0.65]);
+
+    // Đốt 3 -> ngọn rủ nhọn
+    pushTri(p3, tipCol, [0.5, 0.85], l3, tipCol, [0.15, 0.85], tip, tipCol, [0.5, 1]);
+    pushTri(p3, tipCol, [0.5, 0.85], tip, tipCol, [0.5, 1], r3, tipCol, [0.85, 0.85]);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/** Chùm hoa dại Stylized 3 bông có cuống xanh & cánh hoa sáng */
+function createWildflowerGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const offsets: Array<[number, number, number, number]> = [
+    [0, 0.36, 0, 0.13],
+    [0.15, 0.28, 0.11, 0.1],
+    [-0.13, 0.3, -0.1, 0.105],
+  ];
+
+  for (const [ox, oy, oz, r] of offsets) {
+    const petals = 5;
+    for (let p = 0; p < petals; p++) {
+      const a0 = (p / petals) * Math.PI * 2;
+      const a1 = ((p + 0.55) / petals) * Math.PI * 2;
+      const a2 = ((p + 1) / petals) * Math.PI * 2;
+      const tipX = ox + Math.cos(a1) * r;
+      const tipY = oy + 0.035;
+      const tipZ = oz + Math.sin(a1) * r;
+      const s1X = ox + Math.cos(a0) * r * 0.45;
+      const s1Z = oz + Math.sin(a0) * r * 0.45;
+      const s2X = ox + Math.cos(a2) * r * 0.45;
+      const s2Z = oz + Math.sin(a2) * r * 0.45;
+
+      positions.push(
+        ox, oy - 0.025, oz, s1X, oy, s1Z, tipX, tipY, tipZ,
+        ox, oy - 0.025, oz, tipX, tipY, tipZ, s2X, oy, s2Z
+      );
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/** Vỏ sò quạt ven biển (Seashell) Low-Poly */
+function createSeashellGeometry(): THREE.BufferGeometry {
+  const geom = new THREE.ConeGeometry(0.18, 0.12, 6);
+  geom.scale(1.25, 0.55, 1.0);
+  geom.rotateX(0.22);
+  return geom;
+}
+
+/** Nhánh cây khô mục nằm trên mặt đất */
+function createDryBranchGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const pushCylinder = (
+    geom: THREE.CylinderGeometry,
+    matrix: THREE.Matrix4
+  ) => {
+    const nonIndexed = geom.index ? geom.toNonIndexed() : geom;
+    const pos = nonIndexed.attributes.position as THREE.BufferAttribute;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(matrix);
+      positions.push(v.x, v.y, v.z);
+    }
+    if (nonIndexed !== geom) nonIndexed.dispose();
+    geom.dispose();
+  };
+
+  const mainBranch = new THREE.CylinderGeometry(0.055, 0.085, 1.15, 5);
+  const m1 = new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(0, 0.06, 0);
+  pushCylinder(mainBranch, m1);
+
+  const twig = new THREE.CylinderGeometry(0.028, 0.048, 0.52, 5);
+  const m2 = new THREE.Matrix4()
+    .makeRotationFromEuler(new THREE.Euler(0.15, 0.58, Math.PI / 2 - 0.25))
+    .setPosition(0.18, 0.11, 0.16);
+  pushCylinder(twig, m2);
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  merged.computeVertexNormals();
+  return merged;
+}
+
+const MAX_GRASS_HIGH = 4600;
+const MAX_FERN_HIGH = 840;
+const MAX_FLOWER_HIGH = 300;
+const MAX_PEBBLE_HIGH = 280;
+const MAX_SHELL_HIGH = 120;
+const MAX_BRANCH_HIGH = 140;
+
+export class FoliageSystem {
+  public readonly group = new THREE.Group();
+
+  private readonly windUniform = { value: 0 };
+  private grassInstanced!: THREE.InstancedMesh;
+  private fernInstanced!: THREE.InstancedMesh;
+  private flowerInstanced!: THREE.InstancedMesh;
+  private pebbleInstanced!: THREE.InstancedMesh;
+  private shellInstanced!: THREE.InstancedMesh;
+  private branchInstanced!: THREE.InstancedMesh;
+
+  private quality: GraphicsQuality;
+  private lastCenterX = 99999;
+  private lastCenterZ = 99999;
+  private readonly dummy = new THREE.Object3D();
+  private readonly color = new THREE.Color();
+
+  constructor(quality: GraphicsQuality) {
+    this.quality = quality;
+    this.buildMeshes();
+    this.applyQuality(quality);
+  }
+
+  private buildMeshes(): void {
+    const tex = getProceduralTextures();
+
+    // 1. Thảm cỏ rậm (4.600 cụm Cao / 2.300 cụm Thấp) có màu gốc -> ngọn + xuyên sáng nhẹ + gió thổi shader
+    const grassGeom = createDenseGrassClumpGeometry();
+    const grassMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: tex.foliageDiffuse,
+      emissive: 0x1d3811,
+      emissiveIntensity: 0.22,
+      roughness: 0.9,
+      metalness: 0.0,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+    applyWindShader(grassMat, this.windUniform, 0.13, 1.55, 'ark-grass-wind-v1');
+    this.grassInstanced = new THREE.InstancedMesh(grassGeom, grassMat, MAX_GRASS_HIGH);
+    this.grassInstanced.frustumCulled = false;
+    this.grassInstanced.receiveShadow = true;
+    this.grassInstanced.count = 0;
+
+    // 2. Dương xỉ tiền sử (840 bụi Cao / 420 bụi Thấp) tán xòe nhiều nhánh + gió thổi shader
+    const fernGeom = createPrehistoricFernGeometry();
+    const fernMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: tex.foliageDiffuse,
+      emissive: 0x183310,
+      emissiveIntensity: 0.2,
+      roughness: 0.88,
+      metalness: 0.0,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+    applyWindShader(fernMat, this.windUniform, 0.14, 1.35, 'ark-fern-wind-v1');
+    this.fernInstanced = new THREE.InstancedMesh(fernGeom, fernMat, MAX_FERN_HIGH);
+    this.fernInstanced.frustumCulled = false;
+    this.fernInstanced.castShadow = true;
+    this.fernInstanced.receiveShadow = true;
+    this.fernInstanced.count = 0;
+
+    // 3. Hoa dại nhiều màu có gió thổi nhẹ
+    const flowerGeom = createWildflowerGeometry();
+    const flowerMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.86,
+      metalness: 0.0,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+    applyWindShader(flowerMat, this.windUniform, 0.09, 2.2, 'ark-flower-wind-v1');
+    this.flowerInstanced = new THREE.InstancedMesh(flowerGeom, flowerMat, MAX_FLOWER_HIGH);
+    this.flowerInstanced.frustumCulled = false;
+    this.flowerInstanced.count = 0;
+
+    // 4. Đá cuội nhỏ
+    const pebbleGeom = new THREE.DodecahedronGeometry(0.24, 0);
+    pebbleGeom.scale(1.22, 0.5, 0.94);
+    const pebbleMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.rockDiffuse,
+      bumpMap: tex.rockBump,
+      bumpScale: 0.18,
+      roughness: 0.94,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    this.pebbleInstanced = new THREE.InstancedMesh(pebbleGeom, pebbleMat, MAX_PEBBLE_HIGH);
+    this.pebbleInstanced.frustumCulled = false;
+    this.pebbleInstanced.receiveShadow = true;
+    this.pebbleInstanced.count = 0;
+
+    // 5. Vỏ sò ven biển
+    const shellGeom = createSeashellGeometry();
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.85,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    this.shellInstanced = new THREE.InstancedMesh(shellGeom, shellMat, MAX_SHELL_HIGH);
+    this.shellInstanced.frustumCulled = false;
+    this.shellInstanced.receiveShadow = true;
+    this.shellInstanced.count = 0;
+
+    // 6. Nhánh cây khô mục trên nền rừng & bãi cát
+    const branchGeom = createDryBranchGeometry();
+    const branchMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.barkDiffuse,
+      bumpMap: tex.barkBump,
+      bumpScale: 0.2,
+      roughness: 0.95,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    this.branchInstanced = new THREE.InstancedMesh(branchGeom, branchMat, MAX_BRANCH_HIGH);
+    this.branchInstanced.frustumCulled = false;
+    this.branchInstanced.receiveShadow = true;
+    this.branchInstanced.count = 0;
+
+    this.group.add(
+      this.grassInstanced,
+      this.fernInstanced,
+      this.flowerInstanced,
+      this.pebbleInstanced,
+      this.shellInstanced,
+      this.branchInstanced
+    );
+  }
+
+  public applyQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
+    const isHigh = quality === 'high';
+    this.grassInstanced.receiveShadow = isHigh;
+    this.fernInstanced.castShadow = isHigh;
+    this.fernInstanced.receiveShadow = isHigh;
+    this.pebbleInstanced.receiveShadow = isHigh;
+    this.shellInstanced.receiveShadow = isHigh;
+    this.branchInstanced.receiveShadow = isHigh;
+
+    if (this.lastCenterX < 50000) {
+      this.rebuildAround(this.lastCenterX, this.lastCenterZ);
+    }
+  }
+
+  public rebuildAround(centerX: number, centerZ: number): void {
+    this.lastCenterX = centerX;
+    this.lastCenterZ = centerZ;
+
+    const isHigh = this.quality === 'high';
+    // Chế độ Thấp (Mobile) tự động giảm mật độ xuống đúng 50% để luôn mượt FPS
+    const maxGrass = isHigh ? MAX_GRASS_HIGH : Math.floor(MAX_GRASS_HIGH * 0.5);
+    const maxFerns = isHigh ? MAX_FERN_HIGH : Math.floor(MAX_FERN_HIGH * 0.5);
+    const maxFlowers = isHigh ? MAX_FLOWER_HIGH : Math.floor(MAX_FLOWER_HIGH * 0.5);
+    const maxPebbles = isHigh ? MAX_PEBBLE_HIGH : Math.floor(MAX_PEBBLE_HIGH * 0.5);
+    const maxShells = isHigh ? MAX_SHELL_HIGH : Math.floor(MAX_SHELL_HIGH * 0.5);
+    const maxBranches = isHigh ? MAX_BRANCH_HIGH : Math.floor(MAX_BRANCH_HIGH * 0.5);
+
+    const grassRadius = isHigh ? 64 : 46;
+    const grassStep = isHigh ? 1.56 : 1.72;
+    const radSq = grassRadius * grassRadius;
+
+    const minGx = Math.floor((centerX - grassRadius) / grassStep);
+    const maxGx = Math.ceil((centerX + grassRadius) / grassStep);
+    const minGz = Math.floor((centerZ - grassRadius) / grassStep);
+    const maxGz = Math.ceil((centerZ + grassRadius) / grassStep);
+
+    let grassCount = 0;
+    let fernCount = 0;
+    let flowerCount = 0;
+    let pebbleCount = 0;
+    let shellCount = 0;
+    let branchCount = 0;
+
+    const flowerPalette = [0xfde047, 0xfb7185, 0xf8fafc, 0xc084fc, 0x7dd3fc, 0xfb923c];
+    const shellPalette = [0xfef3c7, 0xfde2e4, 0xe2e8f0, 0xfcd5ce];
+
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gz = minGz; gz <= maxGz; gz++) {
+        const jx = (hash2D(gx, gz, 1) - 0.5) * grassStep * 1.45;
+        const jz = (hash2D(gx, gz, 2) - 0.5) * grassStep * 1.45;
+        const wx = gx * grassStep + jx;
+        const wz = gz * grassStep + jz;
+
+        const dx = wx - centerX;
+        const dz = wz - centerZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > radSq) continue;
+
+        const wy = sampleTerrainHeight(wx, wz);
+        if (wy < 0.28) continue;
+        const biome = getBiomeAt(wx, wz);
+        if (biome === 'ocean') continue;
+
+        const roll = hash2D(gx, gz, 3);
+        const rotY = hash2D(gx, gz, 4) * Math.PI * 2;
+        const shade = 0.86 + hash2D(gx, gz, 5) * 0.28;
+        const patch =
+          Math.sin(wx * 0.13 + wz * 0.07) * Math.cos(wz * 0.14 - wx * 0.06) +
+          Math.sin((wx - wz) * 0.06) * 0.42;
+
+        // 1. Cỏ rậm (mật độ cao, phủ đầy đồi cỏ, rừng rậm, đầm lầy và mọc thành từng đám tự nhiên trên cát)
+        if (grassCount < maxGrass) {
+          let spawn = false;
+          let sXZ = 1.12 + hash2D(gx, gz, 6) * 0.88;
+          let sY = 0.85 + hash2D(gx, gz, 7) * 0.78;
+
+          if (biome === 'jungle') {
+            spawn = roll < 0.96;
+            sXZ *= 1.24;
+            sY *= 1.22;
+            this.color.setHex(roll < 0.5 ? 0xe0f8ca : 0xcbf0b0);
+          } else if (biome === 'beach') {
+            if (wy >= 2.2) {
+              // Đồi cỏ xanh ngay sau bãi biển -> thảm cỏ rậm kín mặt đất
+              spawn = roll < 0.95;
+              sXZ *= 1.22;
+              sY *= 1.15;
+              this.color.setHex(roll < 0.5 ? 0xe2f6be : 0xedf4ad);
+            } else if (wy >= 0.85) {
+              // Đồi cát ven biển: mọc gom thành các khóm cỏ biển tự nhiên, không xếp hàng đều
+              spawn = patch > 0.08 && roll < 0.86;
+              sXZ *= 1.15;
+              sY *= 0.95;
+              this.color.setHex(roll < 0.45 ? 0xf5eba6 : 0xd4ec9f);
+            }
+          } else if (biome === 'swamp') {
+            spawn = roll < 0.92;
+            sY *= 1.52;
+            this.color.setHex(roll < 0.5 ? 0xc2dd94 : 0xb0ce84);
+          } else if (biome === 'desert') {
+            spawn = patch > 0.22 && roll < 0.42;
+            sY *= 0.8;
+            this.color.setHex(0xeed288);
+          } else if (biome === 'snow' && wy < 16.5) {
+            spawn = patch > 0.1 && roll < 0.52;
+            sY *= 0.84;
+            this.color.setHex(0xd2e6e4);
+          }
+
+          if (spawn) {
+            this.dummy.position.set(wx, wy - 0.04, wz);
+            this.dummy.rotation.set(
+              (hash2D(gx, gz, 21) - 0.5) * 0.14,
+              rotY,
+              (hash2D(gx, gz, 22) - 0.5) * 0.14
+            );
+            this.dummy.scale.set(sXZ, sY, sXZ);
+            this.dummy.updateMatrix();
+            this.grassInstanced.setMatrixAt(grassCount, this.dummy.matrix);
+            this.color.multiplyScalar(shade);
+            this.grassInstanced.setColorAt(grassCount, this.color);
+            grassCount += 1;
+          }
+        }
+
+        // 2. Dương xỉ tiền sử tán xòe rộng (rất đặc trưng của rừng ARK & rìa bãi biển)
+        if (fernCount < maxFerns) {
+          const rollFern = hash2D(gx, gz, 8);
+          let fernChance = 0;
+          if (biome === 'jungle') fernChance = 0.24;
+          else if (biome === 'swamp') fernChance = 0.2;
+          else if (biome === 'beach' && wy >= 1.55) fernChance = 0.15;
+          else if (biome === 'beach' && wy >= 0.95 && patch > 0.15) fernChance = 0.09;
+
+          if (rollFern < fernChance) {
+            const fScale = 0.78 + hash2D(gx, gz, 23) * 0.72;
+            const fx = wx + (hash2D(gx, gz, 24) - 0.5) * 0.9;
+            const fz = wz + (hash2D(gx, gz, 25) - 0.5) * 0.9;
+            const fy = sampleTerrainHeight(fx, fz);
+            if (fy > 0.45) {
+              this.dummy.position.set(fx, fy - 0.05, fz);
+              this.dummy.rotation.set(0, rotY + 0.7, 0);
+              this.dummy.scale.set(fScale, fScale * (0.9 + hash2D(gx, gz, 26) * 0.35), fScale);
+              this.dummy.updateMatrix();
+              this.fernInstanced.setMatrixAt(fernCount, this.dummy.matrix);
+              this.color
+                .setHex(biome === 'swamp' ? 0xb4d48c : rollFern < 0.08 ? 0xd9f5b8 : 0xc6eda8)
+                .multiplyScalar(shade);
+              this.fernInstanced.setColorAt(fernCount, this.color);
+              fernCount += 1;
+            }
+          }
+        }
+
+        // 3. Hoa dại nhiều màu
+        if (
+          flowerCount < maxFlowers &&
+          (biome === 'jungle' || biome === 'swamp' || (biome === 'beach' && wy >= 1.1))
+        ) {
+          const rollFlower = hash2D(gx, gz, 9);
+          if (rollFlower < 0.085) {
+            const fScale = 0.85 + hash2D(gx, gz, 10) * 0.55;
+            const fx = wx + (hash2D(gx, gz, 11) - 0.5) * 0.75;
+            const fz = wz + (hash2D(gx, gz, 12) - 0.5) * 0.75;
+            const fy = sampleTerrainHeight(fx, fz);
+            this.dummy.position.set(fx, fy - 0.02, fz);
+            this.dummy.rotation.set(0, rotY + 1.1, 0);
+            this.dummy.scale.setScalar(fScale);
+            this.dummy.updateMatrix();
+            this.flowerInstanced.setMatrixAt(flowerCount, this.dummy.matrix);
+            const hex =
+              flowerPalette[
+                Math.floor(hash2D(gx, gz, 13) * flowerPalette.length) % flowerPalette.length
+              ];
+            this.color.setHex(hex);
+            this.flowerInstanced.setColorAt(flowerCount, this.color);
+            flowerCount += 1;
+          }
+        }
+
+        // 4. Đá cuội nhỏ trên mặt đất
+        if (pebbleCount < maxPebbles) {
+          const rollPebble = hash2D(gx, gz, 14);
+          const thresh = biome === 'desert' || biome === 'snow' || wy < 1.3 ? 0.1 : 0.055;
+          if (rollPebble < thresh) {
+            const pScale = 0.55 + hash2D(gx, gz, 15) * 0.9;
+            const px = wx + (hash2D(gx, gz, 16) - 0.5) * 0.9;
+            const pz = wz + (hash2D(gx, gz, 17) - 0.5) * 0.9;
+            const py = sampleTerrainHeight(px, pz);
+            if (py > 0.3) {
+              this.dummy.position.set(px, py + 0.03 * pScale, pz);
+              this.dummy.rotation.set(hash2D(gx, gz, 18) * 0.5, rotY, hash2D(gx, gz, 19) * 0.5);
+              this.dummy.scale.set(pScale * 1.1, pScale, pScale);
+              this.dummy.updateMatrix();
+              this.pebbleInstanced.setMatrixAt(pebbleCount, this.dummy.matrix);
+              const pHex =
+                biome === 'desert'
+                  ? rollPebble < 0.04
+                    ? 0x484a52
+                    : 0xb88655
+                  : biome === 'snow'
+                  ? 0xa4b7c9
+                  : biome === 'swamp'
+                  ? 0x5c6655
+                  : biome === 'beach' && py < 1.4
+                  ? 0xc7b187
+                  : 0x7e878e;
+              this.color.setHex(pHex).multiplyScalar(shade);
+              this.pebbleInstanced.setColorAt(pebbleCount, this.color);
+              pebbleCount += 1;
+            }
+          }
+        }
+
+        // 5. Vỏ sò ven biển trên dải cát thấp
+        if (shellCount < maxShells && biome === 'beach' && wy >= 0.3 && wy < 2.2) {
+          const rollShell = hash2D(gx, gz, 27);
+          if (rollShell < 0.075) {
+            const sScale = 0.7 + hash2D(gx, gz, 28) * 0.65;
+            this.dummy.position.set(wx + 0.25, wy + 0.02, wz - 0.25);
+            this.dummy.rotation.set(0.1, rotY * 1.3, (hash2D(gx, gz, 29) - 0.5) * 0.3);
+            this.dummy.scale.setScalar(sScale);
+            this.dummy.updateMatrix();
+            this.shellInstanced.setMatrixAt(shellCount, this.dummy.matrix);
+            const sHex =
+              shellPalette[
+                Math.floor(hash2D(gx, gz, 30) * shellPalette.length) % shellPalette.length
+              ];
+            this.color.setHex(sHex);
+            this.shellInstanced.setColorAt(shellCount, this.color);
+            shellCount += 1;
+          }
+        }
+
+        // 6. Nhánh cây khô mục rải rác trên nền rừng, đầm lầy và bãi cát
+        if (branchCount < maxBranches && biome !== 'snow') {
+          const rollBranch = hash2D(gx, gz, 31);
+          const bThresh = biome === 'jungle' || biome === 'swamp' ? 0.042 : 0.024;
+          if (rollBranch < bThresh) {
+            const bScale = 0.75 + hash2D(gx, gz, 32) * 0.9;
+            this.dummy.position.set(wx - 0.3, wy + 0.02, wz + 0.25);
+            this.dummy.rotation.set(
+              (hash2D(gx, gz, 33) - 0.5) * 0.14,
+              rotY,
+              (hash2D(gx, gz, 34) - 0.5) * 0.14
+            );
+            this.dummy.scale.setScalar(bScale);
+            this.dummy.updateMatrix();
+            this.branchInstanced.setMatrixAt(branchCount, this.dummy.matrix);
+            this.color
+              .setHex(biome === 'beach' ? 0x9c8669 : biome === 'swamp' ? 0x524838 : 0x6b4b2f)
+              .multiplyScalar(shade);
+            this.branchInstanced.setColorAt(branchCount, this.color);
+            branchCount += 1;
+          }
+        }
+      }
+    }
+
+    this.commitInstanced(this.grassInstanced, grassCount);
+    this.commitInstanced(this.fernInstanced, fernCount);
+    this.commitInstanced(this.flowerInstanced, flowerCount);
+    this.commitInstanced(this.pebbleInstanced, pebbleCount);
+    this.commitInstanced(this.shellInstanced, shellCount);
+    this.commitInstanced(this.branchInstanced, branchCount);
+  }
+
+  private commitInstanced(mesh: THREE.InstancedMesh, count: number): void {
+    mesh.count = count;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  public update(elapsed: number, focusPos: THREE.Vector3): void {
+    // Hiệu ứng gió thổi mượt trên GPU (0 CPU cost per instance!)
+    this.windUniform.value = elapsed;
+
+    if (Math.hypot(focusPos.x - this.lastCenterX, focusPos.z - this.lastCenterZ) > 14) {
+      this.rebuildAround(focusPos.x, focusPos.z);
+    }
+  }
+
+  public dispose(): void {
+    const meshes = [
+      this.grassInstanced,
+      this.fernInstanced,
+      this.flowerInstanced,
+      this.pebbleInstanced,
+      this.shellInstanced,
+      this.branchInstanced,
+    ];
+    for (const m of meshes) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+  }
+}

@@ -1,0 +1,539 @@
+import { isBuildingItem } from '../data/items';
+import { useGameStore } from '../store/gameStore';
+
+export interface MoveVector {
+  x: number; // -1 trái, +1 phải
+  y: number; // -1 lùi, +1 tiến
+}
+
+export interface LookDelta {
+  dx: number;
+  dy: number;
+}
+
+export class InputManager {
+  private canvas: HTMLCanvasElement;
+  private keys = new Set<string>();
+
+  private joystick: MoveVector = { x: 0, y: 0 };
+  private lookDelta: LookDelta = { dx: 0, dy: 0 };
+
+  private jumpQueued = false;
+  private attackQueued = false;
+  private drinkQueued = false;
+  private carryQueued = false;
+  private skillQueued = false;
+  private rotateBuildQueued = false;
+  private mobileSprintActive = false;
+  private mobileAscendHeld = false;
+  private mobileDescendHeld = false;
+
+  private isMouseDraggingFallback = false;
+  private isPrimaryMouseHeld = false;
+  private lastMouseX = 0;
+  private lastMouseY = 0;
+
+  private onKeyDownBound: (e: KeyboardEvent) => void;
+  private onKeyUpBound: (e: KeyboardEvent) => void;
+  private onMouseMoveBound: (e: MouseEvent) => void;
+  private onMouseDownBound: (e: MouseEvent) => void;
+  private onMouseUpBound: (e: MouseEvent) => void;
+  private onPointerLockChangeBound: () => void;
+  private onWindowBlurBound: () => void;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+
+    this.onKeyDownBound = this.handleKeyDown.bind(this);
+    this.onKeyUpBound = this.handleKeyUp.bind(this);
+    this.onMouseMoveBound = this.handleMouseMove.bind(this);
+    this.onMouseDownBound = this.handleMouseDown.bind(this);
+    this.onMouseUpBound = this.handleMouseUp.bind(this);
+    this.onPointerLockChangeBound = this.handlePointerLockChange.bind(this);
+    this.onWindowBlurBound = this.handleWindowBlur.bind(this);
+
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('mousemove', this.onMouseMoveBound);
+    window.addEventListener('mouseup', this.onMouseUpBound);
+    window.addEventListener('blur', this.onWindowBlurBound);
+    document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    this.canvas.addEventListener('mousedown', this.onMouseDownBound);
+  }
+
+  private isActivelyPlaying(): boolean {
+    const state = useGameStore.getState();
+    return (
+      state.screen === 'playing' &&
+      !state.isDead &&
+      !state.isInventoryOpen &&
+      !state.isSettingsOpen &&
+      !state.isWorldMapOpen &&
+      !state.isLobbyOpen &&
+      !state.isChatOpen &&
+      !state.activeDinoModalId &&
+      !state.activeStationId
+    );
+  }
+
+  private isTouchControlsActive(): boolean {
+    const mode = useGameStore.getState().settings.controlMode;
+    if (mode === 'mobile') return true;
+    if (mode === 'pc') return false;
+    return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      (activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        (activeEl as HTMLElement).isContentEditable)
+    ) {
+      if (e.code === 'Escape') {
+        const state = useGameStore.getState();
+        if (state.isChatOpen) {
+          state.setChatOpen(false);
+          (activeEl as HTMLElement).blur();
+        }
+      }
+      return;
+    }
+
+    const state = useGameStore.getState();
+    if (state.screen !== 'playing' || state.isDead) return;
+
+    // Nhấn Enter trên PC để mở khung Chat nhanh
+    if (
+      !e.repeat &&
+      e.code === 'Enter' &&
+      !state.isInventoryOpen &&
+      !state.isSettingsOpen &&
+      !state.isWorldMapOpen &&
+      !state.isLobbyOpen &&
+      !state.activeDinoModalId &&
+      !state.activeStationId &&
+      !state.isChatOpen
+    ) {
+      e.preventDefault();
+      this.exitPointerLock();
+      this.keys.clear();
+      this.joystick = { x: 0, y: 0 };
+      state.setChatOpen(true);
+      return;
+    }
+
+    // Mở/đóng Túi đồ bằng phím I hoặc Tab (tự động thoát Pointer Lock)
+    if (!e.repeat && (e.code === 'KeyI' || e.code === 'Tab')) {
+      e.preventDefault();
+      if (state.isLobbyOpen || state.isChatOpen) return;
+      if (state.activeDinoModalId) {
+        state.closeDinoModal();
+        return;
+      }
+      const willOpen = !state.isInventoryOpen;
+      if (willOpen) {
+        this.exitPointerLock();
+        this.keys.clear();
+        this.joystick = { x: 0, y: 0 };
+      }
+      state.setInventoryOpen(willOpen);
+      return;
+    }
+
+    // Mở/đóng Bản đồ Toàn đảo bằng phím M (tự động thoát Pointer Lock)
+    if (!e.repeat && e.code === 'KeyM') {
+      e.preventDefault();
+      if (state.isLobbyOpen || state.isChatOpen) return;
+      const willOpen = !state.isWorldMapOpen;
+      if (willOpen) {
+        this.exitPointerLock();
+        this.keys.clear();
+        this.joystick = { x: 0, y: 0 };
+      }
+      state.setWorldMapOpen(willOpen);
+      return;
+    }
+
+    if (!e.repeat && e.code === 'Escape') {
+      if (state.isChatOpen) {
+        e.preventDefault();
+        state.setChatOpen(false);
+        return;
+      }
+      if (state.isLobbyOpen) {
+        e.preventDefault();
+        state.setLobbyOpen(false);
+        return;
+      }
+      if (state.activeStationId) {
+        e.preventDefault();
+        state.closeStationModal();
+        return;
+      }
+      if (state.isSettingsOpen) {
+        e.preventDefault();
+        state.setSettingsOpen(false);
+        return;
+      }
+      if (state.isWorldMapOpen) {
+        e.preventDefault();
+        state.setWorldMapOpen(false);
+        return;
+      }
+      if (state.activeDinoModalId) {
+        e.preventDefault();
+        state.closeDinoModal();
+        return;
+      }
+      if (state.isInventoryOpen) {
+        e.preventDefault();
+        state.setInventoryOpen(false);
+        return;
+      }
+      // Khi không mở modal nào và chuột không khóa -> ESC mở Bảng Cài đặt & Multiplier
+      if (!document.pointerLockElement) {
+        e.preventDefault();
+        this.keys.clear();
+        this.joystick = { x: 0, y: 0 };
+        state.setSettingsOpen(true);
+        return;
+      }
+    }
+
+    if (
+      state.isInventoryOpen ||
+      state.isSettingsOpen ||
+      state.isWorldMapOpen ||
+      state.isLobbyOpen ||
+      state.isChatOpen ||
+      state.activeDinoModalId ||
+      state.activeStationId
+    ) {
+      return;
+    }
+
+    if (
+      e.code === 'Space' ||
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight'
+    ) {
+      e.preventDefault();
+    }
+
+    if (!e.repeat) {
+      if (e.code === 'Space') {
+        this.jumpQueued = true;
+      } else if (e.code === 'KeyV') {
+        state.toggleCameraMode();
+      } else if (e.code === 'KeyE') {
+        this.drinkQueued = true;
+      } else if (e.code === 'KeyR') {
+        const equipped = state.getEquippedItem();
+        if (equipped && isBuildingItem(equipped.itemId) && !state.ridingDinoId) {
+          this.rotateBuildQueued = true;
+        } else {
+          state.toggleActiveWeaponAmmo();
+        }
+      } else if (e.code === 'KeyC') {
+        this.carryQueued = true;
+      } else if (e.code === 'KeyF') {
+        // Khi đang cưỡi thú -> Phím F thi triển Kỹ năng đặc biệt (Rồng phun nguyên tố / Gầm / Hồi máu...); đi bộ -> ăn Quả mọng
+        if (state.ridingDinoId) {
+          this.skillQueued = true;
+        } else {
+          state.eatBerry();
+        }
+      } else if (e.code.startsWith('Digit')) {
+        const num = Number(e.code.replace('Digit', ''));
+        if (num >= 1 && num <= 6) {
+          state.selectHotbarSlot(num - 1);
+        }
+      }
+    }
+
+    this.keys.add(e.code);
+  }
+
+  private handleKeyUp(e: KeyboardEvent): void {
+    this.keys.delete(e.code);
+  }
+
+  private handleMouseDown(e: MouseEvent): void {
+    if (!this.isActivelyPlaying()) return;
+    if (this.isTouchControlsActive()) return;
+
+    if (e.button === 0) {
+      this.isPrimaryMouseHeld = true;
+      if (document.pointerLockElement === this.canvas) {
+        this.attackQueued = true;
+      } else {
+        try {
+          const maybePromise = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch(() => {
+              this.attackQueued = true;
+            });
+          }
+        } catch {
+          this.attackQueued = true;
+        }
+      }
+    } else if (e.button === 2) {
+      const store = useGameStore.getState();
+      const equipped = store.getEquippedItem();
+      if (equipped?.itemId === 'spyglass' && !store.ridingDinoId) {
+        store.toggleSpyglassZoom();
+      }
+      this.isMouseDraggingFallback = true;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+    }
+  }
+
+  private handleMouseUp(e: MouseEvent): void {
+    if (e.button === 0) {
+      this.isPrimaryMouseHeld = false;
+    } else if (e.button === 2) {
+      this.isMouseDraggingFallback = false;
+    }
+  }
+
+  private handleMouseMove(e: MouseEvent): void {
+    if (!this.isActivelyPlaying()) return;
+
+    if (document.pointerLockElement === this.canvas) {
+      this.lookDelta.dx += e.movementX;
+      this.lookDelta.dy += e.movementY;
+    } else if (this.isMouseDraggingFallback) {
+      this.lookDelta.dx += e.clientX - this.lastMouseX;
+      this.lookDelta.dy += e.clientY - this.lastMouseY;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+    }
+  }
+
+  private handlePointerLockChange(): void {
+    const locked = document.pointerLockElement === this.canvas;
+    useGameStore.getState().setPointerLocked(locked);
+  }
+
+  private handleWindowBlur(): void {
+    this.keys.clear();
+    this.joystick = { x: 0, y: 0 };
+    this.isMouseDraggingFallback = false;
+    this.isPrimaryMouseHeld = false;
+  }
+
+  public isPrimaryHeld(): boolean {
+    if (!this.isActivelyPlaying()) return false;
+    return this.isPrimaryMouseHeld;
+  }
+
+  public requestPointerLock(): void {
+    if (!this.isActivelyPlaying()) return;
+    try {
+      const maybePromise = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => undefined);
+      }
+    } catch {
+      // Trình duyệt không hỗ trợ hoặc từ chối Pointer Lock
+    }
+  }
+
+  public exitPointerLock(): void {
+    if (document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+  }
+
+  public setJoystick(x: number, y: number): void {
+    this.joystick.x = Math.max(-1, Math.min(1, x));
+    this.joystick.y = Math.max(-1, Math.min(1, y));
+  }
+
+  public addTouchLook(dx: number, dy: number): void {
+    if (!this.isActivelyPlaying()) return;
+    this.lookDelta.dx += dx;
+    this.lookDelta.dy += dy;
+  }
+
+  public triggerJump(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.jumpQueued = true;
+  }
+
+  public triggerAttack(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.attackQueued = true;
+  }
+
+  public triggerDrink(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.drinkQueued = true;
+  }
+
+  public triggerInteract(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.drinkQueued = true;
+  }
+
+  public triggerCarry(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.carryQueued = true;
+  }
+
+  public triggerSkill(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.skillQueued = true;
+  }
+
+  public triggerRotateBuild(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.rotateBuildQueued = true;
+  }
+
+  public setMobileAscend(held: boolean): void {
+    this.mobileAscendHeld = held;
+    if (held) this.jumpQueued = true;
+  }
+
+  public setMobileDescend(held: boolean): void {
+    this.mobileDescendHeld = held;
+  }
+
+  public isInteractHeld(): boolean {
+    if (!this.isActivelyPlaying()) return false;
+    return this.keys.has('KeyE');
+  }
+
+  public isAscending(): boolean {
+    if (!this.isActivelyPlaying()) return false;
+    return this.keys.has('Space') || this.mobileAscendHeld;
+  }
+
+  public isDescending(): boolean {
+    if (!this.isActivelyPlaying()) return false;
+    return (
+      this.keys.has('ControlLeft') ||
+      this.keys.has('ControlRight') ||
+      this.keys.has('KeyQ') ||
+      this.mobileDescendHeld
+    );
+  }
+
+  public consumeCarry(): boolean {
+    const val = this.carryQueued;
+    this.carryQueued = false;
+    return val;
+  }
+
+  public consumeSkill(): boolean {
+    const val = this.skillQueued;
+    this.skillQueued = false;
+    return val;
+  }
+
+  public consumeRotateBuild(): boolean {
+    const val = this.rotateBuildQueued;
+    this.rotateBuildQueued = false;
+    return val;
+  }
+
+  public toggleMobileSprint(): boolean {
+    this.mobileSprintActive = !this.mobileSprintActive;
+    useGameStore.getState().setSprinting(this.mobileSprintActive);
+    return this.mobileSprintActive;
+  }
+
+  public setMobileSprint(active: boolean): void {
+    this.mobileSprintActive = active;
+    useGameStore.getState().setSprinting(active);
+  }
+
+  public getMoveVector(): MoveVector {
+    if (!this.isActivelyPlaying()) return { x: 0, y: 0 };
+
+    let kbX = 0;
+    let kbY = 0;
+
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kbX += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kbX -= 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) kbY += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) kbY -= 1;
+
+    let x = kbX + this.joystick.x;
+    let y = kbY + this.joystick.y;
+
+    const len = Math.hypot(x, y);
+    if (len > 1) {
+      x /= len;
+      y /= len;
+    }
+
+    return { x, y };
+  }
+
+  public isSprinting(): boolean {
+    if (!this.isActivelyPlaying()) return false;
+    return (
+      this.keys.has('ShiftLeft') ||
+      this.keys.has('ShiftRight') ||
+      this.mobileSprintActive
+    );
+  }
+
+  public consumeLookDelta(): LookDelta {
+    const out = { dx: this.lookDelta.dx, dy: this.lookDelta.dy };
+    this.lookDelta.dx = 0;
+    this.lookDelta.dy = 0;
+    return out;
+  }
+
+  public consumeJump(): boolean {
+    const val = this.jumpQueued;
+    this.jumpQueued = false;
+    return val;
+  }
+
+  public consumeAttack(): boolean {
+    const val = this.attackQueued;
+    this.attackQueued = false;
+    return val;
+  }
+
+  public consumeDrink(): boolean {
+    const val = this.drinkQueued;
+    this.drinkQueued = false;
+    return val;
+  }
+
+  public reset(): void {
+    this.keys.clear();
+    this.joystick = { x: 0, y: 0 };
+    this.lookDelta = { dx: 0, dy: 0 };
+    this.jumpQueued = false;
+    this.attackQueued = false;
+    this.drinkQueued = false;
+    this.carryQueued = false;
+    this.skillQueued = false;
+    this.mobileSprintActive = false;
+    this.mobileAscendHeld = false;
+    this.mobileDescendHeld = false;
+    useGameStore.getState().setSprinting(false);
+  }
+
+  public dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('mousemove', this.onMouseMoveBound);
+    window.removeEventListener('mouseup', this.onMouseUpBound);
+    window.removeEventListener('blur', this.onWindowBlurBound);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    this.canvas.removeEventListener('mousedown', this.onMouseDownBound);
+  }
+}

@@ -1,0 +1,1922 @@
+import { create } from 'zustand';
+import { DINO_SPECIES } from '../data/dinos';
+import {
+  computeItemsWeight,
+  isArmorItem,
+  isEquippableOnHotbar,
+  ITEMS,
+} from '../data/items';
+import {
+  DEFAULT_UNLOCKED_ENGRAMS,
+  getEngramById,
+  getEngramNamesAtLevel,
+  getRecipeById,
+} from '../data/recipes';
+import {
+  ArmorSlot,
+  BedMarker,
+  BiomeId,
+  BowAmmoKey,
+  BuildingHint,
+  CameraMode,
+  ChatMessage,
+  CryopodDinoData,
+  DinoSnapshot,
+  DinoSpecies,
+  EquippedArmorState,
+  GameMultipliers,
+  GameScreen,
+  GameSettings,
+  InventoryItem,
+  ItemId,
+  LobbyMember,
+  MultiplayerRole,
+  MultiplayerStatus,
+  PickupToast,
+  PlayerStats,
+  PoopHint,
+  RemotePlayerMarker,
+  RespawnMode,
+  RespawnPoint,
+  RifleAmmoKey,
+  StatUpgradeKey,
+  StationSnapshot,
+  TamedDinoMarker,
+  TargetHint,
+  TemperatureStatus,
+  TrapHint,
+} from '../types/game';
+import { ArkSaveData, clampMultipliers, DEFAULT_MULTIPLIERS } from '../game/SaveManager';
+import { getSavedPlayerName } from '../network/MultiplayerManager';
+
+const INITIAL_STATS: PlayerStats = {
+  hp: 100,
+  maxHp: 100,
+  stamina: 100,
+  maxStamina: 100,
+  food: 100,
+  maxFood: 100,
+  water: 100,
+  maxWater: 100,
+  maxWeight: 200,
+  meleeMultiplier: 1.0,
+};
+
+export const MAX_LEVEL = 50;
+export const HOTBAR_SIZE = 6;
+
+export function getNextLevelXp(level: number): number {
+  return Math.floor(40 * Math.pow(Math.max(1, level), 1.35));
+}
+
+export function countItemInList(items: InventoryItem[], itemId: ItemId): number {
+  let total = 0;
+  for (const item of items) {
+    if (item.itemId === itemId) total += item.quantity;
+  }
+  return total;
+}
+
+let toastSeq = 0;
+let itemUidSeq = 0;
+
+export function nextItemUid(itemId: ItemId): string {
+  itemUidSeq += 1;
+  return `${itemId}-${itemUidSeq}`;
+}
+
+function makeToast(
+  text: string,
+  variant: PickupToast['variant'] = 'default'
+): PickupToast {
+  toastSeq += 1;
+  return {
+    id: `toast-${toastSeq}`,
+    text,
+    variant,
+    createdAt: performance.now(),
+  };
+}
+
+function detectInitialQuality(): 'low' | 'high' {
+  if (typeof window === 'undefined') return 'high';
+  const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  return isTouch && window.innerWidth < 1024 ? 'low' : 'high';
+}
+
+function applyXpGain(
+  level: number,
+  xp: number,
+  statPoints: number,
+  engramPoints: number,
+  amount: number
+): {
+  level: number;
+  xp: number;
+  nextLevelXp: number;
+  statPoints: number;
+  engramPoints: number;
+  levelUpToasts: PickupToast[];
+} {
+  let curLevel = Math.min(MAX_LEVEL, level);
+  let curXp = curLevel >= MAX_LEVEL ? 0 : xp + amount;
+  let curStatPoints = statPoints;
+  let curEngramPoints = engramPoints;
+  let needed = getNextLevelXp(curLevel);
+  const levelUpToasts: PickupToast[] = [];
+
+  while (curLevel < MAX_LEVEL && curXp >= needed) {
+    curXp -= needed;
+    curLevel += 1;
+    curStatPoints += 1;
+    curEngramPoints += 8;
+    needed = getNextLevelXp(curLevel);
+
+    const unlockedNames = getEngramNamesAtLevel(curLevel);
+    const unlockSuffix =
+      unlockedNames.length > 0 ? ` Mở khóa mới: ${unlockedNames.join(', ')}` : '';
+    levelUpToasts.push(
+      makeToast(
+        `LÊN CẤP ${curLevel}!${unlockSuffix} (+1 Chỉ số & +8 Engram)`,
+        'levelup'
+      )
+    );
+  }
+
+  if (curLevel >= MAX_LEVEL) {
+    curXp = 0;
+  }
+
+  return {
+    level: curLevel,
+    xp: curXp,
+    nextLevelXp: needed,
+    statPoints: curStatPoints,
+    engramPoints: curEngramPoints,
+    levelUpToasts,
+  };
+}
+
+export interface ArmorSummary {
+  totalArmor: number;
+  coldImmune: boolean;
+  heatImmune: boolean;
+  coldResist: number;
+  heatResist: number;
+  speedBonus: number;
+}
+
+function computeArmorSummary(equipped: EquippedArmorState): ArmorSummary {
+  const pieces = [equipped.chest, equipped.legs].filter(Boolean) as InventoryItem[];
+  let totalArmor = 0;
+  let coldImmune = false;
+  let heatImmune = false;
+  let coldResist = 0;
+  let heatResist = 0;
+  let speedBonus = 0;
+
+  for (const piece of pieces) {
+    const def = ITEMS[piece.itemId];
+    totalArmor += def.armor ?? 0;
+    if (def.coldImmune) coldImmune = true;
+    if (def.heatImmune) heatImmune = true;
+    coldResist += def.coldResist ?? 0;
+    heatResist += def.heatResist ?? 0;
+    speedBonus += def.speedBonus ?? 0;
+  }
+
+  return { totalArmor, coldImmune, heatImmune, coldResist, heatResist, speedBonus };
+}
+
+interface GameStoreState {
+  screen: GameScreen;
+  settings: GameSettings;
+  stats: PlayerStats;
+
+  // Hệ thống Túi đồ, Trang bị Giáp & Hotbar 6 ô
+  items: InventoryItem[];
+  equippedArmor: EquippedArmorState;
+  hotbar: (string | null)[];
+  activeHotbarIndex: number;
+  preferredArrow: BowAmmoKey;
+  preferredRifleAmmo: RifleAmmoKey;
+  isInventoryOpen: boolean;
+  isSettingsOpen: boolean;
+  isSpyglassZoomed: boolean;
+  respawnPoint: RespawnPoint | null;
+  respawnMode: RespawnMode;
+
+  // Hệ thống Khủng long, Thuần hóa, Thú vai, Bẫy, Công trình, Phân thú & Cưỡi
+  targetDino: DinoSnapshot | null;
+  interactableDino: DinoSnapshot | null;
+  interactableTrap: TrapHint | null;
+  interactableBuilding: BuildingHint | null;
+  interactablePoop: PoopHint | null;
+  dismantleProgress: number; // 0..1 khi nhấn giữ E thu hồi bẫy / công trình
+  activeDinoModalId: string | null;
+  activeDinoSnapshot: DinoSnapshot | null;
+  activeStationId: string | null;
+  activeStationSnapshot: StationSnapshot | null;
+  ridingDinoId: string | null;
+  riddenDino: DinoSnapshot | null;
+  shoulderPetId: string | null;
+  shoulderPetName: string | null;
+  shoulderPetSpecies: DinoSpecies | null;
+
+  // Bách khoa sinh vật (DinoDex)
+  discoveredSpecies: DinoSpecies[];
+  tamedSpecies: DinoSpecies[];
+
+  // Hệ thống XP, Level (1..50) & Engram
+  level: number;
+  xp: number;
+  nextLevelXp: number;
+  statPoints: number;
+  engramPoints: number;
+  unlockedEngrams: string[];
+
+  // Môi trường, Quần xã, Nhiệt độ & Bản đồ
+  currentBiome: BiomeId;
+  temperatureC: number;
+  tempStatus: TemperatureStatus;
+  isWarmByTorch: boolean;
+  playerPos: { x: number; z: number; yaw: number };
+  tamedDinoMarkers: TamedDinoMarker[];
+  bedMarkers: BedMarker[];
+  isWorldMapOpen: boolean;
+  lastSavedAt: number | null;
+
+  // Multiplayer Co-op (PeerJS P2P) & Chat
+  mpRole: MultiplayerRole;
+  mpStatus: MultiplayerStatus;
+  mpRoomCode: string | null;
+  mpError: string | null;
+  mpHostDisconnected: boolean;
+  mpMembers: LobbyMember[];
+  mpPlayerName: string;
+  remotePlayerMarkers: RemotePlayerMarker[];
+  isLobbyOpen: boolean;
+  isChatOpen: boolean;
+  chatMessages: ChatMessage[];
+
+  // Trạng thái thế giới & điều khiển
+  cameraMode: CameraMode;
+  timeOfDay: number;
+  dayCount: number;
+  isNearWater: boolean;
+  isPointerLocked: boolean;
+  isSprinting: boolean;
+  isDead: boolean;
+  respawnNonce: number;
+  targetHint: TargetHint | null;
+  toasts: PickupToast[];
+
+  // Điều hướng, cài đặt & Multiplier
+  startGame: () => void;
+  returnToMenu: () => void;
+  updateSettings: (partial: Partial<GameSettings>) => void;
+  updateMultipliers: (partial: Partial<GameMultipliers>) => void;
+  resetMultipliers: () => void;
+  setInventoryOpen: (open: boolean) => void;
+  toggleInventory: () => void;
+  setSettingsOpen: (open: boolean) => void;
+  toggleSettings: () => void;
+  setWorldMapOpen: (open: boolean) => void;
+  toggleWorldMap: () => void;
+  setLobbyOpen: (open: boolean) => void;
+  setChatOpen: (open: boolean) => void;
+  setMultiplayerState: (
+    partial: Partial<{
+      mpRole: MultiplayerRole;
+      mpStatus: MultiplayerStatus;
+      mpRoomCode: string | null;
+      mpError: string | null;
+      mpHostDisconnected: boolean;
+      mpMembers: LobbyMember[];
+      mpPlayerName: string;
+      remotePlayerMarkers: RemotePlayerMarker[];
+    }>
+  ) => void;
+  setRemotePlayerMarkers: (markers: RemotePlayerMarker[]) => void;
+  pushChatMessage: (msg: ChatMessage) => void;
+  clearChatMessages: () => void;
+  setSpyglassZoomed: (zoomed: boolean) => void;
+  toggleSpyglassZoom: () => void;
+  setRespawnPoint: (point: RespawnPoint | null) => void;
+  setBedMarkers: (markers: BedMarker[]) => void;
+  setLastSavedAt: (ts: number | null) => void;
+  hydrateFromSave: (save: ArkSaveData) => void;
+  resetForNewGame: () => void;
+  setEnvironment: (
+    biome: BiomeId,
+    temperatureC: number,
+    tempStatus: TemperatureStatus,
+    isWarmByTorch: boolean
+  ) => void;
+  setPlayerPos: (x: number, z: number, yaw: number) => void;
+  setTamedDinoMarkers: (markers: TamedDinoMarker[]) => void;
+  toggleCameraMode: () => void;
+  setCameraMode: (mode: CameraMode) => void;
+  setPointerLocked: (locked: boolean) => void;
+  setSprinting: (sprinting: boolean) => void;
+  setNearWater: (near: boolean) => void;
+  setTargetHint: (hint: TargetHint | null) => void;
+  setTargetDino: (dino: DinoSnapshot | null) => void;
+  setInteractableDino: (dino: DinoSnapshot | null) => void;
+  setInteractableTrap: (trap: TrapHint | null) => void;
+  setInteractableBuilding: (building: BuildingHint | null) => void;
+  setInteractablePoop: (poop: PoopHint | null) => void;
+  setDismantleProgress: (progress: number) => void;
+  openDinoModal: (dinoId: string, snapshot?: DinoSnapshot | null) => void;
+  closeDinoModal: () => void;
+  setActiveDinoSnapshot: (snapshot: DinoSnapshot | null) => void;
+  openStationModal: (stationId: string, snapshot?: StationSnapshot | null) => void;
+  closeStationModal: () => void;
+  setActiveStationSnapshot: (snapshot: StationSnapshot | null) => void;
+  setRidingDino: (dinoId: string | null, snapshot?: DinoSnapshot | null) => void;
+  setRiddenDinoSnapshot: (snapshot: DinoSnapshot | null) => void;
+  setShoulderPet: (
+    dinoId: string | null,
+    name?: string | null,
+    species?: DinoSpecies | null
+  ) => void;
+  markSpeciesDiscovered: (species: DinoSpecies) => void;
+  markSpeciesTamed: (species: DinoSpecies) => void;
+  togglePreferredArrow: () => void;
+  setPreferredArrow: (ammo: BowAmmoKey) => void;
+  togglePreferredRifleAmmo: () => void;
+  setPreferredRifleAmmo: (ammo: RifleAmmoKey) => void;
+  toggleActiveWeaponAmmo: () => void;
+  tickSpoilTimers: (dt: number) => void;
+  setTime: (timeOfDay: number, dayCount: number) => void;
+  updateStats: (updater: (prev: PlayerStats) => PlayerStats) => void;
+
+  // Trọng lượng & Giáp
+  getPlayerWeight: () => number;
+  getArmorSummary: () => ArmorSummary;
+  equipArmorByUid: (uid: string) => boolean;
+  unequipArmorSlot: (slot: ArmorSlot) => void;
+
+  // Tài nguyên, túi đồ, Cryopod & Hotbar
+  addResources: (gains: Partial<Record<ItemId, number>>, xpGain?: number) => void;
+  addInventoryItemSilent: (item: InventoryItem) => void;
+  addCryopodFilledItem: (cryoData: CryopodDinoData) => void;
+  removeItemByUid: (uid: string) => void;
+  extractItemFromPlayer: (uid: string, amount?: number) => InventoryItem | null;
+  selectHotbarSlot: (index: number) => void;
+  assignToHotbar: (uid: string, slotIndex: number) => void;
+  clearHotbarSlot: (slotIndex: number) => void;
+  useItemByUid: (uid: string) => boolean;
+  dropItemByUid: (uid: string, amount?: number) => void;
+  consumeItemById: (itemId: ItemId, amount: number) => boolean;
+  damageEquippedTool: (amount: number) => void;
+  getEquippedItem: () => InventoryItem | null;
+
+  // XP, Chỉ số, Engram & Chế tạo
+  gainXp: (amount: number) => void;
+  spendStatPoint: (stat: StatUpgradeKey) => boolean;
+  unlockEngram: (engramId: string) => boolean;
+  craftRecipe: (recipeId: string) => boolean;
+
+  // Sinh tồn cơ bản
+  pushNotice: (text: string, variant?: PickupToast['variant']) => void;
+  eatBerry: () => boolean;
+  drinkWater: () => boolean;
+  pruneToasts: (now: number) => void;
+  respawn: (mode?: RespawnMode) => void;
+}
+
+export const useGameStore = create<GameStoreState>((set, get) => ({
+  screen: 'menu',
+  settings: {
+    quality: detectInitialQuality(),
+    controlMode: 'auto',
+    multipliers: { ...DEFAULT_MULTIPLIERS },
+  },
+  stats: { ...INITIAL_STATS },
+
+  items: [],
+  equippedArmor: { chest: null, legs: null },
+  hotbar: Array(HOTBAR_SIZE).fill(null),
+  activeHotbarIndex: 0,
+  preferredArrow: 'tranq_arrow',
+  preferredRifleAmmo: 'tranq_dart',
+  isInventoryOpen: false,
+  isSettingsOpen: false,
+  isSpyglassZoomed: false,
+  respawnPoint: null,
+  respawnMode: 'bed',
+
+  targetDino: null,
+  interactableDino: null,
+  interactableTrap: null,
+  interactableBuilding: null,
+  interactablePoop: null,
+  dismantleProgress: 0,
+  activeDinoModalId: null,
+  activeDinoSnapshot: null,
+  activeStationId: null,
+  activeStationSnapshot: null,
+  ridingDinoId: null,
+  riddenDino: null,
+  shoulderPetId: null,
+  shoulderPetName: null,
+  shoulderPetSpecies: null,
+
+  discoveredSpecies: [],
+  tamedSpecies: [],
+
+  level: 1,
+  xp: 0,
+  nextLevelXp: getNextLevelXp(1),
+  statPoints: 0,
+  engramPoints: 0,
+  unlockedEngrams: [...DEFAULT_UNLOCKED_ENGRAMS],
+
+  currentBiome: 'beach',
+  temperatureC: 26,
+  tempStatus: 'normal',
+  isWarmByTorch: false,
+  playerPos: { x: 0, z: 250, yaw: 0 },
+  tamedDinoMarkers: [],
+  bedMarkers: [],
+  isWorldMapOpen: false,
+  lastSavedAt: null,
+
+  mpRole: 'solo',
+  mpStatus: 'idle',
+  mpRoomCode: null,
+  mpError: null,
+  mpHostDisconnected: false,
+  mpMembers: [],
+  mpPlayerName: getSavedPlayerName(),
+  remotePlayerMarkers: [],
+  isLobbyOpen: false,
+  isChatOpen: false,
+  chatMessages: [],
+
+  cameraMode: 'third',
+  timeOfDay: 8.5,
+  dayCount: 1,
+  isNearWater: false,
+  isPointerLocked: false,
+  isSprinting: false,
+  isDead: false,
+  respawnNonce: 0,
+  targetHint: null,
+  toasts: [],
+
+  startGame: () =>
+    set({
+      screen: 'playing',
+      isDead: false,
+      isInventoryOpen: false,
+      isSettingsOpen: false,
+      isWorldMapOpen: false,
+      isLobbyOpen: false,
+      isChatOpen: false,
+      isSpyglassZoomed: false,
+      activeDinoModalId: null,
+      activeDinoSnapshot: null,
+      activeStationId: null,
+      activeStationSnapshot: null,
+    }),
+
+  returnToMenu: () =>
+    set({
+      screen: 'menu',
+      isPointerLocked: false,
+      isInventoryOpen: false,
+      isSettingsOpen: false,
+      isWorldMapOpen: false,
+      isLobbyOpen: false,
+      isChatOpen: false,
+      isSpyglassZoomed: false,
+      activeDinoModalId: null,
+      activeDinoSnapshot: null,
+      activeStationId: null,
+      activeStationSnapshot: null,
+      targetHint: null,
+      targetDino: null,
+      interactableDino: null,
+      interactableBuilding: null,
+    }),
+
+  setLobbyOpen: (open) =>
+    set({
+      isLobbyOpen: open,
+      ...(open
+        ? {
+            isSettingsOpen: false,
+            isInventoryOpen: false,
+            isWorldMapOpen: false,
+            isChatOpen: false,
+            activeDinoModalId: null,
+            activeDinoSnapshot: null,
+            activeStationId: null,
+            activeStationSnapshot: null,
+          }
+        : {}),
+    }),
+
+  setChatOpen: (open) => set({ isChatOpen: open }),
+
+  setMultiplayerState: (partial) => set(partial),
+
+  setRemotePlayerMarkers: (markers) => set({ remotePlayerMarkers: markers }),
+
+  pushChatMessage: (msg) =>
+    set((state) => ({
+      chatMessages: [...state.chatMessages, msg].slice(-40),
+    })),
+
+  clearChatMessages: () => set({ chatMessages: [] }),
+
+  updateSettings: (partial) =>
+    set((state) => ({
+      settings: {
+        ...state.settings,
+        ...partial,
+        multipliers: partial.multipliers
+          ? clampMultipliers(partial.multipliers)
+          : state.settings.multipliers,
+      },
+    })),
+
+  updateMultipliers: (partial) =>
+    set((state) => ({
+      settings: {
+        ...state.settings,
+        multipliers: clampMultipliers({
+          ...state.settings.multipliers,
+          ...partial,
+        }),
+      },
+    })),
+
+  resetMultipliers: () =>
+    set((state) => ({
+      settings: {
+        ...state.settings,
+        multipliers: { ...DEFAULT_MULTIPLIERS },
+      },
+    })),
+
+  setInventoryOpen: (open) =>
+    set((state) => {
+      if (state.isDead && open) return state;
+      return {
+        isInventoryOpen: open,
+        isSettingsOpen: open ? false : state.isSettingsOpen,
+        isWorldMapOpen: open ? false : state.isWorldMapOpen,
+        isSpyglassZoomed: open ? false : state.isSpyglassZoomed,
+        activeDinoModalId: open ? null : state.activeDinoModalId,
+        activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
+        activeStationId: open ? null : state.activeStationId,
+        activeStationSnapshot: open ? null : state.activeStationSnapshot,
+      };
+    }),
+
+  toggleInventory: () =>
+    set((state) => {
+      if (state.screen !== 'playing' || state.isDead) return state;
+      const next = !state.isInventoryOpen;
+      return {
+        isInventoryOpen: next,
+        isSettingsOpen: next ? false : state.isSettingsOpen,
+        isWorldMapOpen: next ? false : state.isWorldMapOpen,
+        isSpyglassZoomed: next ? false : state.isSpyglassZoomed,
+        activeDinoModalId: next ? null : state.activeDinoModalId,
+        activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
+        activeStationId: next ? null : state.activeStationId,
+        activeStationSnapshot: next ? null : state.activeStationSnapshot,
+      };
+    }),
+
+  setSettingsOpen: (open) =>
+    set((state) => {
+      if (state.isDead && open) return state;
+      return {
+        isSettingsOpen: open,
+        isInventoryOpen: open ? false : state.isInventoryOpen,
+        isWorldMapOpen: open ? false : state.isWorldMapOpen,
+        isSpyglassZoomed: open ? false : state.isSpyglassZoomed,
+        activeDinoModalId: open ? null : state.activeDinoModalId,
+        activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
+        activeStationId: open ? null : state.activeStationId,
+        activeStationSnapshot: open ? null : state.activeStationSnapshot,
+      };
+    }),
+
+  toggleSettings: () =>
+    set((state) => {
+      if (state.screen !== 'playing' || state.isDead) return state;
+      const next = !state.isSettingsOpen;
+      return {
+        isSettingsOpen: next,
+        isInventoryOpen: next ? false : state.isInventoryOpen,
+        isWorldMapOpen: next ? false : state.isWorldMapOpen,
+        isSpyglassZoomed: next ? false : state.isSpyglassZoomed,
+        activeDinoModalId: next ? null : state.activeDinoModalId,
+        activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
+        activeStationId: next ? null : state.activeStationId,
+        activeStationSnapshot: next ? null : state.activeStationSnapshot,
+      };
+    }),
+
+  setWorldMapOpen: (open) =>
+    set((state) => {
+      if (state.isDead && open) return state;
+      return {
+        isWorldMapOpen: open,
+        isInventoryOpen: open ? false : state.isInventoryOpen,
+        isSettingsOpen: open ? false : state.isSettingsOpen,
+        isSpyglassZoomed: open ? false : state.isSpyglassZoomed,
+        activeDinoModalId: open ? null : state.activeDinoModalId,
+        activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
+        activeStationId: open ? null : state.activeStationId,
+        activeStationSnapshot: open ? null : state.activeStationSnapshot,
+      };
+    }),
+
+  toggleWorldMap: () =>
+    set((state) => {
+      if (state.screen !== 'playing' || state.isDead) return state;
+      const next = !state.isWorldMapOpen;
+      return {
+        isWorldMapOpen: next,
+        isInventoryOpen: next ? false : state.isInventoryOpen,
+        isSettingsOpen: next ? false : state.isSettingsOpen,
+        isSpyglassZoomed: next ? false : state.isSpyglassZoomed,
+        activeDinoModalId: next ? null : state.activeDinoModalId,
+        activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
+        activeStationId: next ? null : state.activeStationId,
+        activeStationSnapshot: next ? null : state.activeStationSnapshot,
+      };
+    }),
+
+  setSpyglassZoomed: (zoomed) => {
+    if (get().isSpyglassZoomed !== zoomed) {
+      set({ isSpyglassZoomed: zoomed });
+    }
+  },
+
+  toggleSpyglassZoom: () =>
+    set((state) => {
+      const equipped = state.getEquippedItem();
+      if (!equipped || equipped.itemId !== 'spyglass') {
+        return { isSpyglassZoomed: false };
+      }
+      return { isSpyglassZoomed: !state.isSpyglassZoomed };
+    }),
+
+  setRespawnPoint: (point) => set({ respawnPoint: point }),
+
+  setBedMarkers: (markers) => set({ bedMarkers: markers }),
+
+  setLastSavedAt: (ts) => set({ lastSavedAt: ts }),
+
+  hydrateFromSave: (save) => {
+    // Đẩy itemUidSeq vượt qua mọi UID cũ để vật phẩm mới sinh ra không bao giờ bị trùng khóa
+    let maxNumeric = itemUidSeq;
+    const scanItems = (list: InventoryItem[]) => {
+      for (const it of list) {
+        const tail = Number(it.uid.split('-').pop());
+        if (Number.isFinite(tail) && tail > maxNumeric) maxNumeric = tail;
+      }
+    };
+    scanItems(save.player.items);
+    if (save.player.equippedArmor.chest) scanItems([save.player.equippedArmor.chest]);
+    if (save.player.equippedArmor.legs) scanItems([save.player.equippedArmor.legs]);
+    for (const b of save.buildings) scanItems(b.inventory);
+    for (const d of save.tamedDinos) scanItems(d.inventory);
+    itemUidSeq = maxNumeric + 10;
+
+    const mergedEngrams = Array.from(
+      new Set([...DEFAULT_UNLOCKED_ENGRAMS, ...save.player.unlockedEngrams])
+    );
+
+    set({
+      settings: {
+        quality: save.settings.quality,
+        controlMode: save.settings.controlMode,
+        multipliers: clampMultipliers(save.settings.multipliers),
+      },
+      stats: { ...save.player.stats },
+      items: save.player.items.map((it) => ({ ...it })),
+      equippedArmor: {
+        chest: save.player.equippedArmor.chest ? { ...save.player.equippedArmor.chest } : null,
+        legs: save.player.equippedArmor.legs ? { ...save.player.equippedArmor.legs } : null,
+      },
+      hotbar: [...save.player.hotbar],
+      activeHotbarIndex: save.player.activeHotbarIndex,
+      preferredArrow: save.player.preferredArrow,
+      preferredRifleAmmo: save.player.preferredRifleAmmo,
+      respawnPoint: save.player.respawnPoint ? { ...save.player.respawnPoint } : null,
+      discoveredSpecies: [...save.player.discoveredSpecies],
+      tamedSpecies: [...save.player.tamedSpecies],
+      level: save.player.level,
+      xp: save.player.xp,
+      nextLevelXp: getNextLevelXp(save.player.level),
+      statPoints: save.player.statPoints,
+      engramPoints: save.player.engramPoints,
+      unlockedEngrams: mergedEngrams,
+      cameraMode: save.player.cameraMode,
+      timeOfDay: save.timeOfDay,
+      dayCount: save.dayCount,
+      playerPos: {
+        x: save.player.position.x,
+        z: save.player.position.z,
+        yaw: save.player.yaw,
+      },
+      shoulderPetId: save.player.shoulderPetId,
+      shoulderPetName: save.player.shoulderPetName,
+      shoulderPetSpecies: save.player.shoulderPetSpecies,
+      ridingDinoId: null,
+      riddenDino: null,
+      isDead: false,
+      isInventoryOpen: false,
+      isSettingsOpen: false,
+      isWorldMapOpen: false,
+      activeDinoModalId: null,
+      activeDinoSnapshot: null,
+      activeStationId: null,
+      activeStationSnapshot: null,
+      lastSavedAt: save.savedAt,
+    });
+  },
+
+  resetForNewGame: () =>
+    set((state) => ({
+      stats: { ...INITIAL_STATS },
+      items: [],
+      equippedArmor: { chest: null, legs: null },
+      hotbar: Array(HOTBAR_SIZE).fill(null),
+      activeHotbarIndex: 0,
+      preferredArrow: 'tranq_arrow',
+      preferredRifleAmmo: 'tranq_dart',
+      isInventoryOpen: false,
+      isSettingsOpen: false,
+      isWorldMapOpen: false,
+      isSpyglassZoomed: false,
+      respawnPoint: null,
+      respawnMode: 'bed',
+      targetDino: null,
+      interactableDino: null,
+      interactableTrap: null,
+      interactableBuilding: null,
+      interactablePoop: null,
+      dismantleProgress: 0,
+      activeDinoModalId: null,
+      activeDinoSnapshot: null,
+      activeStationId: null,
+      activeStationSnapshot: null,
+      ridingDinoId: null,
+      riddenDino: null,
+      shoulderPetId: null,
+      shoulderPetName: null,
+      shoulderPetSpecies: null,
+      discoveredSpecies: [],
+      tamedSpecies: [],
+      level: 1,
+      xp: 0,
+      nextLevelXp: getNextLevelXp(1),
+      statPoints: 0,
+      engramPoints: 0,
+      unlockedEngrams: [...DEFAULT_UNLOCKED_ENGRAMS],
+      tamedDinoMarkers: [],
+      bedMarkers: [],
+      cameraMode: 'third',
+      timeOfDay: 8.5,
+      dayCount: 1,
+      isDead: false,
+      lastSavedAt: null,
+      settings: {
+        ...state.settings,
+        multipliers: { ...DEFAULT_MULTIPLIERS },
+      },
+    })),
+
+  setEnvironment: (biome, temperatureC, tempStatus, isWarmByTorch) => {
+    const cur = get();
+    if (
+      cur.currentBiome === biome &&
+      cur.temperatureC === temperatureC &&
+      cur.tempStatus === tempStatus &&
+      cur.isWarmByTorch === isWarmByTorch
+    ) {
+      return;
+    }
+    set({ currentBiome: biome, temperatureC, tempStatus, isWarmByTorch });
+  },
+
+  setPlayerPos: (x, z, yaw) => set({ playerPos: { x, z, yaw } }),
+
+  setTamedDinoMarkers: (markers) => set({ tamedDinoMarkers: markers }),
+
+  toggleCameraMode: () =>
+    set((state) => ({
+      cameraMode: state.cameraMode === 'first' ? 'third' : 'first',
+    })),
+
+  setCameraMode: (mode) => set({ cameraMode: mode }),
+
+  setPointerLocked: (locked) => {
+    if (get().isPointerLocked !== locked) {
+      set({ isPointerLocked: locked });
+    }
+  },
+
+  setSprinting: (sprinting) => {
+    if (get().isSprinting !== sprinting) {
+      set({ isSprinting: sprinting });
+    }
+  },
+
+  setNearWater: (near) => {
+    if (get().isNearWater !== near) {
+      set({ isNearWater: near });
+    }
+  },
+
+  setTargetHint: (hint) => {
+    const prev = get().targetHint;
+    if (
+      prev === hint ||
+      (prev &&
+        hint &&
+        prev.id === hint.id &&
+        prev.hp === hint.hp &&
+        prev.maxHp === hint.maxHp)
+    ) {
+      return;
+    }
+    set({ targetHint: hint });
+  },
+
+  setTargetDino: (dino) => {
+    set({ targetDino: dino });
+    if (dino) {
+      get().markSpeciesDiscovered(dino.species);
+    }
+  },
+
+  setInteractableDino: (dino) => set({ interactableDino: dino }),
+
+  setInteractableTrap: (trap) => {
+    const prev = get().interactableTrap;
+    if (
+      prev === trap ||
+      (prev &&
+        trap &&
+        prev.id === trap.id &&
+        prev.triggered === trap.triggered &&
+        prev.canCook === trap.canCook)
+    ) {
+      return;
+    }
+    set({ interactableTrap: trap });
+  },
+
+  setInteractableBuilding: (building) => {
+    const prev = get().interactableBuilding;
+    if (
+      prev === building ||
+      (prev &&
+        building &&
+        prev.id === building.id &&
+        prev.isOpen === building.isOpen &&
+        prev.isLit === building.isLit)
+    ) {
+      return;
+    }
+    set({ interactableBuilding: building });
+  },
+
+  setInteractablePoop: (poop) => {
+    const prev = get().interactablePoop;
+    if (prev === poop || (prev && poop && prev.id === poop.id)) return;
+    set({ interactablePoop: poop });
+  },
+
+  setDismantleProgress: (progress) => {
+    const clamped = Math.max(0, Math.min(1, progress));
+    if (Math.abs(get().dismantleProgress - clamped) > 0.015 || clamped === 0 || clamped === 1) {
+      set({ dismantleProgress: clamped });
+    }
+  },
+
+  openDinoModal: (dinoId, snapshot = null) =>
+    set((state) => {
+      if (state.isDead) return state;
+      return {
+        isInventoryOpen: false,
+        isSettingsOpen: false,
+        isWorldMapOpen: false,
+        isSpyglassZoomed: false,
+        activeStationId: null,
+        activeStationSnapshot: null,
+        activeDinoModalId: dinoId,
+        activeDinoSnapshot: snapshot ?? state.activeDinoSnapshot,
+      };
+    }),
+
+  closeDinoModal: () =>
+    set({
+      activeDinoModalId: null,
+      activeDinoSnapshot: null,
+    }),
+
+  setActiveDinoSnapshot: (snapshot) =>
+    set((state) => {
+      if (!snapshot && state.activeDinoModalId) {
+        return { activeDinoModalId: null, activeDinoSnapshot: null };
+      }
+      return { activeDinoSnapshot: snapshot };
+    }),
+
+  openStationModal: (stationId, snapshot = null) =>
+    set((state) => {
+      if (state.isDead) return state;
+      return {
+        isInventoryOpen: false,
+        isSettingsOpen: false,
+        isWorldMapOpen: false,
+        isSpyglassZoomed: false,
+        activeDinoModalId: null,
+        activeDinoSnapshot: null,
+        activeStationId: stationId,
+        activeStationSnapshot: snapshot ?? state.activeStationSnapshot,
+      };
+    }),
+
+  closeStationModal: () =>
+    set({
+      activeStationId: null,
+      activeStationSnapshot: null,
+    }),
+
+  setActiveStationSnapshot: (snapshot) =>
+    set((state) => {
+      if (!snapshot && state.activeStationId) {
+        return { activeStationId: null, activeStationSnapshot: null };
+      }
+      return { activeStationSnapshot: snapshot };
+    }),
+
+  setRidingDino: (dinoId, snapshot = null) =>
+    set({
+      ridingDinoId: dinoId,
+      riddenDino: dinoId ? snapshot : null,
+      isSpyglassZoomed: false,
+      activeDinoModalId: dinoId ? null : get().activeDinoModalId,
+      activeDinoSnapshot: dinoId ? null : get().activeDinoSnapshot,
+      cameraMode: dinoId ? 'third' : get().cameraMode,
+    }),
+
+  setRiddenDinoSnapshot: (snapshot) => set({ riddenDino: snapshot }),
+
+  setShoulderPet: (dinoId, name = null, species = null) =>
+    set({
+      shoulderPetId: dinoId,
+      shoulderPetName: dinoId ? name : null,
+      shoulderPetSpecies: dinoId ? species : null,
+    }),
+
+  markSpeciesDiscovered: (species) => {
+    const state = get();
+    if (state.discoveredSpecies.includes(species)) return;
+    set({ discoveredSpecies: [...state.discoveredSpecies, species] });
+  },
+
+  markSpeciesTamed: (species) => {
+    const state = get();
+    const nextDiscovered = state.discoveredSpecies.includes(species)
+      ? state.discoveredSpecies
+      : [...state.discoveredSpecies, species];
+    const nextTamed = state.tamedSpecies.includes(species)
+      ? state.tamedSpecies
+      : [...state.tamedSpecies, species];
+    set({ discoveredSpecies: nextDiscovered, tamedSpecies: nextTamed });
+  },
+
+  togglePreferredArrow: () =>
+    set((state) => ({
+      preferredArrow:
+        state.preferredArrow === 'tranq_arrow' ? 'stone_arrow' : 'tranq_arrow',
+    })),
+
+  setPreferredArrow: (ammo) => set({ preferredArrow: ammo }),
+
+  togglePreferredRifleAmmo: () =>
+    set((state) => {
+      const order: RifleAmmoKey[] = ['tranq_dart', 'shocking_tranq_dart', 'rifle_ammo'];
+      const curIdx = order.indexOf(state.preferredRifleAmmo);
+      const next = order[(curIdx + 1) % order.length];
+      return { preferredRifleAmmo: next };
+    }),
+
+  setPreferredRifleAmmo: (ammo) => set({ preferredRifleAmmo: ammo }),
+
+  toggleActiveWeaponAmmo: () => {
+    const state = get();
+    const equipped = state.getEquippedItem();
+    if (!equipped) return;
+    if (equipped.itemId === 'bow' || equipped.itemId === 'crossbow') {
+      const next: BowAmmoKey =
+        state.preferredArrow === 'tranq_arrow' ? 'stone_arrow' : 'tranq_arrow';
+      const isCrossbow = equipped.itemId === 'crossbow';
+      set({
+        preferredArrow: next,
+        toasts: [
+          ...state.toasts,
+          makeToast(
+            next === 'tranq_arrow'
+              ? `Đã nạp: Mũi tên tẩm độc (Gây mê +${isCrossbow ? 136 : 85} Torpor)`
+              : `Đã nạp: Mũi tên đá (Sát thương ${isCrossbow ? 72 : 45} HP, 0 Torpor)`
+          ),
+        ].slice(-6),
+      });
+    } else if (equipped.itemId === 'longneck_rifle') {
+      const order: RifleAmmoKey[] = ['tranq_dart', 'shocking_tranq_dart', 'rifle_ammo'];
+      const next = order[(order.indexOf(state.preferredRifleAmmo) + 1) % order.length];
+      const msg =
+        next === 'shocking_tranq_dart'
+          ? 'Đã nạp: Đạn gây mê siêu cấp (+450 Torpor)'
+          : next === 'tranq_dart'
+          ? 'Đã nạp: Đạn tẩm độc (+220 Torpor)'
+          : 'Đã nạp: Đạn súng trường (45 HP, 0 Torpor)';
+      set({
+        preferredRifleAmmo: next,
+        toasts: [...state.toasts, makeToast(msg)].slice(-6),
+      });
+    }
+  },
+
+  tickSpoilTimers: (dt) =>
+    set((state) => {
+      if (state.screen !== 'playing' || state.isDead) return state;
+      const hasPerishable = state.items.some((it) => ITEMS[it.itemId].spoilSeconds !== undefined);
+      if (!hasPerishable) return state;
+
+      const nextItems: InventoryItem[] = [];
+      let spoiledGained = 0;
+      const spoiledNames: string[] = [];
+      const removedUids = new Set<string>();
+
+      for (const it of state.items) {
+        const spoilMax = ITEMS[it.itemId].spoilSeconds;
+        if (spoilMax === undefined) {
+          nextItems.push(it);
+          continue;
+        }
+
+        let rem = (it.spoilRemaining ?? spoilMax) - dt;
+        let qty = it.quantity;
+
+        while (rem <= 0 && qty > 0) {
+          qty -= 1;
+          spoiledGained += 1;
+          spoiledNames.push(ITEMS[it.itemId].name);
+          rem += spoilMax;
+        }
+
+        if (qty > 0) {
+          nextItems.push({ ...it, quantity: qty, spoilRemaining: rem });
+        } else {
+          removedUids.add(it.uid);
+        }
+      }
+
+      if (spoiledGained > 0) {
+        const existingSpoiled = nextItems.find((it) => it.itemId === 'spoiled_meat');
+        if (existingSpoiled) {
+          const idx = nextItems.indexOf(existingSpoiled);
+          nextItems[idx] = {
+            ...existingSpoiled,
+            quantity: existingSpoiled.quantity + spoiledGained,
+          };
+        } else {
+          nextItems.push({
+            uid: nextItemUid('spoiled_meat'),
+            itemId: 'spoiled_meat',
+            quantity: spoiledGained,
+          });
+        }
+      }
+
+      const nextHotbar =
+        removedUids.size > 0
+          ? state.hotbar.map((u) => (u && removedUids.has(u) ? null : u))
+          : state.hotbar;
+
+      const nextToasts =
+        spoiledGained > 0
+          ? [
+              ...state.toasts,
+              makeToast(
+                `${spoiledGained} ${spoiledNames[0] ?? 'Thịt'} hết hạn → +${spoiledGained} Thịt thối`,
+                'default'
+              ),
+            ].slice(-6)
+          : state.toasts;
+
+      return { items: nextItems, hotbar: nextHotbar, toasts: nextToasts };
+    }),
+
+  setTime: (timeOfDay, dayCount) => set({ timeOfDay, dayCount }),
+
+  getPlayerWeight: () => {
+    const state = get();
+    const globalMult =
+      state.shoulderPetId && state.shoulderPetSpecies
+        ? DINO_SPECIES[state.shoulderPetSpecies]?.shoulderWeightMult ?? 0.5
+        : state.shoulderPetId
+        ? 0.5
+        : 1.0;
+    const mountReductions = state.riddenDino
+      ? DINO_SPECIES[state.riddenDino.species].weightReductions
+      : undefined;
+    return computeItemsWeight(state.items, mountReductions, globalMult);
+  },
+
+  getArmorSummary: () => computeArmorSummary(get().equippedArmor),
+
+  equipArmorByUid: (uid) => {
+    const state = get();
+    const target = state.items.find((it) => it.uid === uid);
+    if (!target) return false;
+    const def = ITEMS[target.itemId];
+    if (def.category !== 'armor' || !def.armorSlot) return false;
+
+    const slot = def.armorSlot;
+    const prevEquipped = state.equippedArmor[slot];
+
+    const nextItems = state.items.filter((it) => it.uid !== uid);
+    if (prevEquipped) {
+      nextItems.push(prevEquipped);
+    }
+
+    const nextHotbar = state.hotbar.map((entry) => (entry === uid ? null : entry));
+    const nextEquipped: EquippedArmorState = {
+      ...state.equippedArmor,
+      [slot]: target,
+    };
+    const summary = computeArmorSummary(nextEquipped);
+
+    set({
+      items: nextItems,
+      hotbar: nextHotbar,
+      equippedArmor: nextEquipped,
+      toasts: [
+        ...state.toasts,
+        makeToast(`Đã mặc ${def.name} (Tổng Giáp: ${summary.totalArmor})`),
+      ].slice(-6),
+    });
+    return true;
+  },
+
+  unequipArmorSlot: (slot) =>
+    set((state) => {
+      const piece = state.equippedArmor[slot];
+      if (!piece) return state;
+      const def = ITEMS[piece.itemId];
+      return {
+        items: [...state.items, piece],
+        equippedArmor: { ...state.equippedArmor, [slot]: null },
+        toasts: [...state.toasts, makeToast(`Đã tháo ${def.name}`)].slice(-6),
+      };
+    }),
+
+  updateStats: (updater) =>
+    set((state) => {
+      if (state.isDead) return state;
+      const next = updater(state.stats);
+      const clamped: PlayerStats = {
+        hp: Math.max(0, Math.min(next.maxHp, next.hp)),
+        maxHp: next.maxHp,
+        stamina: Math.max(0, Math.min(next.maxStamina, next.stamina)),
+        maxStamina: next.maxStamina,
+        food: Math.max(0, Math.min(next.maxFood, next.food)),
+        maxFood: next.maxFood,
+        water: Math.max(0, Math.min(next.maxWater, next.water)),
+        maxWater: next.maxWater,
+        maxWeight: next.maxWeight,
+        meleeMultiplier: next.meleeMultiplier,
+      };
+      const died = clamped.hp <= 0;
+      return {
+        stats: clamped,
+        isDead: died,
+        isSpyglassZoomed: died ? false : state.isSpyglassZoomed,
+        isInventoryOpen: died ? false : state.isInventoryOpen,
+        isSettingsOpen: died ? false : state.isSettingsOpen,
+        isWorldMapOpen: died ? false : state.isWorldMapOpen,
+        activeDinoModalId: died ? null : state.activeDinoModalId,
+        activeDinoSnapshot: died ? null : state.activeDinoSnapshot,
+        activeStationId: died ? null : state.activeStationId,
+        activeStationSnapshot: died ? null : state.activeStationSnapshot,
+        ridingDinoId: died ? null : state.ridingDinoId,
+        riddenDino: died ? null : state.riddenDino,
+      };
+    }),
+
+  addResources: (gains, xpGain = 0) =>
+    set((state) => {
+      const nextItems = state.items.map((it) => ({ ...it }));
+      const nextHotbar = [...state.hotbar];
+      const parts: string[] = [];
+
+      (Object.keys(gains) as ItemId[]).forEach((itemId) => {
+        const amount = gains[itemId] ?? 0;
+        if (amount <= 0) return;
+        const def = ITEMS[itemId];
+        parts.push(`+${amount} ${def.name}`);
+
+        if (def.stackable) {
+          const existing = nextItems.find((it) => it.itemId === itemId);
+          if (existing) {
+            existing.quantity += amount;
+            if (def.spoilSeconds !== undefined && existing.spoilRemaining === undefined) {
+              existing.spoilRemaining = def.spoilSeconds;
+            }
+          } else {
+            const uid = nextItemUid(itemId);
+            nextItems.push({
+              uid,
+              itemId,
+              quantity: amount,
+              ...(def.spoilSeconds !== undefined ? { spoilRemaining: def.spoilSeconds } : {}),
+            });
+          }
+        } else {
+          for (let i = 0; i < amount; i++) {
+            const uid = nextItemUid(itemId);
+            nextItems.push({
+              uid,
+              itemId,
+              quantity: 1,
+              durability: def.maxDurability,
+              maxDurability: def.maxDurability,
+            });
+            if (isEquippableOnHotbar(itemId)) {
+              const freeSlot = nextHotbar.findIndex((s) => s === null);
+              if (freeSlot !== -1) {
+                nextHotbar[freeSlot] = uid;
+              }
+            }
+          }
+        }
+      });
+
+      const scaledXp =
+        xpGain > 0
+          ? Math.max(1, Math.round(xpGain * state.settings.multipliers.xpMultiplier))
+          : 0;
+
+      const addedToasts: PickupToast[] = [];
+      if (parts.length > 0) {
+        const xpSuffix = scaledXp > 0 ? ` (+${scaledXp} XP)` : '';
+        addedToasts.push(makeToast(`${parts.join(', ')}${xpSuffix}`));
+      }
+
+      if (scaledXp > 0) {
+        const prog = applyXpGain(
+          state.level,
+          state.xp,
+          state.statPoints,
+          state.engramPoints,
+          scaledXp
+        );
+        addedToasts.push(...prog.levelUpToasts);
+        return {
+          items: nextItems,
+          hotbar: nextHotbar,
+          level: prog.level,
+          xp: prog.xp,
+          nextLevelXp: prog.nextLevelXp,
+          statPoints: prog.statPoints,
+          engramPoints: prog.engramPoints,
+          toasts: [...state.toasts, ...addedToasts].slice(-6),
+        };
+      }
+
+      return {
+        items: nextItems,
+        hotbar: nextHotbar,
+        toasts: [...state.toasts, ...addedToasts].slice(-6),
+      };
+    }),
+
+  addInventoryItemSilent: (incoming) =>
+    set((state) => {
+      const def = ITEMS[incoming.itemId];
+      const nextItems = state.items.map((it) => ({ ...it }));
+      if (def.stackable) {
+        const existing = nextItems.find((it) => it.itemId === incoming.itemId);
+        if (existing) {
+          existing.quantity += incoming.quantity;
+        } else {
+          nextItems.push({
+            uid: nextItemUid(incoming.itemId),
+            itemId: incoming.itemId,
+            quantity: incoming.quantity,
+            ...(def.spoilSeconds !== undefined
+              ? { spoilRemaining: incoming.spoilRemaining ?? def.spoilSeconds }
+              : {}),
+          });
+        }
+      } else {
+        nextItems.push({ ...incoming, uid: nextItemUid(incoming.itemId) });
+      }
+      return { items: nextItems };
+    }),
+
+  addCryopodFilledItem: (cryoData) =>
+    set((state) => {
+      const uid = nextItemUid('cryopod_filled');
+      const newItem: InventoryItem = {
+        uid,
+        itemId: 'cryopod_filled',
+        quantity: 1,
+        cryoData,
+      };
+      const nextHotbar = [...state.hotbar];
+      const freeSlot = nextHotbar.findIndex((s) => s === null);
+      if (freeSlot !== -1) {
+        nextHotbar[freeSlot] = uid;
+      }
+      return {
+        items: [...state.items, newItem],
+        hotbar: nextHotbar,
+      };
+    }),
+
+  removeItemByUid: (uid) =>
+    set((state) => ({
+      items: state.items.filter((it) => it.uid !== uid),
+      hotbar: state.hotbar.map((entry) => (entry === uid ? null : entry)),
+    })),
+
+  extractItemFromPlayer: (uid, amount) => {
+    const state = get();
+    const target = state.items.find((it) => it.uid === uid);
+    if (!target) return null;
+
+    const takeQty = amount ? Math.min(amount, target.quantity) : target.quantity;
+    const remaining = target.quantity - takeQty;
+
+    const nextItems =
+      remaining > 0
+        ? state.items.map((it) =>
+            it.uid === uid ? { ...it, quantity: remaining } : it
+          )
+        : state.items.filter((it) => it.uid !== uid);
+
+    const nextHotbar =
+      remaining > 0
+        ? state.hotbar
+        : state.hotbar.map((entry) => (entry === uid ? null : entry));
+
+    set({ items: nextItems, hotbar: nextHotbar });
+    return {
+      ...target,
+      uid: nextItemUid(target.itemId),
+      quantity: takeQty,
+    };
+  },
+
+  selectHotbarSlot: (index) => {
+    if (index < 0 || index >= HOTBAR_SIZE) return;
+    const state = get();
+    const uid = state.hotbar[index];
+    const item = uid ? state.items.find((it) => it.uid === uid) : null;
+    set({
+      activeHotbarIndex: index,
+      isSpyglassZoomed: item?.itemId === 'spyglass' ? state.isSpyglassZoomed : false,
+    });
+
+    if (!uid || !item) return;
+
+    if (ITEMS[item.itemId].category === 'consumable') {
+      get().useItemByUid(uid);
+    }
+  },
+
+  assignToHotbar: (uid, slotIndex) =>
+    set((state) => {
+      if (slotIndex < 0 || slotIndex >= HOTBAR_SIZE) return state;
+      const exists = state.items.some((it) => it.uid === uid);
+      if (!exists) return state;
+
+      const nextHotbar = state.hotbar.map((entry) =>
+        entry === uid ? null : entry
+      );
+      nextHotbar[slotIndex] = uid;
+      return { hotbar: nextHotbar };
+    }),
+
+  clearHotbarSlot: (slotIndex) =>
+    set((state) => {
+      if (slotIndex < 0 || slotIndex >= HOTBAR_SIZE) return state;
+      const nextHotbar = [...state.hotbar];
+      nextHotbar[slotIndex] = null;
+      return { hotbar: nextHotbar };
+    }),
+
+  useItemByUid: (uid) => {
+    const state = get();
+    if (state.isDead) return false;
+    const target = state.items.find((it) => it.uid === uid);
+    if (!target || target.quantity <= 0) return false;
+
+    const def = ITEMS[target.itemId];
+
+    // Mặc Giáp ngay khi bấm Sử dụng / Mặc
+    if (isArmorItem(target.itemId)) {
+      return get().equipArmorByUid(uid);
+    }
+
+    if (isEquippableOnHotbar(target.itemId)) {
+      const existingSlot = state.hotbar.indexOf(uid);
+      if (existingSlot !== -1) {
+        set({ activeHotbarIndex: existingSlot });
+        return true;
+      }
+      const freeSlot = state.hotbar.findIndex((s) => s === null);
+      const targetSlot = freeSlot !== -1 ? freeSlot : state.activeHotbarIndex;
+      const nextHotbar = [...state.hotbar];
+      nextHotbar[targetSlot] = uid;
+      set({ hotbar: nextHotbar, activeHotbarIndex: targetSlot });
+      return true;
+    }
+
+    if (def.category !== 'consumable') return false;
+
+    // Bình nước da (waterskin) & Bình nước kim loại (canteen) có số lượt uống tái nạp được!
+    if (def.isWaterContainer) {
+      const curCharges = target.durability ?? 0;
+      const maxCharges = target.maxDurability ?? 1;
+      if (curCharges <= 0) {
+        set({
+          toasts: [
+            ...state.toasts,
+            makeToast(
+              `${def.name} đã cạn nước (0/${maxCharges})! Hãy lại gần mép nước bấm [E] để nạp đầy.`,
+              'warning'
+            ),
+          ].slice(-6),
+        });
+        return false;
+      }
+
+      const nextCharges = curCharges - 1;
+      const waterAdd = def.waterRestore ?? 60;
+      set({
+        items: state.items.map((it) =>
+          it.uid === uid ? { ...it, durability: nextCharges } : it
+        ),
+        stats: {
+          ...state.stats,
+          water: Math.min(state.stats.maxWater, state.stats.water + waterAdd),
+        },
+        toasts: [
+          ...state.toasts,
+          makeToast(
+            `Đã uống từ ${def.name} (+${waterAdd} Nước • còn ${nextCharges}/${maxCharges} lần)`
+          ),
+        ].slice(-6),
+      });
+      return true;
+    }
+
+    const nextItems: InventoryItem[] = [];
+    let removedUid: string | null = null;
+    for (const it of state.items) {
+      if (it.uid === uid) {
+        if (it.quantity > 1) {
+          nextItems.push({ ...it, quantity: it.quantity - 1 });
+        } else {
+          removedUid = uid;
+        }
+      } else {
+        nextItems.push(it);
+      }
+    }
+
+    const nextHotbar = removedUid
+      ? state.hotbar.map((entry) => (entry === removedUid ? null : entry))
+      : state.hotbar;
+
+    const foodAdd = def.foodRestore ?? 0;
+    const waterAdd = def.waterRestore ?? 0;
+    const hpAdd = def.hpRestore ?? 0;
+
+    const toastMsg =
+      target.itemId === 'medical_brew'
+        ? `Đã uống ${def.name} (+${hpAdd} Máu, +${waterAdd} Nước)`
+        : target.itemId === 'cooked_meat'
+        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
+        : target.itemId === 'narcoberry'
+        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn • hơi buồn ngủ!)`
+        : target.itemId === 'raw_meat' || target.itemId === 'raw_fish'
+        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
+        : `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước)`;
+
+    set({
+      items: nextItems,
+      hotbar: nextHotbar,
+      stats: {
+        ...state.stats,
+        food: Math.min(state.stats.maxFood, state.stats.food + foodAdd),
+        water: Math.min(state.stats.maxWater, state.stats.water + waterAdd),
+        hp: Math.min(state.stats.maxHp, state.stats.hp + hpAdd),
+        stamina:
+          target.itemId === 'narcoberry'
+            ? Math.max(0, state.stats.stamina - 15)
+            : state.stats.stamina,
+      },
+      toasts: [...state.toasts, makeToast(toastMsg)].slice(-6),
+    });
+
+    return true;
+  },
+
+  dropItemByUid: (uid, amount) =>
+    set((state) => {
+      const target = state.items.find((it) => it.uid === uid);
+      if (!target) return state;
+
+      const dropCount = amount ? Math.min(amount, target.quantity) : target.quantity;
+      const remaining = target.quantity - dropCount;
+      const nextItems =
+        remaining > 0
+          ? state.items.map((it) =>
+              it.uid === uid ? { ...it, quantity: remaining } : it
+            )
+          : state.items.filter((it) => it.uid !== uid);
+
+      const nextHotbar =
+        remaining > 0
+          ? state.hotbar
+          : state.hotbar.map((entry) => (entry === uid ? null : entry));
+
+      return {
+        items: nextItems,
+        hotbar: nextHotbar,
+        toasts: [
+          ...state.toasts,
+          makeToast(`Đã vứt bỏ ${dropCount} ${ITEMS[target.itemId].name}`),
+        ].slice(-6),
+      };
+    }),
+
+  consumeItemById: (itemId, amount) => {
+    const state = get();
+    if (countItemInList(state.items, itemId) < amount) return false;
+
+    let left = amount;
+    const removedUids = new Set<string>();
+    const nextItems: InventoryItem[] = [];
+
+    for (const it of state.items) {
+      if (it.itemId === itemId && left > 0) {
+        if (it.quantity > left) {
+          nextItems.push({ ...it, quantity: it.quantity - left });
+          left = 0;
+        } else {
+          left -= it.quantity;
+          removedUids.add(it.uid);
+        }
+      } else {
+        nextItems.push(it);
+      }
+    }
+
+    const nextHotbar = state.hotbar.map((entry) =>
+      entry && removedUids.has(entry) ? null : entry
+    );
+
+    set({ items: nextItems, hotbar: nextHotbar });
+    return true;
+  },
+
+  damageEquippedTool: (amount) =>
+    set((state) => {
+      const uid = state.hotbar[state.activeHotbarIndex];
+      if (!uid) return state;
+      const target = state.items.find((it) => it.uid === uid);
+      if (!target || target.durability === undefined) return state;
+      if (ITEMS[target.itemId].isWaterContainer) return state;
+
+      const nextDurability = target.durability - amount;
+      if (nextDurability > 0) {
+        return {
+          items: state.items.map((it) =>
+            it.uid === uid ? { ...it, durability: nextDurability } : it
+          ),
+        };
+      }
+
+      const brokenName = ITEMS[target.itemId].name;
+      return {
+        items: state.items.filter((it) => it.uid !== uid),
+        hotbar: state.hotbar.map((entry) => (entry === uid ? null : entry)),
+        isSpyglassZoomed: target.itemId === 'spyglass' ? false : state.isSpyglassZoomed,
+        toasts: [
+          ...state.toasts,
+          makeToast(`${brokenName} đã bị hỏng!`, 'warning'),
+        ].slice(-6),
+      };
+    }),
+
+  getEquippedItem: () => {
+    const state = get();
+    const uid = state.hotbar[state.activeHotbarIndex];
+    if (!uid) return null;
+    return state.items.find((it) => it.uid === uid) ?? null;
+  },
+
+  gainXp: (amount) =>
+    set((state) => {
+      if (amount <= 0) return state;
+      const scaledAmount = Math.max(
+        1,
+        Math.round(amount * state.settings.multipliers.xpMultiplier)
+      );
+      const prog = applyXpGain(
+        state.level,
+        state.xp,
+        state.statPoints,
+        state.engramPoints,
+        scaledAmount
+      );
+      return {
+        level: prog.level,
+        xp: prog.xp,
+        nextLevelXp: prog.nextLevelXp,
+        statPoints: prog.statPoints,
+        engramPoints: prog.engramPoints,
+        toasts: [...state.toasts, ...prog.levelUpToasts].slice(-6),
+      };
+    }),
+
+  spendStatPoint: (stat) => {
+    const state = get();
+    if (state.statPoints <= 0) return false;
+
+    const nextStats = { ...state.stats };
+    let msg = '';
+    if (stat === 'hp') {
+      nextStats.maxHp += 10;
+      nextStats.hp = Math.min(nextStats.maxHp, nextStats.hp + 10);
+      msg = 'Đã cộng +10 Máu tối đa';
+    } else if (stat === 'stamina') {
+      nextStats.maxStamina += 10;
+      nextStats.stamina = Math.min(nextStats.maxStamina, nextStats.stamina + 10);
+      msg = 'Đã cộng +10 Thể lực tối đa';
+    } else if (stat === 'weight') {
+      nextStats.maxWeight += 30;
+      msg = 'Đã cộng +30 Trọng lượng tối đa';
+    } else {
+      nextStats.meleeMultiplier = Number((nextStats.meleeMultiplier + 0.1).toFixed(2));
+      msg = 'Đã cộng +10% Sát thương cận chiến';
+    }
+
+    set({
+      stats: nextStats,
+      statPoints: state.statPoints - 1,
+      toasts: [...state.toasts, makeToast(msg)].slice(-6),
+    });
+    return true;
+  },
+
+  unlockEngram: (engramId) => {
+    const state = get();
+    const engram = getEngramById(engramId);
+    if (!engram) return false;
+    if (state.unlockedEngrams.includes(engramId)) return false;
+    if (state.level < engram.requiredLevel) return false;
+    if (state.engramPoints < engram.cost) return false;
+
+    set({
+      engramPoints: state.engramPoints - engram.cost,
+      unlockedEngrams: [...state.unlockedEngrams, engramId],
+      toasts: [
+        ...state.toasts,
+        makeToast(`Đã mở khóa Engram: ${engram.name}`),
+      ].slice(-6),
+    });
+    return true;
+  },
+
+  craftRecipe: (recipeId) => {
+    const state = get();
+    const recipe = getRecipeById(recipeId);
+    if (!recipe) return false;
+    if (!state.unlockedEngrams.includes(recipe.engramId)) return false;
+
+    const resolvedConsumption: Array<{ itemId: ItemId; amount: number }> = [];
+    for (const ing of recipe.ingredients) {
+      if (countItemInList(state.items, ing.itemId) >= ing.amount) {
+        resolvedConsumption.push({ itemId: ing.itemId, amount: ing.amount });
+      } else if (
+        ing.altItemId &&
+        ing.altAmount &&
+        countItemInList(state.items, ing.altItemId) >= ing.altAmount
+      ) {
+        resolvedConsumption.push({ itemId: ing.altItemId, amount: ing.altAmount });
+      } else {
+        return false;
+      }
+    }
+
+    let nextItems = state.items.map((it) => ({ ...it }));
+    const removedUids = new Set<string>();
+
+    for (const ing of resolvedConsumption) {
+      let left = ing.amount;
+      const updated: InventoryItem[] = [];
+      for (const it of nextItems) {
+        if (it.itemId === ing.itemId && left > 0) {
+          if (it.quantity > left) {
+            updated.push({ ...it, quantity: it.quantity - left });
+            left = 0;
+          } else {
+            left -= it.quantity;
+            removedUids.add(it.uid);
+          }
+        } else {
+          updated.push(it);
+        }
+      }
+      nextItems = updated;
+    }
+
+    const nextHotbar = state.hotbar.map((entry) =>
+      entry && removedUids.has(entry) ? null : entry
+    );
+
+    const outDef = ITEMS[recipe.outputItemId];
+    if (outDef.stackable) {
+      const existing = nextItems.find((it) => it.itemId === recipe.outputItemId);
+      let itemUid: string;
+      if (existing) {
+        existing.quantity += recipe.outputQuantity;
+        itemUid = existing.uid;
+      } else {
+        itemUid = nextItemUid(recipe.outputItemId);
+        nextItems.push({
+          uid: itemUid,
+          itemId: recipe.outputItemId,
+          quantity: recipe.outputQuantity,
+        });
+      }
+      if (isEquippableOnHotbar(recipe.outputItemId) && !nextHotbar.includes(itemUid)) {
+        const freeSlot = nextHotbar.findIndex((s) => s === null);
+        if (freeSlot !== -1) {
+          nextHotbar[freeSlot] = itemUid;
+        }
+      }
+    } else {
+      for (let i = 0; i < recipe.outputQuantity; i++) {
+        const uid = nextItemUid(recipe.outputItemId);
+        nextItems.push({
+          uid,
+          itemId: recipe.outputItemId,
+          quantity: 1,
+          durability: outDef.maxDurability,
+          maxDurability: outDef.maxDurability,
+        });
+        if (isEquippableOnHotbar(recipe.outputItemId) || outDef.isWaterContainer) {
+          const freeSlot = nextHotbar.findIndex((s) => s === null);
+          if (freeSlot !== -1) {
+            nextHotbar[freeSlot] = uid;
+          }
+        }
+      }
+    }
+
+    const craftXp = Math.max(
+      1,
+      Math.round(recipe.xpReward * state.settings.multipliers.xpMultiplier)
+    );
+    const prog = applyXpGain(
+      state.level,
+      state.xp,
+      state.statPoints,
+      state.engramPoints,
+      craftXp
+    );
+
+    const qtyText = recipe.outputQuantity > 1 ? ` x${recipe.outputQuantity}` : '';
+    const craftToast = makeToast(
+      `Chế tạo thành công: ${outDef.name}${qtyText} (+${craftXp} XP)`
+    );
+
+    set({
+      items: nextItems,
+      hotbar: nextHotbar,
+      level: prog.level,
+      xp: prog.xp,
+      nextLevelXp: prog.nextLevelXp,
+      statPoints: prog.statPoints,
+      engramPoints: prog.engramPoints,
+      toasts: [...state.toasts, craftToast, ...prog.levelUpToasts].slice(-6),
+    });
+
+    return true;
+  },
+
+  pushNotice: (text, variant = 'default') =>
+    set((state) => ({
+      toasts: [...state.toasts, makeToast(text, variant)].slice(-6),
+    })),
+
+  eatBerry: () => {
+    const state = get();
+    const berryItem = state.items.find((it) => it.itemId === 'berry');
+    if (!berryItem) return false;
+    return get().useItemByUid(berryItem.uid);
+  },
+
+  drinkWater: () => {
+    const state = get();
+    if (state.isDead || !state.isNearWater) return false;
+
+    let refilledCount = 0;
+    const nextItems = state.items.map((it) => {
+      const def = ITEMS[it.itemId];
+      if (def.isWaterContainer && def.maxDurability && (it.durability ?? 0) < def.maxDurability) {
+        refilledCount += 1;
+        return { ...it, durability: def.maxDurability };
+      }
+      return it;
+    });
+
+    const msg =
+      refilledCount > 0
+        ? 'Đã uống nước (+35 Nước) & nạp đầy bình nước!'
+        : 'Đã uống nước (+35 Nước uống)';
+
+    set({
+      items: nextItems,
+      stats: {
+        ...state.stats,
+        water: Math.min(state.stats.maxWater, state.stats.water + 35),
+      },
+      toasts: [...state.toasts, makeToast(msg)].slice(-6),
+    });
+    return true;
+  },
+
+  pruneToasts: (now) =>
+    set((state) => {
+      if (state.toasts.length === 0) return state;
+      const filtered = state.toasts.filter((t) => now - t.createdAt < 3400);
+      if (filtered.length === state.toasts.length) return state;
+      return { toasts: filtered };
+    }),
+
+  respawn: (mode = 'bed') =>
+    set((state) => ({
+      stats: {
+        ...state.stats,
+        hp: state.stats.maxHp,
+        stamina: state.stats.maxStamina,
+        food: state.stats.maxFood,
+        water: state.stats.maxWater,
+      },
+      isDead: false,
+      isSprinting: false,
+      isSpyglassZoomed: false,
+      isInventoryOpen: false,
+      isSettingsOpen: false,
+      isWorldMapOpen: false,
+      activeDinoModalId: null,
+      activeDinoSnapshot: null,
+      activeStationId: null,
+      activeStationSnapshot: null,
+      ridingDinoId: null,
+      riddenDino: null,
+      targetHint: null,
+      targetDino: null,
+      interactableDino: null,
+      interactableBuilding: null,
+      respawnMode: mode,
+      respawnNonce: state.respawnNonce + 1,
+    })),
+}));
+
+const isDevMode = Boolean(
+  (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
+);
+if (isDevMode && typeof window !== 'undefined') {
+  (window as unknown as { __arkStore?: typeof useGameStore }).__arkStore = useGameStore;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('qa') === 'phase39') {
+    const st = useGameStore.getState();
+    st.gainXp(120);
+    st.addResources({ flak_chest: 1, flak_legs: 1, spyglass: 1, cryopod: 1 }, 0);
+  }
+}

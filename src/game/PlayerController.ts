@@ -1,0 +1,1664 @@
+import * as THREE from 'three';
+import { DINO_SPECIES } from '../data/dinos';
+import { isBuildingItem, isPureTrapItem, ITEMS, isToolOrWeapon } from '../data/items';
+import { countItemInList, useGameStore } from '../store/gameStore';
+import {
+  BowAmmoKey,
+  BuildingItemKey,
+  RifleAmmoKey,
+  ToolItemKey,
+  TrapItemKey,
+} from '../types/game';
+import { BuildingManager } from './BuildingManager';
+import { DinoEntity, DinoManager } from './DinoManager';
+import { buildDinoMesh, buildGlbDinoModel } from './DinoMeshFactory';
+import { glbModelCache } from './GLBModelCache';
+import { InputManager } from './InputManager';
+import { buildPlayerAvatar } from './ModelBuilder';
+import { ProjectileManager } from './ProjectileManager';
+import { getProceduralTextures } from './TextureGenerator';
+import { createToolMesh, disposeObjectGroup, ToolMeshRig } from './ToolMeshFactory';
+import { TrapManager } from './TrapManager';
+import { World } from './World';
+
+const PLAYER_RADIUS = 0.45;
+const EYE_HEIGHT = 1.68;
+const WALK_SPEED = 6.4;
+const SPRINT_SPEED = 10.6;
+const GRAVITY = 24;
+const JUMP_SPEED = 8.9;
+const ATTACK_COOLDOWN = 0.42;
+const SWING_DURATION = 0.3;
+
+interface SprintDustPuff {
+  mesh: THREE.Mesh;
+  velocity: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
+export class PlayerController {
+  public readonly avatar: THREE.Group;
+  public readonly fpsRig = new THREE.Group();
+  public readonly dustGroup = new THREE.Group();
+  public readonly torchLight = new THREE.PointLight(0xffa040, 0, 26, 1.35);
+  public readonly position = new THREE.Vector3();
+
+  private sprintDusts: SprintDustPuff[] = [];
+  private dustGeom = new THREE.IcosahedronGeometry(0.16, 1);
+  private dustSpawnAcc = 0;
+  private dustFootSide = 1;
+
+  private velocity = new THREE.Vector3();
+  private yaw = 0; // Hướng nhìn vào trung tâm hòn đảo (-Z) từ bãi cát phía Nam
+  private pitch = -0.08;
+  private isGrounded = true;
+
+  private upperBodyPivot: THREE.Group;
+  private headGroup: THREE.Group;
+  private leftLegPivot: THREE.Group;
+  private rightLegPivot: THREE.Group;
+  private leftArmPivot: THREE.Group;
+  private rightArmPivot: THREE.Group;
+  private rightForearmPivot: THREE.Group;
+  private blobShadow: THREE.Mesh;
+  private fpsArmPivot!: THREE.Group;
+  private shoulderPetMount: THREE.Group;
+  private shoulderPetMesh: THREE.Group | null = null;
+  private mountedShoulderPetId: string | null = null;
+
+  private tpsToolMount: THREE.Group;
+  private fpsToolMount = new THREE.Group();
+  private tpsToolRig: ToolMeshRig | null = null;
+  private fpsToolRig: ToolMeshRig | null = null;
+  private equippedToolId: ToolItemKey | null = null;
+
+  private walkPhase = 0;
+  private elapsed = 0;
+  private attackCooldown = 0;
+  private swingTimer = 0;
+  private isCurrentlyRunning = false;
+  private torchBurnAccumulator = 0;
+  private holdDismantleTimer = 0;
+  private lastRespawnNonce = 0;
+  private lastDinoHudSync = 0;
+
+  private readonly world: World;
+  private readonly dinos: DinoManager;
+  private readonly traps: TrapManager;
+  private readonly buildings: BuildingManager;
+  private readonly input: InputManager;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly projectiles: ProjectileManager;
+
+  private readonly forwardVec = new THREE.Vector3();
+  private readonly rightVec = new THREE.Vector3();
+  private readonly moveVec = new THREE.Vector3();
+  private readonly camLookDir = new THREE.Vector3();
+  private readonly arrowOrigin = new THREE.Vector3();
+  private readonly torchWorldPos = new THREE.Vector3();
+  private readonly seatPos = new THREE.Vector3();
+
+  constructor(
+    world: World,
+    dinos: DinoManager,
+    traps: TrapManager,
+    buildings: BuildingManager,
+    input: InputManager,
+    camera: THREE.PerspectiveCamera,
+    projectiles: ProjectileManager
+  ) {
+    this.world = world;
+    this.dinos = dinos;
+    this.traps = traps;
+    this.buildings = buildings;
+    this.input = input;
+    this.camera = camera;
+    this.projectiles = projectiles;
+
+    const rig = buildPlayerAvatar();
+    this.avatar = rig.avatar;
+    this.upperBodyPivot = rig.upperBodyPivot;
+    this.headGroup = rig.headGroup;
+    this.leftLegPivot = rig.leftLegPivot;
+    this.rightLegPivot = rig.rightLegPivot;
+    this.leftArmPivot = rig.leftArmPivot;
+    this.rightArmPivot = rig.rightArmPivot;
+    this.rightForearmPivot = rig.rightForearmPivot;
+    this.tpsToolMount = rig.tpsToolMount;
+    this.shoulderPetMount = rig.shoulderPetMount;
+    this.blobShadow = rig.blobShadow;
+
+    this.buildFpsArm();
+    this.camera.add(this.fpsRig);
+
+    this.resetToSpawn();
+    this.lastRespawnNonce = useGameStore.getState().respawnNonce;
+  }
+
+  private buildFpsArm(): void {
+    const tex = getProceduralTextures();
+    this.fpsArmPivot = new THREE.Group();
+    this.fpsArmPivot.position.set(0.42, -0.36, -0.56);
+
+    const arm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.078, 0.42, 7),
+      new THREE.MeshStandardMaterial({
+        color: 0xebb88f,
+        roughness: 0.88,
+        metalness: 0.0,
+        flatShading: true,
+      })
+    );
+    arm.rotation.x = Math.PI / 2;
+    arm.position.set(0, 0, -0.02);
+
+    const bracer = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.076, 0.082, 0.16, 7),
+      new THREE.MeshStandardMaterial({
+        color: 0x6e472b,
+        map: tex.leatherDiffuse,
+        bumpMap: tex.leatherBump,
+        bumpScale: 0.12,
+        roughness: 0.92,
+        metalness: 0.0,
+        flatShading: true,
+      })
+    );
+    bracer.rotation.x = Math.PI / 2;
+    bracer.position.set(0, 0, -0.06);
+
+    this.fpsToolMount.position.set(-0.02, 0.02, -0.24);
+    this.fpsToolMount.rotation.set(0.15, Math.PI, 0);
+
+    this.fpsArmPivot.add(arm, bracer, this.fpsToolMount);
+    this.fpsRig.add(this.fpsArmPivot);
+  }
+
+  private syncShoulderPetMesh(): void {
+    const store = useGameStore.getState();
+    const petId = store.shoulderPetId;
+    if (petId === this.mountedShoulderPetId) return;
+
+    if (this.shoulderPetMesh) {
+      this.shoulderPetMount.remove(this.shoulderPetMesh);
+      disposeObjectGroup(this.shoulderPetMesh);
+      this.shoulderPetMesh = null;
+    }
+    this.mountedShoulderPetId = petId;
+
+    if (petId) {
+      const petSpecies = store.shoulderPetSpecies ?? 'cat';
+      const cachedGlb = glbModelCache.cloneModel(petSpecies);
+      const rig = cachedGlb
+        ? buildGlbDinoModel(petSpecies, 'normal', cachedGlb.scene, cachedGlb.animations)
+        : buildDinoMesh(petSpecies, 'normal');
+      rig.blobShadow.visible = false;
+      const petScale = THREE.MathUtils.clamp(0.38 / Math.max(0.35, rig.actualHeight), 0.24, 0.82);
+      rig.group.scale.setScalar(petScale);
+      this.shoulderPetMesh = rig.group;
+      this.shoulderPetMount.add(this.shoulderPetMesh);
+    }
+  }
+
+  private syncEquippedToolMesh(): void {
+    const store = useGameStore.getState();
+    const isRiding = Boolean(store.ridingDinoId);
+    const equipped = isRiding ? null : store.getEquippedItem();
+    const nextToolId: ToolItemKey | null =
+      equipped && isToolOrWeapon(equipped.itemId)
+        ? (equipped.itemId as ToolItemKey)
+        : null;
+
+    if (nextToolId !== this.equippedToolId) {
+      this.clearMountedTools();
+      this.equippedToolId = nextToolId;
+
+      if (nextToolId) {
+        this.tpsToolRig = createToolMesh(nextToolId);
+        this.fpsToolRig = createToolMesh(nextToolId);
+
+        if (nextToolId === 'bow') {
+          this.tpsToolMount.rotation.set(0, 0, 0);
+          this.tpsToolMount.position.set(-0.02, -0.25, 0.14);
+          this.fpsToolMount.rotation.set(0, Math.PI, 0);
+          this.fpsToolMount.position.set(-0.08, 0.12, -0.26);
+        } else if (
+          nextToolId === 'crossbow' ||
+          nextToolId === 'longneck_rifle' ||
+          nextToolId === 'shotgun' ||
+          nextToolId === 'assault_rifle' ||
+          nextToolId === 'tek_rifle'
+        ) {
+          this.tpsToolMount.rotation.set(0, 0, 0);
+          this.tpsToolMount.position.set(-0.02, -0.24, 0.16);
+          this.fpsToolMount.rotation.set(0, Math.PI, 0);
+          this.fpsToolMount.position.set(-0.06, 0.1, -0.24);
+        } else if (nextToolId === 'spyglass') {
+          this.tpsToolMount.rotation.set(0, 0, 0);
+          this.tpsToolMount.position.set(-0.02, -0.22, 0.16);
+          this.fpsToolMount.rotation.set(0, Math.PI, 0);
+          this.fpsToolMount.position.set(-0.06, 0.12, -0.24);
+        } else if (nextToolId === 'cryopod' || nextToolId === 'cryopod_filled') {
+          this.tpsToolMount.rotation.set(0.15, 0, 0);
+          this.tpsToolMount.position.set(-0.02, -0.24, 0.12);
+          this.fpsToolMount.rotation.set(0, Math.PI, 0);
+          this.fpsToolMount.position.set(-0.04, 0.04, -0.24);
+        } else if (nextToolId === 'torch') {
+          this.tpsToolMount.rotation.set(0.28, 0, 0);
+          this.tpsToolMount.position.set(-0.02, -0.27, 0.1);
+          this.fpsToolMount.rotation.set(-0.18, Math.PI, 0);
+          this.fpsToolMount.position.set(-0.02, 0.04, -0.22);
+        } else if (nextToolId === 'spear' || nextToolId === 'pike') {
+          this.tpsToolMount.rotation.set(Math.PI * 0.46, 0, 0);
+          this.tpsToolMount.position.set(-0.02, -0.26, 0.08);
+          this.fpsToolMount.rotation.set(-1.12, Math.PI, 0);
+          this.fpsToolMount.position.set(-0.02, 0.02, -0.22);
+        } else {
+          this.tpsToolMount.rotation.set(Math.PI * 0.42, 0, -0.1);
+          this.tpsToolMount.position.set(-0.02, -0.27, 0.08);
+          this.fpsToolMount.rotation.set(0.18, Math.PI + 0.12, 0);
+          this.fpsToolMount.position.set(-0.02, 0.02, -0.24);
+        }
+
+        const enableShadows = store.settings.quality === 'high';
+        this.tpsToolRig.group.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = enableShadows;
+          }
+        });
+
+        this.tpsToolMount.add(this.tpsToolRig.group);
+        this.fpsToolMount.add(this.fpsToolRig.group);
+      }
+    }
+
+    if (this.equippedToolId === 'bow' || this.equippedToolId === 'crossbow') {
+      const hasArrows =
+        countItemInList(store.items, 'tranq_arrow') > 0 ||
+        countItemInList(store.items, 'stone_arrow') > 0;
+      if (this.tpsToolRig?.nockedArrow) this.tpsToolRig.nockedArrow.visible = hasArrows;
+      if (this.fpsToolRig?.nockedArrow) this.fpsToolRig.nockedArrow.visible = hasArrows;
+    }
+  }
+
+  private clearMountedTools(): void {
+    if (this.tpsToolRig) {
+      this.tpsToolMount.remove(this.tpsToolRig.group);
+      disposeObjectGroup(this.tpsToolRig.group);
+      this.tpsToolRig = null;
+    }
+    if (this.fpsToolRig) {
+      this.fpsToolMount.remove(this.fpsToolRig.group);
+      disposeObjectGroup(this.fpsToolRig.group);
+      this.fpsToolRig = null;
+    }
+  }
+
+  private updateTorchLight(dt: number): void {
+    const store = useGameStore.getState();
+    const isHoldingTorch = this.equippedToolId === 'torch';
+    if (!isHoldingTorch) {
+      this.torchBurnAccumulator = 0;
+      const shoulderLightColor = store.shoulderPetSpecies
+        ? DINO_SPECIES[store.shoulderPetSpecies]?.shoulderLightColor
+        : undefined;
+      if (shoulderLightColor && !store.ridingDinoId) {
+        this.torchLight.color.setHex(shoulderLightColor);
+        this.torchLight.intensity = 2.1 + Math.sin(this.elapsed * 4.2) * 0.2;
+        this.torchLight.position.set(this.position.x, this.position.y + 1.65, this.position.z);
+      } else {
+        this.torchLight.intensity = 0;
+      }
+      return;
+    }
+
+    this.torchLight.color.setHex(0xffa040);
+    const flicker =
+      Math.sin(this.elapsed * 18) * 0.25 +
+      Math.cos(this.elapsed * 29) * 0.18 +
+      Math.sin(this.elapsed * 7) * 0.15;
+
+    this.torchLight.intensity = 3.2 + flicker;
+
+    const scalePulse = 1 + flicker * 0.16;
+    if (this.tpsToolRig?.flameGroup) {
+      this.tpsToolRig.flameGroup.scale.set(scalePulse, 1 + flicker * 0.25, scalePulse);
+    }
+    if (this.fpsToolRig?.flameGroup) {
+      this.fpsToolRig.flameGroup.scale.set(scalePulse, 1 + flicker * 0.25, scalePulse);
+    }
+
+    const cameraMode = useGameStore.getState().cameraMode;
+    const activeFlame =
+      cameraMode === 'first' ? this.fpsToolRig?.flameGroup : this.tpsToolRig?.flameGroup;
+    if (activeFlame) {
+      activeFlame.getWorldPosition(this.torchWorldPos);
+      this.torchLight.position.copy(this.torchWorldPos);
+    } else {
+      this.torchLight.position.set(this.position.x, this.position.y + 1.6, this.position.z);
+    }
+
+    if (
+      !store.isInventoryOpen &&
+      !store.isSettingsOpen &&
+      !store.activeDinoModalId &&
+      !store.activeStationId &&
+      !store.isDead
+    ) {
+      this.torchBurnAccumulator += dt;
+      if (this.torchBurnAccumulator >= 5) {
+        this.torchBurnAccumulator -= 5;
+        store.damageEquippedTool(1);
+      }
+    }
+  }
+
+  public dismountCurrentDino(): void {
+    const store = useGameStore.getState();
+    if (!store.ridingDinoId) return;
+
+    const dino = this.dinos.getDinoById(store.ridingDinoId);
+    if (dino) {
+      this.dinos.stopRiding(dino.id);
+
+      const sideX = Math.cos(dino.yaw) * (dino.colliderRadius + 1.35);
+      const sideZ = -Math.sin(dino.yaw) * (dino.colliderRadius + 1.35);
+      const dropX = dino.position.x + sideX;
+      const dropZ = dino.position.z + sideZ;
+      const groundY = this.world.getTerrainHeight(dropX, dropZ);
+      this.position.set(dropX, Math.max(groundY, this.world.waterLevel - 0.5), dropZ);
+      this.velocity.set(0, 0, 0);
+      this.isGrounded = true;
+    }
+
+    store.setRidingDino(null, null);
+    store.pushNotice('Đã xuống thú cưỡi an toàn');
+  }
+
+  public getYaw(): number {
+    return this.yaw;
+  }
+
+  public getPitch(): number {
+    return this.pitch;
+  }
+
+  public setTransform(
+    pos: { x: number; y: number; z: number },
+    yaw: number,
+    pitch: number
+  ): void {
+    const terrainY = this.world.getTerrainHeight(pos.x, pos.z);
+    const supportY = this.buildings.getSupportFloorY(pos.x, pos.z, pos.y + 0.5);
+    const minY = Math.max(terrainY, supportY ?? -999, this.world.waterLevel - 0.65);
+    this.position.set(pos.x, Math.max(pos.y, minY), pos.z);
+    this.yaw = Number.isFinite(yaw) ? yaw : 0;
+    this.pitch = THREE.MathUtils.clamp(Number.isFinite(pitch) ? pitch : -0.08, -Math.PI * 0.44, Math.PI * 0.42);
+    this.velocity.set(0, 0, 0);
+    this.isGrounded = true;
+    this.lastRespawnNonce = useGameStore.getState().respawnNonce;
+    this.syncAvatarAndCamera();
+  }
+
+  public isHoldingTorch(): boolean {
+    return this.equippedToolId === 'torch';
+  }
+
+  public getIsRunning(): boolean {
+    return this.isCurrentlyRunning;
+  }
+
+  public getIsAttacking(): boolean {
+    return this.swingTimer > 0;
+  }
+
+  public getHeldToolId(): ToolItemKey | null {
+    return this.equippedToolId;
+  }
+
+  public resetToSpawn(forceBeach = false): void {
+    const store = useGameStore.getState();
+    const useBed = !forceBeach && store.respawnMode === 'bed' && Boolean(store.respawnPoint);
+    if (useBed && store.respawnPoint) {
+      const rp = store.respawnPoint;
+      const supportY = this.buildings.getSupportFloorY(rp.x, rp.z, rp.y + 0.6);
+      const baseFloor = Math.max(
+        rp.y,
+        supportY ?? -999,
+        this.world.getTerrainHeight(rp.x, rp.z)
+      );
+      this.position.set(rp.x, baseFloor, rp.z);
+      if (rp.kind === 'sleeping_bag') {
+        this.buildings.removeBuildingById(rp.trapId);
+        this.traps.removeTrapById(rp.trapId);
+        store.pushNotice('Đã hồi sinh tại Túi ngủ (Túi ngủ đã được sử dụng hết)!', 'levelup');
+      } else {
+        store.pushNotice('Đã hồi sinh tại Giường gỗ cố định!', 'levelup');
+      }
+    } else {
+      const safe = this.world.getSafeSpawnPoint();
+      this.position.copy(safe);
+    }
+    this.velocity.set(0, 0, 0);
+    this.yaw = 0;
+    this.pitch = -0.08;
+    this.isGrounded = true;
+    this.attackCooldown = 0;
+    this.swingTimer = 0;
+    this.camera.fov = 68;
+    this.camera.updateProjectionMatrix();
+    this.syncAvatarAndCamera();
+  }
+
+  public update(dt: number): void {
+    this.elapsed += dt;
+    const store = useGameStore.getState();
+
+    if (store.respawnNonce !== this.lastRespawnNonce) {
+      this.lastRespawnNonce = store.respawnNonce;
+      this.resetToSpawn();
+      this.input.reset();
+    }
+
+    this.syncEquippedToolMesh();
+    this.syncShoulderPetMesh();
+
+    if (store.isDead) {
+      this.traps.clearGhost();
+      this.buildings.clearGhost();
+      this.updateSprintDust(dt, false);
+      this.syncAvatarAndCamera();
+      this.updateTorchLight(dt);
+      return;
+    }
+
+    if (
+      store.isInventoryOpen ||
+      store.isWorldMapOpen ||
+      store.isSettingsOpen ||
+      store.isLobbyOpen ||
+      store.isChatOpen ||
+      store.activeDinoModalId ||
+      store.activeStationId
+    ) {
+      this.isCurrentlyRunning = false;
+      this.traps.clearGhost();
+      this.buildings.clearGhost();
+      this.input.consumeLookDelta();
+      this.input.consumeAttack();
+      this.input.consumeJump();
+      this.input.consumeDrink();
+      this.input.consumeCarry();
+      this.input.consumeSkill();
+      this.input.consumeRotateBuild();
+      this.syncAvatarAndCamera();
+      this.updateTorchLight(dt);
+      return;
+    }
+
+    // Luồng điều khiển khi đang cưỡi (Cạn / Bơi / Bay 3D)
+    if (store.ridingDinoId) {
+      this.traps.clearGhost();
+      this.buildings.clearGhost();
+      this.updateSprintDust(dt, false);
+      const mount = this.dinos.getDinoById(store.ridingDinoId);
+      if (mount && mount.aiState === 'ridden' && mount.hp > 0) {
+        this.updateRiding(dt, mount);
+        return;
+      } else {
+        this.dismountCurrentDino();
+      }
+    }
+
+    // Ống nhòm: tự tắt zoom nếu đổi sang vật phẩm khác; mượt mà phóng to FOV 68 -> 22
+    if (this.equippedToolId !== 'spyglass' && store.isSpyglassZoomed) {
+      store.setSpyglassZoomed(false);
+    }
+    const isZoomed = this.equippedToolId === 'spyglass' && store.isSpyglassZoomed;
+    const targetFov = isZoomed ? 22 : 68;
+    if (Math.abs(this.camera.fov - targetFov) > 0.08) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // 1. Xoay camera (giảm độ nhạy khi đang soi Ống nhòm để ngắm ổn định)
+    const look = this.input.consumeLookDelta();
+    const lookSensitivity = isZoomed ? 0.00095 : 0.0026;
+    this.yaw -= look.dx * lookSensitivity;
+    this.pitch = Math.max(
+      -Math.PI * 0.44,
+      Math.min(Math.PI * 0.42, this.pitch - look.dy * lookSensitivity)
+    );
+
+    // 2. Di chuyển đi bộ (áp dụng tốc độ Giáp Tek +30% & giảm mạnh nếu quá tải!)
+    const currentWeight = store.getPlayerWeight();
+    const isEncumbered = currentWeight > store.stats.maxWeight;
+    const armorSpeedMult = 1 + store.getArmorSummary().speedBonus;
+
+    const moveInput = this.input.getMoveVector();
+    const isMoving = Math.hypot(moveInput.x, moveInput.y) > 0.06;
+
+    const wantsSprint =
+      !isEncumbered && this.input.isSprinting() && isMoving && store.stats.stamina > 1.5;
+    this.isCurrentlyRunning = wantsSprint;
+    if (!wantsSprint && store.isSprinting && (store.stats.stamina <= 1.5 || isEncumbered)) {
+      this.input.setMobileSprint(false);
+    }
+
+    const inShallowWater = this.position.y < this.world.waterLevel - 0.15;
+    let speed = (wantsSprint ? SPRINT_SPEED : WALK_SPEED) * armorSpeedMult;
+    if (inShallowWater) speed *= 0.72;
+    if (isEncumbered) speed *= 0.28;
+
+    this.forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    this.rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
+
+    this.moveVec
+      .set(0, 0, 0)
+      .addScaledVector(this.forwardVec, moveInput.y)
+      .addScaledVector(this.rightVec, moveInput.x);
+
+    if (this.moveVec.lengthSq() > 1) {
+      this.moveVec.normalize();
+    }
+
+    this.position.x += this.moveVec.x * speed * dt;
+    this.position.z += this.moveVec.z * speed * dt;
+
+    // 3. Nhảy & trọng lực
+    let jumpStaminaCost = 0;
+    if (
+      !isEncumbered &&
+      this.input.consumeJump() &&
+      this.isGrounded &&
+      store.stats.stamina >= 12
+    ) {
+      this.velocity.y = JUMP_SPEED;
+      this.isGrounded = false;
+      jumpStaminaCost = 14;
+    } else {
+      this.input.consumeJump();
+    }
+
+    this.velocity.y -= GRAVITY * dt;
+    // Sinomacrops trên vai đóng vai trò cánh lượn mini khi giữ Space trên không
+    if (
+      store.shoulderPetSpecies === 'sinomacrops' &&
+      !this.isGrounded &&
+      this.input.isAscending() &&
+      this.velocity.y < -2.2
+    ) {
+      this.velocity.y = -2.2;
+    }
+    this.position.y += this.velocity.y * dt;
+
+    this.world.resolveCollisions(this.position, PLAYER_RADIUS);
+    this.traps.resolvePlayerCollisions(this.position, 0.42);
+    this.buildings.resolveEntityCollisions(this.position, PLAYER_RADIUS, 'small');
+
+    const terrainY = this.world.getTerrainHeight(this.position.x, this.position.z);
+    const supportY = this.buildings.getSupportFloorY(
+      this.position.x,
+      this.position.z,
+      this.position.y
+    );
+    const floorY = Math.max(terrainY, supportY ?? -999, this.world.waterLevel - 0.65);
+
+    if (this.position.y <= floorY) {
+      this.position.y = floorY;
+      this.velocity.y = 0;
+      this.isGrounded = true;
+    } else {
+      this.isGrounded = false;
+    }
+
+    const nearWater = terrainY <= this.world.waterLevel + 1.25;
+    store.setNearWater(nearWater);
+
+    // 4. Hoạt ảnh, bóng xem trước Công trình (Snap-Grid) / Bẫy & đồng bộ camera
+    const equippedHotbarItem = store.getEquippedItem();
+    const activeBuildingKind: BuildingItemKey | null =
+      equippedHotbarItem && isBuildingItem(equippedHotbarItem.itemId)
+        ? (equippedHotbarItem.itemId as BuildingItemKey)
+        : null;
+    const activeTrapKind: TrapItemKey | null =
+      equippedHotbarItem && isPureTrapItem(equippedHotbarItem.itemId)
+        ? (equippedHotbarItem.itemId as TrapItemKey)
+        : null;
+
+    if (this.input.consumeRotateBuild() && activeBuildingKind) {
+      this.buildings.rotateGhost90();
+    }
+    this.buildings.updateGhostPreview(activeBuildingKind, this.position, this.yaw);
+    this.traps.updateGhostPreview(activeTrapKind, this.position, this.yaw);
+
+    this.animateLimbs(dt, isMoving, wantsSprint);
+    this.updateSprintDust(dt, wantsSprint && isMoving && this.isGrounded && !inShallowWater);
+    this.syncAvatarAndCamera();
+    this.updateTorchLight(dt);
+
+    // 5. Dò mục tiêu khủng long, công trình, bẫy gần nhất & tài nguyên
+    const toolDef = this.equippedToolId ? ITEMS[this.equippedToolId] : null;
+    const reach = toolDef?.reach ?? 4.6;
+
+    this.camera.getWorldDirection(this.camLookDir);
+
+    const dinoScanRange = isZoomed ? 80 : 16;
+    const aimedDino = this.dinos.findTargetDino(
+      this.camera.position,
+      this.camLookDir,
+      dinoScanRange
+    );
+    const interactDino = this.dinos.findInteractableDino(this.position, aimedDino, 5.2);
+    const nearestPoop = this.dinos.findNearestPoop(this.position, 3.5);
+    const nearestBuilding = this.buildings.findNearestBuilding(this.position, 4.8);
+    const nearestTrap = this.traps.findNearestTrap(this.position, 4.6);
+
+    if (this.elapsed - this.lastDinoHudSync >= 0.08) {
+      this.lastDinoHudSync = this.elapsed;
+      store.setTargetDino(
+        aimedDino ? this.dinos.toSnapshot(aimedDino, this.position) : null
+      );
+      store.setInteractableDino(
+        interactDino ? this.dinos.toSnapshot(interactDino, this.position) : null
+      );
+      store.setInteractablePoop(nearestPoop);
+      store.setInteractableBuilding(nearestBuilding);
+      store.setInteractableTrap(nearestTrap);
+    }
+
+    // Nhấn giữ phím E gần Công trình (Nền/Tường/Cửa) hoặc Bẫy để phá dỡ hoàn 50% nguyên liệu
+    const canHoldDismantleBuilding = Boolean(
+      nearestBuilding && !nearestBuilding.hasStationUI && !interactDino && !nearestPoop
+    );
+    const canHoldDismantleTrap = Boolean(
+      !nearestBuilding && nearestTrap && !interactDino && !nearestPoop
+    );
+    if ((canHoldDismantleBuilding || canHoldDismantleTrap) && this.input.isInteractHeld()) {
+      const deadzone = nearestBuilding?.isDoor ? 0.22 : 0;
+      const requiredHold = 0.7;
+      this.holdDismantleTimer += dt;
+      if (this.holdDismantleTimer > deadzone) {
+        const effective = this.holdDismantleTimer - deadzone;
+        store.setDismantleProgress(Math.min(1, effective / requiredHold));
+        if (effective >= requiredHold) {
+          if (canHoldDismantleBuilding && nearestBuilding) {
+            this.buildings.dismantleBuilding(nearestBuilding.id);
+            store.setInteractableBuilding(null);
+          } else if (nearestTrap) {
+            this.traps.dismantleTrap(nearestTrap.id);
+            store.setInteractableTrap(null);
+          }
+          this.holdDismantleTimer = 0;
+          store.setDismantleProgress(0);
+        }
+      }
+    } else if (this.holdDismantleTimer > 0) {
+      this.holdDismantleTimer = 0;
+      store.setDismantleProgress(0);
+    }
+
+    // Phím E / nút Tương tác: Cryopod -> thú -> Phân -> Công trình (Mở Cửa/Trạm chức năng) -> Bẫy -> Uống nước
+    if (this.input.consumeDrink()) {
+      if (this.equippedToolId === 'cryopod' && interactDino && interactDino.tamed) {
+        this.dinos.captureDinoInCryopod(interactDino.id);
+      } else if (interactDino) {
+        const cfg = DINO_SPECIES[interactDino.species];
+        if (!interactDino.tamed && cfg.tameType === 'passive') {
+          this.dinos.feedPassiveDino(interactDino.id);
+        } else {
+          this.input.exitPointerLock();
+          this.input.reset();
+          store.openDinoModal(
+            interactDino.id,
+            this.dinos.toSnapshot(interactDino, this.position)
+          );
+          return;
+        }
+      } else if (nearestPoop) {
+        this.dinos.collectPoop(nearestPoop.id);
+        store.setInteractablePoop(null);
+      } else if (nearestBuilding?.isDoor) {
+        this.buildings.toggleDoor(nearestBuilding.id);
+      } else if (nearestBuilding?.hasStationUI) {
+        const entity = this.buildings.getBuildingById(nearestBuilding.id);
+        if (entity) {
+          this.input.exitPointerLock();
+          this.input.reset();
+          store.openStationModal(entity.id, this.buildings.toStationSnapshot(entity));
+          return;
+        }
+      } else if (nearestTrap?.canCook) {
+        this.traps.cookAtCampfire(nearestTrap.id);
+      } else if (nearWater) {
+        store.drinkWater();
+      }
+    }
+
+    this.input.consumeCarry();
+    this.input.consumeSkill();
+
+    const targetResource = this.world.findTargetResource(
+      this.camera.position,
+      this.camLookDir,
+      this.position,
+      reach
+    );
+
+    if (targetResource && !aimedDino) {
+      store.setTargetHint({
+        id: targetResource.id,
+        name: targetResource.name,
+        kind: targetResource.kind,
+        hp: targetResource.hp,
+        maxHp: targetResource.maxHp,
+      });
+    } else if (
+      targetResource &&
+      aimedDino &&
+      aimedDino.position.distanceTo(this.position) > reach + 1.5
+    ) {
+      store.setTargetHint({
+        id: targetResource.id,
+        name: targetResource.name,
+        kind: targetResource.kind,
+        hp: targetResource.hp,
+        maxHp: targetResource.maxHp,
+      });
+    } else {
+      store.setTargetHint(null);
+    }
+
+    // 6. Đặt Bẫy/Công trình / Cryopod / Ống nhòm / Ném Bola / Bắn súng / Tấn công / Thu thập
+    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    let attackStaminaCost = 0;
+
+    const autoFireAssault =
+      this.equippedToolId === 'assault_rifle' &&
+      this.input.isPrimaryHeld() &&
+      document.pointerLockElement !== null;
+    const attackTriggered = this.input.consumeAttack() || autoFireAssault;
+
+    if (attackTriggered && this.attackCooldown <= 0) {
+      if (activeBuildingKind) {
+        this.attackCooldown = 0.28;
+        this.buildings.placeActiveBuilding(activeBuildingKind);
+      } else if (activeTrapKind) {
+        this.attackCooldown = 0.35;
+        this.traps.placeActiveTrap(activeTrapKind);
+      } else if (this.equippedToolId === 'spyglass') {
+        this.attackCooldown = 0.25;
+        store.toggleSpyglassZoom();
+      } else if (this.equippedToolId === 'cryopod') {
+        this.attackCooldown = 0.4;
+        if (interactDino && interactDino.tamed) {
+          this.dinos.captureDinoInCryopod(interactDino.id);
+        } else {
+          store.pushNotice('Lại gần sinh vật ĐÃ THUẦN HÓA và bấm [E] để thu vào Cầu Cryopod!', 'default');
+        }
+      } else if (this.equippedToolId === 'cryopod_filled' && equippedHotbarItem?.cryoData) {
+        this.attackCooldown = 0.55;
+        const relX = this.position.x - Math.sin(this.yaw) * 4.6;
+        const relZ = this.position.z - Math.cos(this.yaw) * 4.6;
+        const relGround = this.world.getTerrainHeight(relX, relZ);
+        const relCfg = DINO_SPECIES[equippedHotbarItem.cryoData.species];
+        const relY =
+          relCfg.habitat === 'aquatic'
+            ? Math.min(this.world.waterLevel - 0.8, Math.max(relGround + 0.8, -2.0))
+            : Math.max(relGround, this.world.waterLevel + 0.15);
+        const released = this.dinos.releaseDinoFromCryopod(
+          equippedHotbarItem.cryoData,
+          new THREE.Vector3(relX, relY, relZ),
+          this.yaw + Math.PI
+        );
+        if (released) {
+          store.removeItemByUid(equippedHotbarItem.uid);
+        }
+      } else if (this.equippedToolId === 'bola') {
+        this.attackCooldown = 0.55;
+        this.swingTimer = SWING_DURATION;
+        if (store.consumeItemById('bola', 1)) {
+          attackStaminaCost = 8;
+          this.arrowOrigin
+            .copy(this.camera.position)
+            .addScaledVector(this.camLookDir, 1.15);
+          if (store.cameraMode === 'third') {
+            this.arrowOrigin.set(
+              this.position.x,
+              this.position.y + 1.5,
+              this.position.z
+            );
+            this.arrowOrigin.addScaledVector(this.camLookDir, 0.85);
+          }
+          this.projectiles.fireBola(this.arrowOrigin, this.camLookDir, 27);
+        }
+      } else {
+        this.attackCooldown =
+          this.equippedToolId === 'assault_rifle'
+            ? 0.17
+            : this.equippedToolId === 'tek_rifle'
+            ? 0.28
+            : this.equippedToolId === 'shotgun'
+            ? 0.95
+            : this.equippedToolId === 'longneck_rifle'
+            ? 0.85
+            : this.equippedToolId === 'crossbow'
+            ? 0.7
+            : this.equippedToolId === 'bow'
+            ? 0.55
+            : ATTACK_COOLDOWN;
+        this.swingTimer = this.equippedToolId === 'assault_rifle' ? 0.14 : SWING_DURATION;
+
+        const computeMuzzleOrigin = (offsetForward: number) => {
+          this.arrowOrigin
+            .copy(this.camera.position)
+            .addScaledVector(this.camLookDir, offsetForward);
+          if (store.cameraMode === 'third') {
+            this.arrowOrigin.set(
+              this.position.x,
+              this.position.y + 1.5,
+              this.position.z
+            );
+            this.arrowOrigin.addScaledVector(this.camLookDir, offsetForward * 0.8);
+          }
+        };
+
+        if (this.equippedToolId === 'bow' || this.equippedToolId === 'crossbow') {
+          const isCrossbow = this.equippedToolId === 'crossbow';
+          const ammoToUse = this.resolveArrowToFire();
+          if (ammoToUse && store.consumeItemById(ammoToUse, 1)) {
+            attackStaminaCost = 6;
+            computeMuzzleOrigin(1.15);
+
+            // Cung: Tên độc = 10 HP + 85 Torpor; Nỏ mạnh 1.6x = 16 HP + 136 Torpor & bắn được dưới nước!
+            const isTranq = ammoToUse === 'tranq_arrow';
+            const mult = isCrossbow ? 1.6 : 1.0;
+            const dmg = isTranq
+              ? Math.round((ITEMS.tranq_arrow.damage ?? 10) * mult)
+              : Math.round((ITEMS.stone_arrow.damage ?? 45) * mult * store.stats.meleeMultiplier);
+            const instantTorpor = isTranq ? Math.round((ITEMS.tranq_arrow.torpor ?? 45) * mult) : 0;
+            const dotTorpor = isTranq ? Math.round((ITEMS.tranq_arrow.torporDot ?? 40) * mult) : 0;
+            const dotDur = isTranq ? ITEMS.tranq_arrow.torporDotDuration ?? 4 : 0;
+
+            this.projectiles.fireArrow(
+              this.arrowOrigin,
+              this.camLookDir,
+              isCrossbow ? 52 : 38,
+              dmg,
+              instantTorpor,
+              isTranq,
+              dotTorpor,
+              dotDur,
+              isCrossbow,
+              this.equippedToolId
+            );
+            store.damageEquippedTool(1);
+          } else {
+            store.pushNotice('Hết Mũi tên! Mở Túi đồ để chế Mũi tên đá hoặc Mũi tên tẩm độc.', 'warning');
+          }
+        } else if (this.equippedToolId === 'longneck_rifle') {
+          const rifleAmmo = this.resolveRifleAmmoToFire();
+          if (rifleAmmo && store.consumeItemById(rifleAmmo, 1)) {
+            attackStaminaCost = 5;
+            computeMuzzleOrigin(1.25);
+
+            const ammoDef = ITEMS[rifleAmmo];
+            const isShocking = rifleAmmo === 'shocking_tranq_dart';
+            const isDart = rifleAmmo === 'tranq_dart';
+            const dmg =
+              isShocking || isDart
+                ? ammoDef.damage ?? 8
+                : Math.round((ammoDef.damage ?? 45) * store.stats.meleeMultiplier);
+            const instantTorpor = isShocking || isDart ? ammoDef.torpor ?? 120 : 0;
+            const dotTorpor = isShocking || isDart ? ammoDef.torporDot ?? 100 : 0;
+            const dotDur = isShocking || isDart ? ammoDef.torporDotDuration ?? 5 : 0;
+
+            this.projectiles.fireRifleShot(
+              this.arrowOrigin,
+              this.camLookDir,
+              96,
+              dmg,
+              instantTorpor,
+              dotTorpor,
+              dotDur,
+              isShocking ? 'shocking_dart' : isDart ? 'dart' : 'bullet',
+              'longneck_rifle'
+            );
+            store.damageEquippedTool(1);
+          } else {
+            store.pushNotice('Hết Đạn súng trường! Mở Túi đồ chế Đạn súng / Đạn độc / Đạn siêu mê.', 'warning');
+          }
+        } else if (this.equippedToolId === 'shotgun') {
+          if (store.consumeItemById('shotgun_ammo', 1)) {
+            attackStaminaCost = 7;
+            computeMuzzleOrigin(1.15);
+            const pelletDmg = Math.round((ITEMS.shotgun_ammo.damage ?? 28) * store.stats.meleeMultiplier);
+            for (let p = 0; p < 5; p++) {
+              const spreadDir = this.camLookDir.clone();
+              spreadDir.x += (Math.random() - 0.5) * 0.12;
+              spreadDir.y += (Math.random() - 0.5) * 0.1;
+              spreadDir.z += (Math.random() - 0.5) * 0.12;
+              spreadDir.normalize();
+              this.projectiles.fireRifleShot(
+                this.arrowOrigin,
+                spreadDir,
+                74,
+                pelletDmg,
+                0,
+                0,
+                0,
+                'bullet',
+                'shotgun'
+              );
+            }
+            store.damageEquippedTool(1);
+          } else {
+            store.pushNotice('Hết Đạn ghém Shotgun! Mở Túi đồ để chế tạo thêm.', 'warning');
+          }
+        } else if (this.equippedToolId === 'assault_rifle') {
+          if (store.consumeItemById('rifle_ammo', 1)) {
+            attackStaminaCost = 2;
+            computeMuzzleOrigin(1.2);
+            const bulletDmg = Math.round((ITEMS.assault_rifle.damage ?? 34) * store.stats.meleeMultiplier);
+            this.projectiles.fireRifleShot(
+              this.arrowOrigin,
+              this.camLookDir,
+              96,
+              bulletDmg,
+              0,
+              0,
+              0,
+              'bullet',
+              'assault_rifle'
+            );
+            store.damageEquippedTool(1);
+          } else {
+            store.pushNotice('Hết Đạn súng trường cho Súng trường tấn công!', 'warning');
+          }
+        } else if (this.equippedToolId === 'tek_rifle') {
+          attackStaminaCost = 3;
+          computeMuzzleOrigin(1.25);
+          const plasmaDmg = Math.round((ITEMS.tek_rifle.damage ?? 140) * store.stats.meleeMultiplier);
+          this.projectiles.fireRifleShot(
+            this.arrowOrigin,
+            this.camLookDir,
+            108,
+            plasmaDmg,
+            0,
+            0,
+            0,
+            'plasma',
+            'tek_rifle',
+            2.8
+          );
+          store.damageEquippedTool(1);
+        } else {
+          attackStaminaCost = 4;
+
+          const meleeDino =
+            aimedDino &&
+            aimedDino.position.distanceTo(this.position) <=
+              reach + DINO_SPECIES[aimedDino.species].radius + 0.65
+              ? aimedDino
+              : null;
+
+          if (meleeDino) {
+            // Quy tắc Phase 3.8: Tay không = 3 HP & +15 Torpor; Mọi vũ khí cận chiến thường = 0 Torpor!
+            const isBareFist = !this.equippedToolId;
+            const totalDamage = isBareFist
+              ? 3
+              : Math.round((toolDef?.damage ?? 20) * store.stats.meleeMultiplier);
+            const baseTorpor = isBareFist ? 15 : 0;
+
+            const didHit = this.dinos.damageDino(
+              meleeDino.id,
+              totalDamage,
+              baseTorpor,
+              this.equippedToolId,
+              store.stats.meleeMultiplier
+            );
+            if (didHit && this.equippedToolId) {
+              store.damageEquippedTool(1);
+            }
+            const refreshed = this.dinos.getDinoById(meleeDino.id);
+            store.setTargetDino(
+              refreshed ? this.dinos.toSnapshot(refreshed, this.position) : null
+            );
+          } else if (targetResource) {
+            const baseDmg = toolDef?.damage ?? 22;
+            const totalDamage = Math.round(baseDmg * store.stats.meleeMultiplier);
+            const gains = this.world.hitResource(
+              targetResource,
+              totalDamage,
+              this.equippedToolId,
+              store.stats.meleeMultiplier
+            );
+            store.addResources(gains, 5);
+
+            if (this.equippedToolId) {
+              store.damageEquippedTool(1);
+            }
+
+            if (targetResource.depleted) {
+              store.setTargetHint(null);
+            } else {
+              store.setTargetHint({
+                id: targetResource.id,
+                name: targetResource.name,
+                kind: targetResource.kind,
+                hp: targetResource.hp,
+                maxHp: targetResource.maxHp,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    this.tickPlayerSurvival(dt, wantsSprint, isMoving, jumpStaminaCost, attackStaminaCost);
+  }
+
+  private updateRiding(dt: number, mount: DinoEntity): void {
+    const store = useGameStore.getState();
+    const cfg = DINO_SPECIES[mount.species];
+
+    // Bấm E / Xuống thú để xuống an toàn (nếu đang bay thấp/đất hoặc đang bơi)
+    if (this.input.consumeDrink()) {
+      this.dismountCurrentDino();
+      return;
+    }
+
+    // Phím C / nút Cắp thú cho Argentavis, Quetzal, Rhyniognatha
+    if (this.input.consumeCarry() && cfg.canCarry) {
+      this.dinos.toggleCarryDino(mount.id);
+    }
+
+    // Phím F / nút Kỹ năng đặc biệt cho Rồng Dragontopia, Wyvern, Thú bay & Thú chiến đấu
+    if (this.input.consumeSkill()) {
+      this.camera.getWorldDirection(this.camLookDir);
+      this.dinos.performMountSkill(mount.id, this.camLookDir, this.projectiles);
+    }
+
+    // Kiểm tra quá tải của thú cưỡi (tính cả túi thú + đồ người chơi với giảm trọng lượng chuyên dụng!)
+    const dinoOwnWeight = this.dinos.getDinoWeight(mount);
+    const playerEffectiveWeight = store.getPlayerWeight();
+    const mountEncumbered = dinoOwnWeight + playerEffectiveWeight > mount.maxWeight;
+
+    // Xoay camera
+    const look = this.input.consumeLookDelta();
+    const lookSensitivity = 0.0026;
+    this.yaw -= look.dx * lookSensitivity;
+    this.pitch = Math.max(
+      -Math.PI * 0.38,
+      Math.min(Math.PI * 0.32, this.pitch - look.dy * lookSensitivity)
+    );
+
+    const moveInput = this.input.getMoveVector();
+    const isMoving = Math.hypot(moveInput.x, moveInput.y) > 0.06;
+    const wantsSprint =
+      !mountEncumbered && this.input.isSprinting() && isMoving && mount.stamina > 2;
+    if (!wantsSprint && store.isSprinting && (mount.stamina <= 2 || mountEncumbered)) {
+      this.input.setMobileSprint(false);
+    }
+
+    // Cập nhật Buff Nước cho Spinosaurus khi đang cưỡi
+    if (mount.species === 'spinosaurus') {
+      if (mount.waterBuffTimer > 0) {
+        mount.waterBuffTimer = Math.max(0, mount.waterBuffTimer - dt);
+      }
+      if (mount.position.y <= this.world.waterLevel + 0.55) {
+        mount.waterBuffTimer = 15;
+      }
+    }
+
+    const spinoSpeedMult =
+      mount.species === 'spinosaurus' && mount.waterBuffTimer > 0 ? 1.25 : 1.0;
+    const rallySpeedMult = mount.rallyBuffTimer > 0 ? 1.25 : 1.0;
+    const totalSpeedMult = spinoSpeedMult * rallySpeedMult;
+
+    this.forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    this.rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
+
+    this.moveVec
+      .set(0, 0, 0)
+      .addScaledVector(this.forwardVec, moveInput.y)
+      .addScaledVector(this.rightVec, moveInput.x);
+    if (this.moveVec.lengthSq() > 1) this.moveVec.normalize();
+
+    const ascending = this.input.isAscending();
+    const descending = this.input.isDescending();
+    const jumpPressed = this.input.consumeJump();
+
+    let actualMoveSpeed = 0;
+
+    if (cfg.canFly) {
+      // === CƠ CHẾ BAY 3D (Pteranodon & Argentavis) ===
+      if ((ascending || jumpPressed) && !mountEncumbered && mount.stamina > 4) {
+        mount.isFlying = true;
+      }
+
+      if (mount.isFlying) {
+        const flyBase = cfg.flySpeed ?? 16;
+        let speed =
+          (wantsSprint ? flyBase * 1.45 : flyBase) *
+          rallySpeedMult *
+          (mountEncumbered ? 0.35 : 1);
+
+        if (isMoving) {
+          mount.position.x += this.moveVec.x * speed * dt;
+          mount.position.z += this.moveVec.z * speed * dt;
+          // Giữ trong biên bản đồ 1200x1200 khi bay
+          const dist = Math.hypot(mount.position.x, mount.position.z);
+          if (dist > 540) {
+            mount.position.x *= 540 / dist;
+            mount.position.z *= 540 / dist;
+          }
+          actualMoveSpeed = speed;
+
+          const targetYaw = Math.atan2(this.moveVec.x, this.moveVec.z);
+          let diff = ((targetYaw - mount.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (diff < -Math.PI) diff += Math.PI * 2;
+          mount.yaw += diff * Math.min(1, dt * 7.5);
+        }
+
+        const vertSpeed = 12.5;
+        if (ascending && mount.stamina > 2 && !mountEncumbered) {
+          mount.position.y = Math.min(82, mount.position.y + vertSpeed * dt);
+        } else if (descending) {
+          mount.position.y -= vertSpeed * 1.15 * dt;
+        } else if (mount.stamina <= 1) {
+          mount.position.y -= 5.5 * dt;
+        }
+
+        const groundY = this.world.getTerrainHeight(mount.position.x, mount.position.z);
+        const minSurface = Math.max(groundY, this.world.waterLevel + 0.35);
+        if (mount.position.y <= minSurface) {
+          mount.position.y = minSurface;
+          mount.isFlying = false;
+          mount.isGrounded = true;
+        } else {
+          mount.isGrounded = false;
+        }
+
+        // Tiêu hao Stamina nhẹ khi bay, nhiều hơn khi tăng tốc
+        const drain = wantsSprint ? 15 : ascending ? 9 : 4.2;
+        mount.stamina = Math.max(0, mount.stamina - drain * dt);
+      } else {
+        // Đi bộ trên mặt đất khi đã hạ cánh
+        const speed = (wantsSprint ? cfg.runSpeed : cfg.walkSpeed * 1.25) * (mountEncumbered ? 0.3 : 1);
+        if (isMoving) {
+          const nextX = mount.position.x + this.moveVec.x * speed * dt;
+          const nextZ = mount.position.z + this.moveVec.z * speed * dt;
+          if (this.world.getTerrainHeight(nextX, nextZ) > 0.1) {
+            mount.position.x = nextX;
+            mount.position.z = nextZ;
+            this.world.resolveCollisions(mount.position, mount.colliderRadius);
+            this.buildings.resolveEntityCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
+            actualMoveSpeed = speed;
+          }
+          const targetYaw = Math.atan2(this.moveVec.x, this.moveVec.z);
+          let diff = ((targetYaw - mount.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (diff < -Math.PI) diff += Math.PI * 2;
+          mount.yaw += diff * Math.min(1, dt * 8);
+        }
+        const groundY = this.world.getTerrainHeight(mount.position.x, mount.position.z);
+        mount.position.y = Math.max(groundY, this.world.waterLevel + 0.1);
+        mount.stamina = Math.min(mount.maxStamina, mount.stamina + 22 * dt);
+      }
+    } else if (cfg.habitat === 'aquatic') {
+      // === CƠ CHẾ BƠI / LẶN ĐẠI DƯƠNG (Megalodon) ===
+      const swimBase = cfg.swimSpeed ?? 15;
+      const speed = (wantsSprint ? swimBase * 1.35 : swimBase * 0.85) * (mountEncumbered ? 0.3 : 1);
+
+      if (isMoving) {
+        const nextX = mount.position.x + this.moveVec.x * speed * dt;
+        const nextZ = mount.position.z + this.moveVec.z * speed * dt;
+        const nextTerrain = this.world.getTerrainHeight(nextX, nextZ);
+        const dist = Math.hypot(nextX, nextZ);
+
+        // Giữ Megalodon trong vùng nước biển 1200x1200 (không lao lên cạn)
+        if (nextTerrain < -0.45 && dist < 550) {
+          mount.position.x = nextX;
+          mount.position.z = nextZ;
+          actualMoveSpeed = speed;
+        }
+
+        const targetYaw = Math.atan2(this.moveVec.x, this.moveVec.z);
+        let diff = ((targetYaw - mount.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        mount.yaw += diff * Math.min(1, dt * 7);
+      }
+
+      if (ascending) mount.position.y += 6.5 * dt;
+      else if (descending) mount.position.y -= 6.5 * dt;
+
+      const seaFloor = this.world.getTerrainHeight(mount.position.x, mount.position.z);
+      const maxWaterY = this.world.waterLevel - 0.6;
+      const minWaterY = Math.min(maxWaterY, seaFloor + 0.85);
+      mount.position.y = Math.max(minWaterY, Math.min(maxWaterY, mount.position.y));
+
+      if (wantsSprint) mount.stamina = Math.max(0, mount.stamina - 14 * dt);
+      else mount.stamina = Math.min(mount.maxStamina, mount.stamina + 16 * dt);
+    } else {
+      // === CƠ CHẾ CƯỠI CẠN & LƯỠNG CƯ (Spino, Castoroides, Anky, Doed, Theri, Rex, Parasaur, Raptor, Trike) ===
+      const inWater = mount.position.y < this.world.waterLevel + 0.1;
+      const baseSpd =
+        inWater && cfg.canSwim && cfg.swimSpeed
+          ? wantsSprint
+            ? cfg.swimSpeed * 1.2
+            : cfg.swimSpeed * 0.8
+          : wantsSprint
+          ? cfg.runSpeed
+          : cfg.walkSpeed * 1.45;
+      const speed = baseSpd * totalSpeedMult * (mountEncumbered ? 0.28 : 1);
+
+      if (isMoving) {
+        const nextX = mount.position.x + this.moveVec.x * speed * dt;
+        const nextZ = mount.position.z + this.moveVec.z * speed * dt;
+        const minAllowHeight = cfg.canSwim ? -4.0 : -0.35;
+        const dist = Math.hypot(nextX, nextZ);
+
+        if (this.world.getTerrainHeight(nextX, nextZ) > minAllowHeight && dist < 540) {
+          mount.position.x = nextX;
+          mount.position.z = nextZ;
+          this.world.resolveCollisions(mount.position, mount.colliderRadius);
+          this.traps.resolveDinoCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
+          this.buildings.resolveEntityCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
+          actualMoveSpeed = speed;
+        }
+
+        const targetYaw = Math.atan2(this.moveVec.x, this.moveVec.z);
+        let diff = ((targetYaw - mount.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        mount.yaw += diff * Math.min(1, dt * 8.5);
+      }
+
+      // Nhảy (hỗ trợ Therizinosaurus, Raptor, Parasaur và các thú cưỡi có thể nhảy)
+      const allowJump = cfg.canJump || mount.species === 'trike' || mount.species === 'spinosaurus';
+      if (allowJump && jumpPressed && !mountEncumbered && mount.isGrounded && mount.stamina >= 14) {
+        mount.velocityY = mount.species === 'therizinosaurus' || mount.species === 'raptor' ? 10.6 : 9.2;
+        mount.isGrounded = false;
+        mount.stamina = Math.max(0, mount.stamina - 14);
+      }
+
+      mount.velocityY -= GRAVITY * dt;
+      mount.position.y += mount.velocityY * dt;
+
+      const groundY = this.world.getTerrainHeight(mount.position.x, mount.position.z);
+      const floatFloor = cfg.canSwim
+        ? Math.max(groundY, this.world.waterLevel - 0.75)
+        : groundY;
+
+      if (mount.position.y <= floatFloor) {
+        mount.position.y = floatFloor;
+        mount.velocityY = 0;
+        mount.isGrounded = true;
+      }
+
+      if (wantsSprint) mount.stamina = Math.max(0, mount.stamina - 18 * dt);
+      else mount.stamina = Math.min(mount.maxStamina, mount.stamina + (isMoving ? 8 : 18) * dt);
+    }
+
+    // Tấn công & Thu hoạch khi cưỡi
+    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    if (this.input.consumeAttack() && this.attackCooldown <= 0) {
+      this.attackCooldown = 0.55;
+      mount.stamina = Math.max(0, mount.stamina - 6);
+      this.dinos.performRiddenAttack(mount.id);
+    }
+
+    // Hoạt ảnh thú cưỡi & đặt người chơi trên yên
+    this.dinos.animateRiddenDino(mount, dt, this.elapsed, actualMoveSpeed);
+    this.dinos.getRiderSeatWorldPosition(mount, this.seatPos);
+
+    this.position.copy(mount.position);
+    this.avatar.visible = true;
+    this.fpsRig.visible = false;
+    this.blobShadow.visible = false;
+    this.avatar.position.set(this.seatPos.x, this.seatPos.y - 0.65, this.seatPos.z);
+    this.avatar.rotation.y = mount.yaw;
+
+    const riderBreath = Math.sin(this.elapsed * 2.5);
+    this.upperBodyPivot.position.y = 0.84 + riderBreath * 0.012;
+    this.upperBodyPivot.scale.set(1, 1 + riderBreath * 0.018, 1);
+    this.leftLegPivot.rotation.x = -1.15;
+    this.rightLegPivot.rotation.x = -1.15;
+    this.leftArmPivot.rotation.x = -0.65;
+    this.rightArmPivot.rotation.x = -0.65;
+    this.rightForearmPivot.rotation.x = -0.35;
+
+    // Góc nhìn thứ 3 rộng linh hoạt tự động theo kích thước thực (actualHeight & targetSize) của thú cưỡi
+    const mountSpan = Math.max(mount.actualHeight, cfg.targetSize * 0.72);
+    const dist = THREE.MathUtils.clamp(mountSpan * 1.85 + 3.4, 6.2, 19.5);
+    const horiz = Math.cos(this.pitch) * dist;
+    const vert = Math.sin(-this.pitch) * dist;
+
+    const anchorY =
+      mount.position.y + Math.max(mount.riderSeatLocal.y + 0.65, mount.actualHeight * 0.68);
+    const camX = mount.position.x + Math.sin(this.yaw) * horiz;
+    const camZ = mount.position.z + Math.cos(this.yaw) * horiz;
+    const groundAtCam = this.world.getTerrainHeight(camX, camZ);
+    const camY =
+      cfg.habitat === 'aquatic'
+        ? Math.max(groundAtCam + 0.6, anchorY + 0.6 + vert)
+        : Math.max(groundAtCam + 0.75, anchorY + 0.7 + vert);
+
+    this.camera.position.set(camX, camY, camZ);
+    const lookX = mount.position.x - Math.sin(this.yaw) * 18 * Math.cos(this.pitch);
+    const lookY = anchorY + Math.sin(this.pitch) * 14;
+    const lookZ = mount.position.z - Math.cos(this.yaw) * 18 * Math.cos(this.pitch);
+    this.camera.lookAt(lookX, lookY, lookZ);
+
+    this.torchLight.intensity = 0;
+
+    // Đồng bộ TargetHUD & RiddenDino snapshot
+    this.camera.getWorldDirection(this.camLookDir);
+    if (this.elapsed - this.lastDinoHudSync >= 0.08) {
+      this.lastDinoHudSync = this.elapsed;
+      const aimed = this.dinos.findTargetDino(this.camera.position, this.camLookDir, 18);
+      store.setTargetDino(
+        aimed && aimed.id !== mount.id
+          ? this.dinos.toSnapshot(aimed, this.position)
+          : null
+      );
+      store.setInteractableDino(null);
+      store.setInteractablePoop(null);
+      store.setInteractableBuilding(null);
+      store.setInteractableTrap(null);
+      store.setTargetHint(null);
+      store.setNearWater(false);
+      store.setRiddenDinoSnapshot(this.dinos.toSnapshot(mount, this.position));
+    }
+
+    this.tickPlayerSurvival(dt, false, false, 0, 0);
+  }
+
+  private resolveArrowToFire(): BowAmmoKey | null {
+    const store = useGameStore.getState();
+    const pref = store.preferredArrow;
+    const fallback: BowAmmoKey = pref === 'tranq_arrow' ? 'stone_arrow' : 'tranq_arrow';
+    if (countItemInList(store.items, pref) > 0) return pref;
+    if (countItemInList(store.items, fallback) > 0) return fallback;
+    return null;
+  }
+
+  private resolveRifleAmmoToFire(): RifleAmmoKey | null {
+    const store = useGameStore.getState();
+    const order: RifleAmmoKey[] = [
+      store.preferredRifleAmmo,
+      'shocking_tranq_dart',
+      'tranq_dart',
+      'rifle_ammo',
+    ];
+    for (const ammo of order) {
+      if (countItemInList(store.items, ammo) > 0) return ammo;
+    }
+    return null;
+  }
+
+  private tickPlayerSurvival(
+    dt: number,
+    wantsSprint: boolean,
+    isMoving: boolean,
+    jumpStaminaCost: number,
+    attackStaminaCost: number
+  ): void {
+    const state = useGameStore.getState();
+    const coldMult = state.tempStatus === 'cold' ? 1.5 : 1.0;
+    const hotMult = state.tempStatus === 'hot' ? 1.5 : 1.0;
+    const drainMult = state.settings.multipliers.foodWaterDrain;
+
+    state.updateStats((prev) => {
+      const staminaDelta = wantsSprint ? -20 * dt : (isMoving ? 10 : 17) * dt;
+      const foodDrain = (wantsSprint ? 0.58 : 0.3) * coldMult * drainMult * dt;
+      const waterDrain = (wantsSprint ? 0.72 : 0.4) * hotMult * drainMult * dt;
+
+      const nextStamina = prev.stamina + staminaDelta - jumpStaminaCost - attackStaminaCost;
+      const nextFood = prev.food - foodDrain;
+      const nextWater = prev.water - waterDrain;
+
+      let hpDelta = 0;
+      if (nextFood <= 0) hpDelta -= 3.2 * dt;
+      if (nextWater <= 0) hpDelta -= 3.8 * dt;
+      if (nextFood > 55 && nextWater > 55 && prev.hp < prev.maxHp) {
+        hpDelta += 1.2 * dt;
+      }
+
+      return {
+        ...prev,
+        hp: prev.hp + hpDelta,
+        stamina: nextStamina,
+        food: nextFood,
+        water: nextWater,
+      };
+    });
+  }
+
+  private animateLimbs(dt: number, isMoving: boolean, isSprinting: boolean): void {
+    // Hoạt ảnh thở tự nhiên của thân trên + đầu quay nhìn nhẹ khi đứng yên
+    const breath = Math.sin(this.elapsed * 2.6);
+    this.upperBodyPivot.position.y = 0.84 + breath * 0.014;
+    this.upperBodyPivot.scale.set(
+      1 + breath * 0.014,
+      1 + breath * 0.022,
+      1 + breath * 0.014
+    );
+    const targetHeadYaw = isMoving ? 0 : Math.sin(this.elapsed * 0.85) * 0.14;
+    this.headGroup.rotation.y += (targetHeadYaw - this.headGroup.rotation.y) * Math.min(1, dt * 4);
+
+    // Bóng tròn mềm (Blob Shadow) bám sát mặt đất hoặc mặt Nền nhà kể cả khi nhảy hoặc đồ họa Thấp
+    const supportY = this.buildings.getSupportFloorY(
+      this.position.x,
+      this.position.z,
+      this.position.y
+    );
+    const groundY = Math.max(
+      this.world.getTerrainHeight(this.position.x, this.position.z),
+      supportY ?? -999,
+      this.world.waterLevel - 0.55
+    );
+    const jumpAlt = Math.max(0, this.position.y - groundY);
+    this.blobShadow.visible = true;
+    this.blobShadow.position.y = -jumpAlt + 0.06;
+    const shadowScale = Math.max(0.45, 1 - jumpAlt * 0.12);
+    this.blobShadow.scale.setScalar(shadowScale);
+    (this.blobShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(
+      0.18,
+      0.72 - jumpAlt * 0.14
+    );
+
+    if (isMoving && this.isGrounded) {
+      this.walkPhase += dt * (isSprinting ? 13 : 8.5);
+      const legSwing = Math.sin(this.walkPhase) * (isSprinting ? 0.78 : 0.52);
+      this.leftLegPivot.rotation.x = legSwing;
+      this.rightLegPivot.rotation.x = -legSwing;
+      this.leftArmPivot.rotation.x = -legSwing * 0.65;
+    } else {
+      this.leftLegPivot.rotation.x *= 0.82;
+      this.rightLegPivot.rotation.x *= 0.82;
+      this.leftArmPivot.rotation.x *= 0.82;
+    }
+
+    const isRangedHold =
+      this.equippedToolId === 'torch' ||
+      this.equippedToolId === 'bow' ||
+      this.equippedToolId === 'crossbow' ||
+      this.equippedToolId === 'longneck_rifle' ||
+      this.equippedToolId === 'shotgun' ||
+      this.equippedToolId === 'assault_rifle' ||
+      this.equippedToolId === 'tek_rifle' ||
+      this.equippedToolId === 'spyglass';
+    const holdRaise = isRangedHold ? -0.64 : -0.16;
+
+    if (this.swingTimer > 0) {
+      this.swingTimer = Math.max(0, this.swingTimer - dt);
+      const progress = 1 - this.swingTimer / SWING_DURATION;
+      const swingCurve = Math.sin(progress * Math.PI);
+
+      if (
+        this.equippedToolId === 'bow' ||
+        this.equippedToolId === 'crossbow' ||
+        this.equippedToolId === 'longneck_rifle' ||
+        this.equippedToolId === 'shotgun' ||
+        this.equippedToolId === 'assault_rifle' ||
+        this.equippedToolId === 'tek_rifle'
+      ) {
+        this.rightArmPivot.rotation.x = holdRaise - swingCurve * 0.22;
+        this.rightForearmPivot.rotation.x = -0.32 - swingCurve * 0.2;
+        this.fpsArmPivot.position.set(0.42, -0.36 + swingCurve * 0.04, -0.56 + swingCurve * 0.14);
+        this.fpsArmPivot.rotation.set(swingCurve * 0.22, 0, 0);
+      } else {
+        this.rightArmPivot.rotation.x = -0.3 - swingCurve * 1.3;
+        this.rightArmPivot.rotation.z = -swingCurve * 0.25;
+        this.rightForearmPivot.rotation.x = -0.28 - swingCurve * 0.55;
+        this.fpsArmPivot.position.set(
+          0.42 - swingCurve * 0.14,
+          -0.36 + swingCurve * 0.08,
+          -0.56 - swingCurve * 0.22
+        );
+        this.fpsArmPivot.rotation.set(-swingCurve * 0.9, swingCurve * 0.35, 0);
+      }
+    } else {
+      const idleWalkArm = isMoving ? Math.sin(this.walkPhase) * 0.38 : 0;
+      this.rightArmPivot.rotation.x = this.equippedToolId
+        ? holdRaise + idleWalkArm * 0.35
+        : idleWalkArm;
+      this.rightArmPivot.rotation.z = 0;
+      this.rightForearmPivot.rotation.x = this.equippedToolId
+        ? -0.38
+        : -0.14 - (isMoving ? Math.max(0, Math.sin(this.walkPhase)) * 0.28 : 0);
+
+      const bob = isMoving ? Math.sin(this.walkPhase * 2) * 0.015 : 0;
+      this.fpsArmPivot.position.set(0.42, -0.36 + bob, -0.56);
+      this.fpsArmPivot.rotation.set(0, 0, 0);
+    }
+  }
+
+  private syncAvatarAndCamera(): void {
+    const store = useGameStore.getState();
+    const cameraMode = store.cameraMode;
+    const isSpyglassZoom = store.isSpyglassZoomed && this.equippedToolId === 'spyglass';
+
+    this.avatar.position.copy(this.position);
+    this.avatar.rotation.y = this.yaw + Math.PI;
+
+    const headX = this.position.x;
+    const headY = this.position.y + EYE_HEIGHT;
+    const headZ = this.position.z;
+
+    if (cameraMode === 'first' || isSpyglassZoom) {
+      this.avatar.visible = false;
+      this.fpsRig.visible = !isSpyglassZoom;
+
+      this.camera.position.set(headX, headY, headZ);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.y = this.yaw;
+      this.camera.rotation.x = this.pitch;
+      this.camera.rotation.z = 0;
+    } else {
+      this.avatar.visible = true;
+      this.fpsRig.visible = false;
+
+      const dist = 5.0;
+      const horiz = Math.cos(this.pitch) * dist;
+      const vert = Math.sin(-this.pitch) * dist;
+
+      const camX = headX + Math.sin(this.yaw) * horiz + Math.cos(this.yaw) * 0.55;
+      const camZ = headZ + Math.cos(this.yaw) * horiz - Math.sin(this.yaw) * 0.55;
+      const groundAtCam = this.world.getTerrainHeight(camX, camZ);
+      const camY = Math.max(groundAtCam + 0.55, headY + 0.45 + vert);
+
+      this.camera.position.set(camX, camY, camZ);
+
+      const lookTargetX = headX - Math.sin(this.yaw) * 14 * Math.cos(this.pitch);
+      const lookTargetY = headY + Math.sin(this.pitch) * 14;
+      const lookTargetZ = headZ - Math.cos(this.yaw) * 14 * Math.cos(this.pitch);
+      this.camera.lookAt(lookTargetX, lookTargetY, lookTargetZ);
+    }
+  }
+
+  private updateSprintDust(dt: number, isSprintingOnGround: boolean): void {
+    if (isSprintingOnGround) {
+      this.dustSpawnAcc += dt;
+      if (this.dustSpawnAcc >= 0.085 && this.sprintDusts.length < 24) {
+        this.dustSpawnAcc = 0;
+        this.dustFootSide *= -1;
+        const biome = this.world.getBiomeAt(this.position.x, this.position.z);
+        const dustHex =
+          biome === 'snow'
+            ? 0xeef6ff
+            : biome === 'desert'
+            ? 0xdfb174
+            : biome === 'beach'
+            ? 0xe8d2a6
+            : biome === 'swamp'
+            ? 0x6f7556
+            : 0x9c8262;
+        const mat = new THREE.MeshStandardMaterial({
+          color: dustHex,
+          roughness: 0.96,
+          metalness: 0.0,
+          transparent: true,
+          opacity: 0.56,
+          depthWrite: false,
+        });
+        const puff = new THREE.Mesh(this.dustGeom, mat);
+        const sideOff = this.dustFootSide * 0.22;
+        puff.position.set(
+          this.position.x + Math.cos(this.yaw) * sideOff + Math.sin(this.yaw) * 0.25,
+          this.position.y + 0.12,
+          this.position.z - Math.sin(this.yaw) * sideOff + Math.cos(this.yaw) * 0.25
+        );
+        puff.scale.setScalar(0.55 + Math.random() * 0.35);
+        this.dustGroup.add(puff);
+        this.sprintDusts.push({
+          mesh: puff,
+          velocity: new THREE.Vector3(
+            (Math.random() - 0.5) * 0.9,
+            0.75 + Math.random() * 0.55,
+            (Math.random() - 0.5) * 0.9
+          ),
+          life: 0,
+          maxLife: 0.48 + Math.random() * 0.16,
+        });
+      }
+    } else {
+      this.dustSpawnAcc = 0;
+    }
+
+    for (let i = this.sprintDusts.length - 1; i >= 0; i--) {
+      const p = this.sprintDusts[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this.dustGroup.remove(p.mesh);
+        (p.mesh.material as THREE.Material).dispose();
+        this.sprintDusts.splice(i, 1);
+        continue;
+      }
+      const t = p.life / p.maxLife;
+      p.mesh.position.addScaledVector(p.velocity, dt);
+      p.velocity.multiplyScalar(0.95);
+      p.mesh.scale.setScalar(0.6 + t * 1.45);
+      (p.mesh.material as THREE.MeshStandardMaterial).opacity = (1 - t) * 0.52;
+    }
+  }
+
+  public dispose(): void {
+    this.clearMountedTools();
+    this.dustGeom.dispose();
+    for (const p of this.sprintDusts) {
+      this.dustGroup.remove(p.mesh);
+      (p.mesh.material as THREE.Material).dispose();
+    }
+    this.sprintDusts = [];
+    if (this.shoulderPetMesh) {
+      this.shoulderPetMount.remove(this.shoulderPetMesh);
+      disposeObjectGroup(this.shoulderPetMesh);
+      this.shoulderPetMesh = null;
+    }
+    this.camera.remove(this.fpsRig);
+    disposeObjectGroup(this.avatar);
+    disposeObjectGroup(this.fpsRig);
+  }
+}
