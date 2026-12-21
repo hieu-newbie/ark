@@ -14,6 +14,7 @@ import {
   Hammer,
   Hand,
   LogOut,
+  Megaphone,
   Orbit,
   Pickaxe,
   RotateCw,
@@ -495,6 +496,20 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               <span className="text-[9px] font-bold leading-none mt-0.5">Uống</span>
             </button>
           )}
+
+          {/* Nút Huýt sáo ra lệnh nhanh 3 chế độ AI cho thú đã thuần quanh đây */}
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              input?.triggerWhistle();
+            }}
+            aria-label="Huýt sáo ra lệnh thú"
+            className="flex min-w-[48px] min-h-[48px] h-12 px-2 flex-col items-center justify-center rounded-2xl border border-cyan-400/60 bg-cyan-500/25 text-cyan-100 shadow-lg backdrop-blur-md active:scale-90 transition"
+          >
+            <Megaphone className="w-4 h-4 text-cyan-200" />
+            <span className="text-[9px] font-bold leading-none mt-0.5">Huýt sáo</span>
+          </button>
 
           {!riddenDino && (
             <button

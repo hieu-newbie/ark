@@ -11,7 +11,7 @@ import {
   PlayerStats,
   RespawnPoint,
   RifleAmmoKey,
-  TamedBehaviorMode,
+  TamedBehavior,
   TrapItemKey,
 } from '../types/game';
 import { SerializedBuilding } from './BuildingManager';
@@ -39,8 +39,9 @@ export interface SerializedTamedDino {
   maxStamina: number;
   maxWeight: number;
   hasSaddle: boolean;
-  tamedPreference: TamedBehaviorMode;
-  behavior?: TamedBehaviorMode;
+  tamedPreference: TamedBehavior;
+  behavior?: TamedBehavior;
+  isAutoForaging?: boolean;
   forageAnchor?: { x: number; z: number } | null;
   isShoulder: boolean;
   position: { x: number; y: number; z: number };

@@ -13,7 +13,7 @@ import {
   ItemId,
   PoopHint,
   ResourceItemKey,
-  TamedBehaviorMode,
+  TamedBehavior,
   TamedDinoMarker,
   ToolItemKey,
 } from '../types/game';
@@ -51,9 +51,11 @@ export interface DinoEntity {
   hasSaddle: boolean;
   inventory: InventoryItem[];
   aiState: DinoAIState;
-  tamedPreference: TamedBehaviorMode;
+  tamedPreference: TamedBehavior;
+  combatTargetId: string | null;
 
-  // Chế độ Gia súc Tự tìm hoa quả (Auto-Foraging)
+  // Chế độ Gia súc Tự tìm hoa quả (tách cờ boolean riêng, chỉ bật trên loài canAutoForage)
+  isAutoForaging: boolean;
   forageAnchor: { x: number; z: number } | null;
   forageTargetBushId: string | null;
   forageGrazeTimer: number;
@@ -181,6 +183,11 @@ export class DinoManager {
   private poopSeq = 0;
   private spawnerTimer = 0;
   private disposed = false;
+
+  // Mục tiêu hỗ trợ cho thú ở chế độ 'tamed_attack' (chỉ tâm ngắm <=25m hoặc vừa đánh trúng trong 10s)
+  private playerTargetDinoId: string | null = null;
+  private lastAttackedDinoId: string | null = null;
+  private lastAttackedDinoTimer = 0;
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpSeat = new THREE.Vector3();
@@ -438,6 +445,8 @@ export class DinoManager {
       inventory: [],
       aiState: 'wander',
       tamedPreference: 'tamed_follow',
+      combatTargetId: null,
+      isAutoForaging: false,
       forageAnchor: null,
       forageTargetBushId: null,
       forageGrazeTimer: 0,
@@ -799,6 +808,10 @@ export class DinoManager {
       canCarry: Boolean(cfg.canCarry),
       canAutoForage: Boolean(cfg.canAutoForage),
       forageRate: this.getEffectiveForageRate(dino),
+      tamedBehavior: dino.tamedPreference,
+      isAutoForaging: dino.tamed && Boolean(cfg.canAutoForage) && dino.isAutoForaging,
+      isAttackingTarget:
+        dino.tamed && dino.aiState === 'tamed_attack' && Boolean(dino.combatTargetId),
       isForageBagFull: bagFull,
       isGrazing: dino.forageGrazeTimer > 0,
       isFlying: dino.isFlying,
@@ -950,6 +963,26 @@ export class DinoManager {
     return null;
   }
 
+  public setPlayerAimTarget(dinoId: string | null, playerPos: THREE.Vector3): void {
+    if (!dinoId) {
+      this.playerTargetDinoId = null;
+      return;
+    }
+    const target = this.getDinoById(dinoId);
+    if (
+      target &&
+      !target.tamed &&
+      target.hp > 0 &&
+      target.aiState !== 'dead' &&
+      target.aiState !== 'unconscious' &&
+      target.position.distanceTo(playerPos) <= 25
+    ) {
+      this.playerTargetDinoId = target.id;
+    } else {
+      this.playerTargetDinoId = null;
+    }
+  }
+
   public damageDino(
     dinoId: string,
     hpDamage: number,
@@ -958,7 +991,8 @@ export class DinoManager {
     meleeMultiplier = 1,
     attackerMountId?: string,
     torporDot = 0,
-    torporDotDuration = 0
+    torporDotDuration = 0,
+    fromTamedAlly = false
   ): boolean {
     const dino = this.getDinoById(dinoId);
     if (!dino) return false;
@@ -1053,6 +1087,17 @@ export class DinoManager {
     dino.hp = Math.max(0, dino.hp - effectiveDamage);
     dino.hitTimer = 0.25;
 
+    // Ghi nhận mục tiêu hoang dã người chơi vừa đánh trúng trong 10 giây gần nhất cho thú ở chế độ 'tamed_attack'
+    if (
+      !fromTamedAlly &&
+      !dino.tamed &&
+      dino.hp > 0 &&
+      dino.aiState !== 'unconscious'
+    ) {
+      this.lastAttackedDinoId = dino.id;
+      this.lastAttackedDinoTimer = 10;
+    }
+
     // Tích lũy thanh Cuồng nộ cho Giganotosaurus khi chịu sát thương
     if (cfg.hasRage) {
       dino.rage = Math.min(100, dino.rage + Math.min(25, effectiveDamage * 0.25));
@@ -1107,6 +1152,13 @@ export class DinoManager {
       dino.bolaWrapMesh.visible = false;
       dino.corpseTimer = CORPSE_DURATION;
       dino.corpseHarvestLeft = 3;
+      if (this.lastAttackedDinoId === dino.id) {
+        this.lastAttackedDinoId = null;
+        this.lastAttackedDinoTimer = 0;
+      }
+      if (this.playerTargetDinoId === dino.id) {
+        this.playerTargetDinoId = null;
+      }
 
       // Argentavis & Carcharodontosaurus tự hồi máu nhanh khi hạ gục mục tiêu!
       if (attackerMountId) {
@@ -1159,6 +1211,13 @@ export class DinoManager {
       dino.poisonTorporRemaining = 0;
       dino.bolaWrapMesh.visible = false;
       dino.tamingProgress = 0;
+      if (this.lastAttackedDinoId === dino.id) {
+        this.lastAttackedDinoId = null;
+        this.lastAttackedDinoTimer = 0;
+      }
+      if (this.playerTargetDinoId === dino.id) {
+        this.playerTargetDinoId = null;
+      }
       store.pushNotice(
         `${dino.displayName} (Cấp ${dino.level}) đã bất tỉnh! Lại gần bấm [E] để thuần hóa.`,
         'levelup'
@@ -1332,6 +1391,8 @@ export class DinoManager {
     dino.isCurled = false;
     dino.aiState = 'tamed_follow';
     dino.tamedPreference = 'tamed_follow';
+    dino.isAutoForaging = false;
+    dino.combatTargetId = null;
     store.markSpeciesTamed(dino.species);
     store.gainXp(50);
     store.pushNotice(
@@ -1448,38 +1509,147 @@ export class DinoManager {
     return true;
   }
 
-  public setTamedBehavior(dinoId: string, mode: TamedBehaviorMode): void {
+  public static formatBehaviorLabel(mode: TamedBehavior): string {
+    if (mode === 'tamed_attack') return '⚔️ Tấn công';
+    if (mode === 'tamed_stay') return '🛑 Đứng yên';
+    return '👣 Đi theo';
+  }
+
+  public setTamedBehavior(dinoId: string, mode: TamedBehavior, silent = false): void {
     const dino = this.getDinoById(dinoId);
     if (!dino || !dino.tamed || dino.aiState === 'ridden' || dino.aiState === 'shoulder') return;
-    const cfg = DINO_SPECIES[dino.species];
-    if (mode === 'tamed_forage' && !cfg.canAutoForage) return;
 
     dino.tamedPreference = mode;
     dino.aiState = mode;
+    dino.combatTargetId = null;
+
+    // Tự động tắt Tự tìm hoa quả khi chuyển sang 'tamed_follow' hoặc 'tamed_attack'
+    if (mode === 'tamed_follow' || mode === 'tamed_attack') {
+      dino.isAutoForaging = false;
+      dino.forageTargetBushId = null;
+      dino.forageGrazeTimer = 0;
+      dino.forageSearchCooldown = 0;
+    }
+
+    if (!silent) {
+      useGameStore
+        .getState()
+        .pushNotice(
+          mode === 'tamed_attack'
+            ? `${dino.displayName}: ⚔️ Tấn công (Hộ vệ & đánh mục tiêu bạn nhắm/đánh)`
+            : mode === 'tamed_follow'
+            ? `${dino.displayName}: 👣 Đi theo bạn`
+            : `${dino.displayName}: 🛑 Đứng yên tại chỗ`,
+          mode === 'tamed_attack' ? 'levelup' : 'default'
+        );
+    }
+
+    this.onDinoStateChanged?.(this.serializeSingleDino(dino));
+  }
+
+  public setAutoForaging(dinoId: string, enabled: boolean): void {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || !dino.tamed || dino.aiState === 'ridden' || dino.aiState === 'shoulder') return;
+    const cfg = DINO_SPECIES[dino.species];
+    if (!cfg.canAutoForage) return;
+
+    dino.isAutoForaging = enabled;
     dino.forageTargetBushId = null;
     dino.forageGrazeTimer = 0;
     dino.forageSearchCooldown = 0;
 
-    if (mode === 'tamed_forage') {
+    if (enabled) {
+      // Neo quanh vị trí hiện tại ở chế độ Đứng yên + Tự tìm hoa quả để không chạy đi theo/tấn công
+      dino.tamedPreference = 'tamed_stay';
+      dino.aiState = 'tamed_stay';
+      dino.combatTargetId = null;
       dino.forageAnchor = { x: dino.position.x, z: dino.position.z };
       dino.forageBagFull = this.isDinoForageBagFull(dino);
       useGameStore
         .getState()
         .pushNotice(
-          `${dino.displayName} bắt đầu tự tìm hoa quả quanh khu vực này (bán kính 35m)!`,
+          `🌾 ${dino.displayName} đã bật Tự tìm hoa quả quanh đây (bán kính 35m)!`,
           'levelup'
         );
     } else {
+      dino.forageBagFull = this.isDinoForageBagFull(dino);
       useGameStore
         .getState()
-        .pushNotice(
-          mode === 'tamed_follow'
-            ? `${dino.displayName} đang đi theo bạn`
-            : `${dino.displayName} đã đứng yên tại chỗ`
-        );
+        .pushNotice(`${dino.displayName} đã tắt Tự tìm hoa quả.`);
     }
 
     this.onDinoStateChanged?.(this.serializeSingleDino(dino));
+  }
+
+  /**
+   * Huýt sáo ra lệnh nhanh (Phím T trên PC / Nút Huýt sáo trên Mobile):
+   * Xoay vòng 3 chế độ: Đi theo -> Đứng yên -> Tấn công -> Đi theo.
+   * Ưu tiên thú đã thuần đang nhìn vào (trong 25m); nếu không có thì ra lệnh cho toàn bộ thú đã thuần trong 20m.
+   */
+  public whistleCycleBehavior(playerPos: THREE.Vector3, aimedDinoId: string | null): void {
+    const nextMap: Record<TamedBehavior, TamedBehavior> = {
+      tamed_follow: 'tamed_stay',
+      tamed_stay: 'tamed_attack',
+      tamed_attack: 'tamed_follow',
+    };
+    const store = useGameStore.getState();
+
+    // 1. Nếu đang nhìn thẳng vào 1 con thú đã thuần trong 25m -> đổi nhanh riêng con đó
+    if (aimedDinoId) {
+      const aimed = this.getDinoById(aimedDinoId);
+      if (
+        aimed &&
+        aimed.tamed &&
+        aimed.aiState !== 'dead' &&
+        aimed.aiState !== 'ridden' &&
+        aimed.aiState !== 'shoulder' &&
+        aimed.position.distanceTo(playerPos) <= 25
+      ) {
+        const nextMode = nextMap[aimed.tamedPreference];
+        this.setTamedBehavior(aimed.id, nextMode, true);
+        store.pushNotice(
+          `📯 Huýt sáo [${aimed.displayName}] → ${DinoManager.formatBehaviorLabel(nextMode)}`,
+          nextMode === 'tamed_attack' ? 'levelup' : 'default'
+        );
+        return;
+      }
+    }
+
+    // 2. Ra lệnh cho toàn bộ thú đã thuần trong bán kính 20 đơn vị
+    const nearby: Array<{ dino: DinoEntity; dist: number }> = [];
+    for (const d of this.dinos) {
+      if (
+        !d.tamed ||
+        d.aiState === 'dead' ||
+        d.aiState === 'ridden' ||
+        d.aiState === 'shoulder'
+      ) {
+        continue;
+      }
+      const dist = d.position.distanceTo(playerPos);
+      if (dist <= 20) {
+        nearby.push({ dino: d, dist });
+      }
+    }
+
+    if (nearby.length === 0) {
+      store.pushNotice('📯 Không có thú đã thuần nào trong bán kính 20m để ra lệnh!', 'warning');
+      return;
+    }
+
+    nearby.sort((a, b) => a.dist - b.dist);
+    const nextMode = nextMap[nearby[0].dino.tamedPreference];
+    for (const entry of nearby) {
+      this.setTamedBehavior(entry.dino.id, nextMode, true);
+    }
+
+    const label = DinoManager.formatBehaviorLabel(nextMode);
+    store.pushNotice(
+      nearby.length === 1
+        ? `📯 Huýt sáo [${nearby[0].dino.displayName}] → ${label}`
+        : `📯 Huýt sáo (${nearby.length} thú quanh đây) → ${label}`,
+      nextMode === 'tamed_attack' ? 'levelup' : 'default'
+    );
   }
 
   public equipSaddle(dinoId: string): boolean {
@@ -1663,6 +1833,8 @@ export class DinoManager {
       dino.position.set(dropPos.x + 1.2, Math.max(groundY, 0.2), dropPos.z + 0.6);
       dino.aiState = 'tamed_follow';
       dino.tamedPreference = 'tamed_follow';
+      dino.isAutoForaging = false;
+      dino.combatTargetId = null;
       dino.group.position.copy(dino.position);
       dino.group.visible = true;
     }
@@ -1789,6 +1961,7 @@ export class DinoManager {
       maxWeight: dino.maxWeight,
       hasSaddle: dino.hasSaddle,
       tamedPreference: dino.tamedPreference,
+      isAutoForaging: dino.isAutoForaging,
       forageAnchor: dino.forageAnchor ? { ...dino.forageAnchor } : null,
       inventory: dino.inventory.map((it) => ({ ...it })),
     };
@@ -1835,14 +2008,26 @@ export class DinoManager {
     if (spawned.saddleMesh) {
       spawned.saddleMesh.visible = cryoData.hasSaddle;
     }
-    spawned.tamedPreference = cryoData.tamedPreference;
-    spawned.aiState = cryoData.tamedPreference;
-    spawned.forageAnchor =
-      cryoData.tamedPreference === 'tamed_forage'
-        ? { x: spawnPos.x, z: spawnPos.z }
-        : cryoData.forageAnchor
-        ? { ...cryoData.forageAnchor }
-        : null;
+    const rawCryoPref = cryoData.tamedPreference as string;
+    const cryoPref: TamedBehavior =
+      rawCryoPref === 'tamed_attack'
+        ? 'tamed_attack'
+        : rawCryoPref === 'tamed_stay' || rawCryoPref === 'tamed_forage'
+        ? 'tamed_stay'
+        : 'tamed_follow';
+    const cryoForaging =
+      Boolean(DINO_SPECIES[cryoData.species].canAutoForage) &&
+      (Boolean(cryoData.isAutoForaging) || rawCryoPref === 'tamed_forage') &&
+      cryoPref === 'tamed_stay';
+    spawned.tamedPreference = cryoPref;
+    spawned.aiState = cryoPref;
+    spawned.isAutoForaging = cryoForaging;
+    spawned.combatTargetId = null;
+    spawned.forageAnchor = cryoForaging
+      ? { x: spawnPos.x, z: spawnPos.z }
+      : cryoData.forageAnchor
+      ? { ...cryoData.forageAnchor }
+      : null;
     spawned.inventory = cryoData.inventory.map((it) => ({ ...it }));
     spawned.forageBagFull = this.isDinoForageBagFull(spawned);
     spawned.yaw = yaw;
@@ -2285,10 +2470,19 @@ export class DinoManager {
     playerDead: boolean,
     traps: TrapManager,
     buildings: BuildingManager,
-    onDamagePlayer: (amount: number, attackerName: string) => void
+    onDamagePlayer: (amount: number, attackerName: string) => void,
+    playerSprinting = false
   ): void {
     const cullRadius = this.world.getCullRadius();
     const cullSq = cullRadius * cullRadius;
+
+    // Đếm ngược 10 giây cho mục tiêu hoang dã người chơi vừa đánh trúng
+    if (this.lastAttackedDinoTimer > 0) {
+      this.lastAttackedDinoTimer = Math.max(0, this.lastAttackedDinoTimer - dt);
+      if (this.lastAttackedDinoTimer <= 0) {
+        this.lastAttackedDinoId = null;
+      }
+    }
 
     // Ở chế độ Co-op Client: không tự chạy AI hoang dã mà nội suy mượt vị trí & hoạt ảnh từ Host!
     if (this.networkClientMode) {
@@ -2674,124 +2868,255 @@ export class DinoManager {
             dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
           moveSpeed = cfg.runSpeed * 0.68 * spinoSpd;
         }
+      } else if (dino.aiState === 'tamed_attack') {
+        // === CHẾ ĐỘ ⚔️ TẤN CÔNG: Hộ vệ quanh người chơi (~4-5m), chỉ truy đuổi mục tiêu ngắm (<=25m) hoặc vừa bị đánh (10s) ===
+        const isValidCombatTarget = (cand: DinoEntity | undefined): cand is DinoEntity => {
+          if (!cand || cand.id === dino.id) return false;
+          if (cand.tamed || cand.hp <= 0 || cand.aiState === 'dead' || cand.aiState === 'unconscious') {
+            return false;
+          }
+          if (cand.aiState === 'carried' || cand.aiState === 'shoulder') return false;
+          const dPlayer = cand.position.distanceTo(playerPos);
+          const dSelf = cand.position.distanceTo(dino.position);
+          if (dPlayer > 40 || dSelf > 40) return false;
+          // Sinh vật đại dương không lao lên cạn
+          if (cfg.habitat === 'aquatic') {
+            const targetH = this.world.getTerrainHeight(cand.position.x, cand.position.z);
+            if (targetH > -0.6) return false;
+          }
+          return true;
+        };
+
+        let combatTarget: DinoEntity | null = null;
+        if (!playerDead) {
+          // Ưu tiên 1: mục tiêu hoang dã người chơi vừa đánh trúng trong 10 giây
+          const attacked = this.lastAttackedDinoId
+            ? this.getDinoById(this.lastAttackedDinoId)
+            : undefined;
+          if (isValidCombatTarget(attacked)) {
+            combatTarget = attacked;
+          } else {
+            // Ưu tiên 2: mục tiêu hoang dã người chơi đang chỉ tâm ngắm vào trong tầm 25m
+            const aimed = this.playerTargetDinoId
+              ? this.getDinoById(this.playerTargetDinoId)
+              : undefined;
+            if (
+              isValidCombatTarget(aimed) &&
+              aimed.position.distanceTo(playerPos) <= 25
+            ) {
+              combatTarget = aimed;
+            } else if (dino.combatTargetId) {
+              // Tiếp tục xử lý mục tiêu đã khóa trước đó cho đến khi hạ gục / bất tỉnh / chạy quá 40m
+              const locked = this.getDinoById(dino.combatTargetId);
+              if (isValidCombatTarget(locked)) {
+                combatTarget = locked;
+              }
+            }
+          }
+        }
+
+        dino.combatTargetId = combatTarget ? combatTarget.id : null;
+
+        if (combatTarget) {
+          const tx = combatTarget.position.x - dino.position.x;
+          const tz = combatTarget.position.z - dino.position.z;
+          const distTarget = Math.hypot(tx, tz);
+          const attackReach = Math.max(
+            cfg.attackRange,
+            dino.colliderRadius + combatTarget.colliderRadius + 1.45
+          );
+
+          if (distTarget <= attackReach) {
+            moveSpeed = 0;
+            dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(tx, tz), dt * 10);
+            if (cfg.canFly) {
+              dino.isFlying = combatTarget.isFlying;
+              dino.targetAltitude = Math.max(combatTarget.position.y + 1.2, 2.5);
+            }
+            if (dino.attackCooldown <= 0) {
+              dino.attackCooldown = 1.15;
+              dino.attackAnimTimer = 0.36;
+              const baseDmg = Math.max(10, cfg.riddenDamage || cfg.wildDamage || 16);
+              const rallyBoost = dino.rallyBuffTimer > 0 ? 1.25 : 1.0;
+              const spinoBoost =
+                dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+              const finalDmg = Math.round(baseDmg * rallyBoost * spinoBoost);
+              this.damageDino(combatTarget.id, finalDmg, 0, null, 1, dino.id, 0, 0, true);
+              if (
+                combatTarget.hp <= 0 ||
+                combatTarget.aiState === 'dead' ||
+                combatTarget.aiState === 'unconscious'
+              ) {
+                dino.combatTargetId = null;
+              }
+            }
+          } else {
+            moveX = tx / Math.max(0.01, distTarget);
+            moveZ = tz / Math.max(0.01, distTarget);
+            const spinoSpd =
+              dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+            const rallySpd = dino.rallyBuffTimer > 0 ? 1.2 : 1.0;
+            moveSpeed =
+              (cfg.canFly ? (cfg.flySpeed ?? cfg.runSpeed) * 0.95 : cfg.runSpeed * 0.94) *
+              spinoSpd *
+              rallySpd;
+            if (cfg.canFly) {
+              dino.isFlying = distTarget > 7 || combatTarget.isFlying;
+              dino.targetAltitude = Math.max(combatTarget.position.y + 1.8, 3.8);
+            }
+          }
+        } else {
+          // Không có mục tiêu chiến đấu -> đi hộ vệ quanh người chơi trong bán kính ~4–5 đơn vị
+          const guardAngle = (dino.animSeed * 2.399963) % (Math.PI * 2);
+          const guardRadius = 4.4;
+          const guardX = playerPos.x + Math.cos(guardAngle) * guardRadius;
+          const guardZ = playerPos.z + Math.sin(guardAngle) * guardRadius;
+          const dxG = guardX - dino.position.x;
+          const dzG = guardZ - dino.position.z;
+          const distGuard = Math.hypot(dxG, dzG);
+
+          if (distToPlayer > 5.0 && distToPlayer < 65) {
+            moveX = dxG / Math.max(0.01, distGuard);
+            moveZ = dzG / Math.max(0.01, distGuard);
+            const shouldSprint = playerSprinting || distToPlayer > 9.5;
+            moveSpeed = shouldSprint
+              ? Math.max(cfg.runSpeed * 0.92, 11.4)
+              : Math.max(cfg.walkSpeed * 1.45, 7.0);
+            if (cfg.canFly) {
+              dino.isFlying = distToPlayer > 11;
+              dino.targetAltitude = Math.max(playerPos.y + 4.5, 6);
+            }
+          } else if (cfg.canFly) {
+            dino.isFlying = false;
+          }
+        }
       } else if (dino.aiState === 'tamed_follow') {
-        if (distToPlayer > 4.6 && distToPlayer < 55) {
-          moveX = dxPlayer / distToPlayer;
-          moveZ = dzPlayer / distToPlayer;
-          moveSpeed = distToPlayer > 12 ? cfg.runSpeed * 0.85 : cfg.walkSpeed * 1.4;
+        // === CHẾ ĐỘ 👣 ĐI THEO: Bám sát người chơi (~3.5m), tự tăng tốc khi người chơi chạy nhanh, không tự đi đánh ===
+        dino.combatTargetId = null;
+        if (distToPlayer > 3.6 && distToPlayer < 70) {
+          moveX = dxPlayer / Math.max(0.01, distToPlayer);
+          moveZ = dzPlayer / Math.max(0.01, distToPlayer);
+          const shouldSprint = playerSprinting || distToPlayer > 8.5;
+          moveSpeed = shouldSprint
+            ? Math.max(cfg.runSpeed * 0.96, 11.8)
+            : Math.max(cfg.walkSpeed * 1.45, 7.2);
           if (cfg.canFly) {
-            dino.isFlying = distToPlayer > 11;
+            dino.isFlying = distToPlayer > 10.5;
             dino.targetAltitude = Math.max(playerPos.y + 4.5, 6);
           }
         } else if (cfg.canFly) {
           dino.isFlying = false;
         }
       } else if (dino.aiState === 'tamed_stay') {
-        moveSpeed = 0;
+        // === CHẾ ĐỘ 🛑 ĐỨNG YÊN (hoặc Gia súc tự tìm hoa quả quanh điểm neo nếu bật cờ isAutoForaging) ===
+        dino.combatTargetId = null;
         if (cfg.canFly) dino.isFlying = false;
-      } else if (dino.aiState === 'tamed_forage') {
-        // === CHẾ ĐỘ GIA SÚC TỰ TÌM HOA QUẢ QUANH CĂN CỨ (BÁN KÍNH 35M) ===
-        if (cfg.canFly) dino.isFlying = false;
-        if (!dino.forageAnchor) {
-          dino.forageAnchor = { x: dino.position.x, z: dino.position.z };
-        }
 
-        const bagFull = this.isDinoForageBagFull(dino);
-        dino.forageBagFull = bagFull;
+        if (dino.isAutoForaging && cfg.canAutoForage) {
+          if (!dino.forageAnchor) {
+            dino.forageAnchor = { x: dino.position.x, z: dino.position.z };
+          }
 
-        if (bagFull) {
-          // Đạt >= 95% maxWeight -> tạm ngừng tìm kiếm, đứng nghỉ chờ chủ thu hoạch!
-          moveSpeed = 0;
-          dino.forageGrazeTimer = 0;
-          dino.forageTargetBushId = null;
-        } else {
-          const anchor = dino.forageAnchor;
-          const dxA = anchor.x - dino.position.x;
-          const dzA = anchor.z - dino.position.z;
-          const distAnchor = Math.hypot(dxA, dzA);
+          const bagFull = this.isDinoForageBagFull(dino);
+          dino.forageBagFull = bagFull;
 
-          if (distAnchor > 35) {
-            // Quá 35 đơn vị khỏi điểm neo -> tự quay đầu trở về gần căn cứ, không bao giờ đi lạc!
-            dino.forageTargetBushId = null;
-            dino.forageGrazeTimer = 0;
-            moveX = dxA / Math.max(0.01, distAnchor);
-            moveZ = dzA / Math.max(0.01, distAnchor);
-            moveSpeed = cfg.walkSpeed * 1.4;
-          } else if (dino.forageGrazeTimer > 0) {
-            // Đang cúi đầu ăn / húc bụi quả trong 2 giây
+          if (bagFull) {
+            // Đạt >= 95% maxWeight -> tạm ngừng tìm kiếm, đứng nghỉ chờ chủ thu hoạch!
             moveSpeed = 0;
-            const prevTimer = dino.forageGrazeTimer;
-            dino.forageGrazeTimer = Math.max(0, dino.forageGrazeTimer - dt);
-            if (prevTimer > 1.05 && dino.forageGrazeTimer <= 1.05 && dino.forageTargetBushId) {
-              this.world.triggerBushForageShake(dino.forageTargetBushId, 0);
-            }
-            if (dino.forageGrazeTimer <= 0) {
-              this.completeLivestockForage(dino);
-            }
+            dino.forageGrazeTimer = 0;
+            dino.forageTargetBushId = null;
           } else {
-            // Tìm hoặc di chuyển tới bụi quả gần nhất trong bán kính 35m quanh điểm neo
-            let targetBush = dino.forageTargetBushId
-              ? this.world.getResourceById(dino.forageTargetBushId) ?? null
-              : null;
+            const anchor = dino.forageAnchor;
+            const dxA = anchor.x - dino.position.x;
+            const dzA = anchor.z - dino.position.z;
+            const distAnchor = Math.hypot(dxA, dzA);
 
-            if (targetBush && (targetBush.depleted || targetBush.forageCooldown > 0)) {
-              targetBush = null;
+            if (distAnchor > 35) {
+              // Quá 35 đơn vị khỏi điểm neo -> tự quay đầu trở về gần căn cứ, không bao giờ đi lạc!
               dino.forageTargetBushId = null;
-            }
-
-            dino.forageSearchCooldown = Math.max(0, dino.forageSearchCooldown - dt);
-            if (!targetBush && dino.forageSearchCooldown <= 0) {
-              targetBush = this.world.findNearestForageableBush(
-                anchor.x,
-                anchor.z,
-                dino.position.x,
-                dino.position.z,
-                35
-              );
-              dino.forageTargetBushId = targetBush ? targetBush.id : null;
-              dino.forageSearchCooldown = targetBush ? 0.4 : 1.1;
-            }
-
-            if (targetBush) {
-              const bx = targetBush.x - dino.position.x;
-              const bz = targetBush.z - dino.position.z;
-              const bDist = Math.hypot(bx, bz);
-              const reachDist = Math.max(2.5, dino.colliderRadius * 0.6 + 1.8);
-
-              if (bDist <= reachDist) {
-                dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(bx, bz), dt * 10);
-                dino.forageGrazeTimer = 2.0;
-                this.world.triggerBushForageShake(targetBush.id, 0);
-                moveSpeed = 0;
-              } else {
-                moveX = bx / Math.max(0.01, bDist);
-                moveZ = bz / Math.max(0.01, bDist);
-                moveSpeed = cfg.walkSpeed * 1.25;
+              dino.forageGrazeTimer = 0;
+              moveX = dxA / Math.max(0.01, distAnchor);
+              moveZ = dzA / Math.max(0.01, distAnchor);
+              moveSpeed = cfg.walkSpeed * 1.4;
+            } else if (dino.forageGrazeTimer > 0) {
+              // Đang cúi đầu ăn / húc bụi quả trong 2 giây
+              moveSpeed = 0;
+              const prevTimer = dino.forageGrazeTimer;
+              dino.forageGrazeTimer = Math.max(0, dino.forageGrazeTimer - dt);
+              if (prevTimer > 1.05 && dino.forageGrazeTimer <= 1.05 && dino.forageTargetBushId) {
+                this.world.triggerBushForageShake(dino.forageTargetBushId, 0);
+              }
+              if (dino.forageGrazeTimer <= 0) {
+                this.completeLivestockForage(dino);
               }
             } else {
-              // Tạm hết bụi quả sẵn sàng -> đi dạo nhẹ quanh điểm neo chờ hồi 15s
-              dino.wanderTimer -= dt;
-              if (dino.wanderTimer <= 0) {
-                if (Math.random() < 0.45) {
-                  dino.wanderDirX = 0;
-                  dino.wanderDirZ = 0;
-                  dino.wanderTimer = 1.6 + Math.random() * 1.8;
-                } else {
-                  const angleToAnchor = Math.atan2(dxA, dzA);
-                  const chosen =
-                    distAnchor > 18
-                      ? angleToAnchor + (Math.random() - 0.5) * 0.9
-                      : Math.random() * Math.PI * 2;
-                  dino.wanderDirX = Math.sin(chosen);
-                  dino.wanderDirZ = Math.cos(chosen);
-                  dino.wanderTimer = 2.4 + Math.random() * 2.2;
-                }
+              // Tìm hoặc di chuyển tới bụi quả gần nhất trong bán kính 35m quanh điểm neo
+              let targetBush = dino.forageTargetBushId
+                ? this.world.getResourceById(dino.forageTargetBushId) ?? null
+                : null;
+
+              if (targetBush && (targetBush.depleted || targetBush.forageCooldown > 0)) {
+                targetBush = null;
+                dino.forageTargetBushId = null;
               }
-              moveX = dino.wanderDirX;
-              moveZ = dino.wanderDirZ;
-              moveSpeed = Math.hypot(moveX, moveZ) > 0.1 ? cfg.walkSpeed * 0.85 : 0;
+
+              dino.forageSearchCooldown = Math.max(0, dino.forageSearchCooldown - dt);
+              if (!targetBush && dino.forageSearchCooldown <= 0) {
+                targetBush = this.world.findNearestForageableBush(
+                  anchor.x,
+                  anchor.z,
+                  dino.position.x,
+                  dino.position.z,
+                  35
+                );
+                dino.forageTargetBushId = targetBush ? targetBush.id : null;
+                dino.forageSearchCooldown = targetBush ? 0.4 : 1.1;
+              }
+
+              if (targetBush) {
+                const bx = targetBush.x - dino.position.x;
+                const bz = targetBush.z - dino.position.z;
+                const bDist = Math.hypot(bx, bz);
+                const reachDist = Math.max(2.5, dino.colliderRadius * 0.6 + 1.8);
+
+                if (bDist <= reachDist) {
+                  dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(bx, bz), dt * 10);
+                  dino.forageGrazeTimer = 2.0;
+                  this.world.triggerBushForageShake(targetBush.id, 0);
+                  moveSpeed = 0;
+                } else {
+                  moveX = bx / Math.max(0.01, bDist);
+                  moveZ = bz / Math.max(0.01, bDist);
+                  moveSpeed = cfg.walkSpeed * 1.25;
+                }
+              } else {
+                // Tạm hết bụi quả sẵn sàng -> đi dạo nhẹ quanh điểm neo chờ hồi 15s
+                dino.wanderTimer -= dt;
+                if (dino.wanderTimer <= 0) {
+                  if (Math.random() < 0.45) {
+                    dino.wanderDirX = 0;
+                    dino.wanderDirZ = 0;
+                    dino.wanderTimer = 1.6 + Math.random() * 1.8;
+                  } else {
+                    const angleToAnchor = Math.atan2(dxA, dzA);
+                    const chosen =
+                      distAnchor > 18
+                        ? angleToAnchor + (Math.random() - 0.5) * 0.9
+                        : Math.random() * Math.PI * 2;
+                    dino.wanderDirX = Math.sin(chosen);
+                    dino.wanderDirZ = Math.cos(chosen);
+                    dino.wanderTimer = 2.4 + Math.random() * 2.2;
+                  }
+                }
+                moveX = dino.wanderDirX;
+                moveZ = dino.wanderDirZ;
+                moveSpeed = Math.hypot(moveX, moveZ) > 0.1 ? cfg.walkSpeed * 0.85 : 0;
+              }
             }
           }
+        } else {
+          // Đứng yên hoàn toàn tại tọa độ hiện tại, chỉ chạy hoạt ảnh idle
+          moveSpeed = 0;
         }
       } else {
         // Wander theo tầng sinh thái
@@ -3321,6 +3646,7 @@ export class DinoManager {
       hasSaddle: d.hasSaddle,
       tamedPreference: d.tamedPreference,
       behavior: d.tamedPreference,
+      isAutoForaging: d.isAutoForaging,
       forageAnchor: d.forageAnchor ? { ...d.forageAnchor } : null,
       isShoulder: d.aiState === 'shoulder',
       position: { x: d.position.x, y: d.position.y, z: d.position.z },
@@ -3391,6 +3717,8 @@ export class DinoManager {
         tamingProgress: Math.round(d.tamingProgress),
         hasSaddle: d.hasSaddle,
         isFlying: d.isFlying,
+        isAutoForaging: d.tamed ? d.isAutoForaging : false,
+        isAttackingTarget: d.tamed && d.aiState === 'tamed_attack' && Boolean(d.combatTargetId),
         isForageBagFull: d.tamed ? this.isDinoForageBagFull(d) : false,
         isGrazing: d.forageGrazeTimer > 0,
         forageAnchor: d.tamed && d.forageAnchor ? { ...d.forageAnchor } : null,
@@ -3428,16 +3756,27 @@ export class DinoManager {
       if (st.tamed && st.forageAnchor !== undefined) {
         dino.forageAnchor = st.forageAnchor ? { ...st.forageAnchor } : null;
       }
+      if (st.tamed && st.isAutoForaging !== undefined) {
+        dino.isAutoForaging = Boolean(st.isAutoForaging);
+      }
+      dino.combatTargetId = st.isAttackingTarget ? 'remote-target' : null;
       dino.forageBagFull = Boolean(st.isForageBagFull);
       dino.forageGrazeTimer = st.isGrazing ? 0.5 : 0;
       if (dino.aiState !== 'ridden' && dino.aiState !== 'shoulder') {
-        dino.aiState = st.aiState;
-        if (
-          st.aiState === 'tamed_follow' ||
-          st.aiState === 'tamed_stay' ||
-          st.aiState === 'tamed_forage'
-        ) {
-          dino.tamedPreference = st.aiState;
+        const rawState = st.aiState as string;
+        if (rawState === 'tamed_forage') {
+          dino.aiState = 'tamed_stay';
+          dino.tamedPreference = 'tamed_stay';
+          dino.isAutoForaging = true;
+        } else {
+          dino.aiState = st.aiState;
+          if (
+            st.aiState === 'tamed_attack' ||
+            st.aiState === 'tamed_stay' ||
+            st.aiState === 'tamed_follow'
+          ) {
+            dino.tamedPreference = st.aiState;
+          }
         }
         dino.isFlying = st.isFlying;
         const existingTarget = this.remoteTargets.get(st.id);
@@ -3476,18 +3815,35 @@ export class DinoManager {
     );
   }
 
+  private resolveSerializedBehavior(
+    species: DinoSpecies,
+    sd: SerializedTamedDino
+  ): { behavior: TamedBehavior; isAutoForaging: boolean } {
+    const raw = (sd.behavior ?? sd.tamedPreference) as string | undefined;
+    const canForage = Boolean(DINO_SPECIES[species]?.canAutoForage);
+    if (raw === 'tamed_forage') {
+      return { behavior: 'tamed_stay', isAutoForaging: canForage };
+    }
+    const behavior: TamedBehavior =
+      raw === 'tamed_attack'
+        ? 'tamed_attack'
+        : raw === 'tamed_stay'
+        ? 'tamed_stay'
+        : 'tamed_follow';
+    const isAutoForaging =
+      canForage && behavior === 'tamed_stay' && Boolean(sd.isAutoForaging);
+    return { behavior, isAutoForaging };
+  }
+
   public applyRemoteDinoState(sd: SerializedTamedDino): void {
     const existing = this.getDinoById(sd.id);
     if (!existing) return;
-    const resolvedPref: TamedBehaviorMode =
-      sd.behavior === 'tamed_forage' || sd.tamedPreference === 'tamed_forage'
-        ? 'tamed_forage'
-        : sd.behavior === 'tamed_stay' || sd.tamedPreference === 'tamed_stay'
-        ? 'tamed_stay'
-        : 'tamed_follow';
-    existing.tamedPreference = resolvedPref;
+    const resolved = this.resolveSerializedBehavior(existing.species, sd);
+    existing.tamedPreference = resolved.behavior;
+    existing.isAutoForaging = resolved.isAutoForaging;
+    existing.combatTargetId = null;
     if (existing.aiState !== 'ridden' && existing.aiState !== 'shoulder') {
-      existing.aiState = resolvedPref;
+      existing.aiState = resolved.behavior;
     }
     existing.forageAnchor = sd.forageAnchor ? { ...sd.forageAnchor } : existing.forageAnchor;
     if (Array.isArray(sd.inventory)) {
@@ -3499,14 +3855,18 @@ export class DinoManager {
   public applyRemoteDinoTamed(sd: SerializedTamedDino, tamerName: string): void {
     const existing = this.getDinoById(sd.id);
     if (existing) {
+      const resolved = this.resolveSerializedBehavior(existing.species, sd);
       existing.tamed = true;
       existing.hp = sd.hp;
       existing.maxHp = sd.maxHp;
       existing.tamingProgress = 100;
       existing.hasSaddle = sd.hasSaddle;
       if (existing.saddleMesh) existing.saddleMesh.visible = sd.hasSaddle;
-      existing.aiState = sd.tamedPreference;
+      existing.tamedPreference = resolved.behavior;
+      existing.isAutoForaging = resolved.isAutoForaging;
+      existing.aiState = resolved.behavior;
     } else if (DINO_SPECIES[sd.species]) {
+      const resolved = this.resolveSerializedBehavior(sd.species, sd);
       const spawned = this.spawnDinoAt(
         sd.species,
         sd.position.x,
@@ -3522,7 +3882,9 @@ export class DinoManager {
       spawned.tamingProgress = 100;
       spawned.hasSaddle = sd.hasSaddle;
       if (spawned.saddleMesh) spawned.saddleMesh.visible = sd.hasSaddle;
-      spawned.aiState = sd.tamedPreference;
+      spawned.tamedPreference = resolved.behavior;
+      spawned.isAutoForaging = resolved.isAutoForaging;
+      spawned.aiState = resolved.behavior;
     }
     useGameStore
       .getState()
@@ -3560,19 +3922,15 @@ export class DinoManager {
       spawned.tamed = true;
       spawned.tamingProgress = 100;
       spawned.hasSaddle = Boolean(sd.hasSaddle);
-      const rawPref = sd.behavior ?? sd.tamedPreference;
-      spawned.tamedPreference =
-        rawPref === 'tamed_forage' && DINO_SPECIES[sd.species].canAutoForage
-          ? 'tamed_forage'
-          : rawPref === 'tamed_stay'
-          ? 'tamed_stay'
-          : 'tamed_follow';
+      const resolved = this.resolveSerializedBehavior(sd.species, sd);
+      spawned.tamedPreference = resolved.behavior;
+      spawned.isAutoForaging = resolved.isAutoForaging;
       spawned.forageAnchor =
         sd.forageAnchor &&
         typeof sd.forageAnchor.x === 'number' &&
         typeof sd.forageAnchor.z === 'number'
           ? { x: sd.forageAnchor.x, z: sd.forageAnchor.z }
-          : spawned.tamedPreference === 'tamed_forage'
+          : spawned.isAutoForaging
           ? { x: sd.position.x, z: sd.position.z }
           : null;
       spawned.inventory = Array.isArray(sd.inventory)
@@ -3595,6 +3953,9 @@ export class DinoManager {
   }
 
   public resetForNewGame(): void {
+    this.playerTargetDinoId = null;
+    this.lastAttackedDinoId = null;
+    this.lastAttackedDinoTimer = 0;
     for (let i = this.dinos.length - 1; i >= 0; i--) {
       this.removeDinoOnly(this.dinos[i]);
     }

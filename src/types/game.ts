@@ -345,7 +345,7 @@ export type DinoVariant = 'normal' | 'tek' | 'alpha';
 
 export type DinoSizeClass = 'small' | 'medium' | 'large';
 
-export type TamedBehaviorMode = 'tamed_follow' | 'tamed_stay' | 'tamed_forage';
+export type TamedBehavior = 'tamed_attack' | 'tamed_stay' | 'tamed_follow';
 
 export type DinoAIState =
   | 'wander'
@@ -356,9 +356,9 @@ export type DinoAIState =
   | 'attack'
   | 'unconscious'
   | 'dead'
-  | 'tamed_follow'
+  | 'tamed_attack'
   | 'tamed_stay'
-  | 'tamed_forage'
+  | 'tamed_follow'
   | 'ridden'
   | 'shoulder'
   | 'carried';
@@ -375,7 +375,8 @@ export interface CryopodDinoData {
   maxStamina: number;
   maxWeight: number;
   hasSaddle: boolean;
-  tamedPreference: TamedBehaviorMode;
+  tamedPreference: TamedBehavior;
+  isAutoForaging?: boolean;
   forageAnchor?: { x: number; z: number } | null;
   inventory: InventoryItem[];
 }
@@ -668,6 +669,9 @@ export interface DinoSnapshot {
   canCarry: boolean;
   canAutoForage: boolean;
   forageRate: number;
+  tamedBehavior: TamedBehavior;
+  isAutoForaging: boolean;
+  isAttackingTarget: boolean;
   isForageBagFull: boolean;
   isGrazing: boolean;
   isFlying: boolean;

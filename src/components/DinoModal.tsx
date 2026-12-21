@@ -6,8 +6,6 @@ import {
   Cat,
   Cherry,
   FlaskConical,
-  Footprints,
-  Hand,
   Heart,
   Moon,
   Scale,
@@ -15,14 +13,13 @@ import {
   ShieldCheck,
   Snowflake,
   Sparkles,
-  Sprout,
   X,
   Zap,
 } from 'lucide-react';
 import { DINO_SPECIES, HABITAT_LABELS } from '../data/dinos';
 import { ITEMS } from '../data/items';
 import { countItemInList, useGameStore } from '../store/gameStore';
-import { DinoSnapshot, ItemId, TamedBehaviorMode } from '../types/game';
+import { DinoSnapshot, ItemId, TamedBehavior } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
 interface DinoModalProps {
@@ -32,7 +29,8 @@ interface DinoModalProps {
   onForceNarco: (dinoId: string) => void;
   onForceNarcotic: (dinoId: string) => void;
   onFeedHeal: (dinoId: string) => void;
-  onSetBehavior: (dinoId: string, mode: TamedBehaviorMode) => void;
+  onSetBehavior: (dinoId: string, mode: TamedBehavior) => void;
+  onToggleAutoForaging: (dinoId: string, enabled: boolean) => void;
   onEquipSaddle: (dinoId: string) => void;
   onMount: (dinoId: string) => void;
   onEquipShoulder: (dinoId: string) => void;
@@ -50,6 +48,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
   onForceNarcotic,
   onFeedHeal,
   onSetBehavior,
+  onToggleAutoForaging,
   onEquipSaddle,
   onMount,
   onEquipShoulder,
@@ -342,94 +341,115 @@ export const DinoModal: React.FC<DinoModalProps> = ({
           {/* BẢNG QUẢN LÝ THÚ (Đã thuần hóa) */}
           {dino.tamed && (
             <div className="space-y-3">
-              {/* Hành vi AI: Đi theo tôi / Đứng yên / Tự tìm hoa quả (+ Hồi máu) */}
-              <div
-                className={`grid gap-2 ${
-                  dino.canAutoForage
-                    ? 'grid-cols-2 sm:grid-cols-4'
-                    : 'grid-cols-2 sm:grid-cols-3'
-                }`}
-              >
+              {/* 3 Chế độ hành vi AI chuẩn: ⚔️ Tấn công / 🛑 Đứng yên / 👣 Đi theo */}
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => onSetBehavior(dino.id, 'tamed_follow')}
-                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition cursor-pointer active:scale-95 ${
-                    dino.aiState === 'tamed_follow'
-                      ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                  onClick={() => onSetBehavior(dino.id, 'tamed_attack')}
+                  className={`flex min-h-[46px] items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
+                    dino.tamedBehavior === 'tamed_attack'
+                      ? 'border-rose-400 bg-rose-500/30 text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.3)]'
                       : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <Footprints className="w-4 h-4 shrink-0" />
-                  <span>Đi theo tôi</span>
+                  <span>⚔️ Tấn công</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onSetBehavior(dino.id, 'tamed_stay')}
-                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition cursor-pointer active:scale-95 ${
-                    dino.aiState === 'tamed_stay'
-                      ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                  className={`flex min-h-[46px] items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
+                    dino.tamedBehavior === 'tamed_stay'
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.25)]'
                       : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <Hand className="w-4 h-4 shrink-0" />
-                  <span>Đứng yên</span>
+                  <span>🛑 Đứng yên</span>
                 </button>
-
-                {dino.canAutoForage && (
-                  <button
-                    type="button"
-                    onClick={() => onSetBehavior(dino.id, 'tamed_forage')}
-                    className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition cursor-pointer active:scale-95 ${
-                      dino.aiState === 'tamed_forage'
-                        ? 'border-lime-400 bg-lime-500/25 text-lime-100 shadow-[0_0_12px_rgba(163,230,53,0.3)]'
-                        : 'border-lime-400/30 bg-lime-500/10 text-lime-200 hover:bg-lime-500/20'
-                    }`}
-                  >
-                    <span>🌾 Tự tìm hoa quả</span>
-                  </button>
-                )}
 
                 <button
                   type="button"
-                  disabled={acceptedFoodOwned <= 0 || dino.hp >= dino.maxHp}
-                  onClick={() => onFeedHeal(dino.id)}
-                  className={`${
-                    dino.canAutoForage ? '' : 'col-span-2 sm:col-span-1'
-                  } flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition ${
-                    acceptedFoodOwned > 0 && dino.hp < dino.maxHp
-                      ? 'border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/30 text-white cursor-pointer active:scale-95'
-                      : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                  onClick={() => onSetBehavior(dino.id, 'tamed_follow')}
+                  className={`flex min-h-[46px] items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
+                    dino.tamedBehavior === 'tamed_follow'
+                      ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.25)]'
+                      : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <Heart className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span>{dino.hp >= dino.maxHp ? 'Đầy máu' : 'Hồi máu (+45)'}</span>
+                  <span>👣 Đi theo</span>
                 </button>
               </div>
 
-              {/* Trạng thái Gia súc Tự tìm hoa quả */}
-              {dino.canAutoForage && dino.aiState === 'tamed_forage' && (
-                <div
-                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-xs font-semibold ${
-                    dino.isForageBagFull
-                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
-                      : 'border-lime-400/40 bg-lime-500/12 text-lime-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {dino.isForageBagFull ? (
-                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
-                    ) : (
-                      <Sprout className="w-4 h-4 text-lime-300 shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {dino.isForageBagFull
-                        ? 'Túi đồ đầy — Cần thu hoạch để thú tiếp tục đi tìm ăn!'
-                        : `Đang tự tìm hoa quả quanh căn cứ (35m) • Năng suất x${dino.forageRate.toFixed(1)}`}
-                    </span>
-                  </div>
+              {dino.tamedBehavior === 'tamed_attack' && (
+                <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+                  Hộ vệ quanh bạn (~4–5m) • Chỉ truy đuổi thú hoang bạn nhắm tâm (&le;25m) hoặc vừa đánh trúng (10s), tự ngừng khi mục tiêu ngất/chết/quá 40m.
                 </div>
               )}
+
+              {/* Công tắc riêng cho nhóm Gia súc: 🌾 Tự tìm hoa quả quanh đây */}
+              {dino.canAutoForage && (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={dino.isAutoForaging}
+                    onClick={() => onToggleAutoForaging(dino.id, !dino.isAutoForaging)}
+                    className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2 text-left transition cursor-pointer active:scale-[0.99] ${
+                      dino.isAutoForaging
+                        ? 'border-lime-400/70 bg-lime-500/20 text-lime-100 shadow-[0_0_12px_rgba(163,230,53,0.2)]'
+                        : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-extrabold">
+                        🌾 Tự tìm hoa quả quanh đây
+                      </div>
+                      <div className="text-[11px] text-slate-300">
+                        {dino.isAutoForaging
+                          ? `Đang bật (bán kính 35m • Năng suất x${dino.forageRate.toFixed(1)}) — Tự tắt khi đổi sang Đi theo / Tấn công`
+                          : `Thả gia súc tự hái bụi quả vào túi (x${dino.forageRate.toFixed(1)}) quanh điểm đứng hiện tại`}
+                      </div>
+                    </div>
+                    <span
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                        dino.isAutoForaging ? 'bg-lime-400' : 'bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-slate-950 shadow transition-transform ${
+                          dino.isAutoForaging ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  {dino.isAutoForaging && dino.isForageBagFull && (
+                    <div className="flex items-center gap-2 rounded-2xl border border-amber-400/60 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-100">
+                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                      <span>Túi đồ đầy — Cần thu hoạch để thú tiếp tục đi tìm ăn!</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Nút Hồi máu cho thú */}
+              <button
+                type="button"
+                disabled={acceptedFoodOwned <= 0 || dino.hp >= dino.maxHp}
+                onClick={() => onFeedHeal(dino.id)}
+                className={`flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition ${
+                  acceptedFoodOwned > 0 && dino.hp < dino.maxHp
+                    ? 'border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/30 text-white cursor-pointer active:scale-95'
+                    : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                <Heart className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>
+                  {dino.hp >= dino.maxHp
+                    ? 'Đã đầy máu'
+                    : `Cho ăn hồi máu (+45 HP • Có ${acceptedFoodOwned})`}
+                </span>
+              </button>
 
               {/* Đeo lên vai (Thú vai / Pyromane) & Lắp yên + Cưỡi ngay */}
               {dino.isShoulderPet && (

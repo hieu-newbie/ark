@@ -1008,7 +1008,8 @@ export class Engine {
               : `${attackerName} tấn công bạn (-${finalDamage} Máu)!`,
             'warning'
           );
-        }
+        },
+        this.player.getIsRunning()
       );
       this.traps.update(dt, this.player.position, this.world.getCullRadius());
       this.buildings.update(dt, this.player.position, this.world.getCullRadius());

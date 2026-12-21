@@ -24,6 +24,7 @@ export class InputManager {
   private carryQueued = false;
   private skillQueued = false;
   private rotateBuildQueued = false;
+  private whistleQueued = false;
   private mobileSprintActive = false;
   private mobileAscendHeld = false;
   private mobileDescendHeld = false;
@@ -249,6 +250,8 @@ export class InputManager {
         }
       } else if (e.code === 'KeyC') {
         this.carryQueued = true;
+      } else if (e.code === 'KeyT') {
+        this.whistleQueued = true;
       } else if (e.code === 'KeyF') {
         // Khi đang cưỡi thú -> Phím F thi triển Kỹ năng đặc biệt (Rồng phun nguyên tố / Gầm / Hồi máu...); đi bộ -> ăn Quả mọng
         if (state.ridingDinoId) {
@@ -424,6 +427,11 @@ export class InputManager {
     this.rotateBuildQueued = true;
   }
 
+  public triggerWhistle(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.whistleQueued = true;
+  }
+
   public setMobileAscend(held: boolean): void {
     this.mobileAscendHeld = held;
     if (held) this.jumpQueued = true;
@@ -468,6 +476,12 @@ export class InputManager {
   public consumeRotateBuild(): boolean {
     const val = this.rotateBuildQueued;
     this.rotateBuildQueued = false;
+    return val;
+  }
+
+  public consumeWhistle(): boolean {
+    const val = this.whistleQueued;
+    this.whistleQueued = false;
     return val;
   }
 
@@ -548,6 +562,8 @@ export class InputManager {
     this.drinkQueued = false;
     this.carryQueued = false;
     this.skillQueued = false;
+    this.rotateBuildQueued = false;
+    this.whistleQueued = false;
     this.mobileSprintActive = false;
     this.mobileAscendHeld = false;
     this.mobileDescendHeld = false;

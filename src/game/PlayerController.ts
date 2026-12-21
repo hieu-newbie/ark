@@ -486,6 +486,7 @@ export class PlayerController {
       this.input.consumeCarry();
       this.input.consumeSkill();
       this.input.consumeRotateBuild();
+      this.input.consumeWhistle();
       this.syncAvatarAndCamera();
       this.updateTorchLight(dt);
       return;
@@ -644,6 +645,10 @@ export class PlayerController {
       this.camLookDir,
       dinoScanRange
     );
+    this.dinos.setPlayerAimTarget(aimedDino ? aimedDino.id : null, this.position);
+    if (this.input.consumeWhistle()) {
+      this.dinos.whistleCycleBehavior(this.position, aimedDino ? aimedDino.id : null);
+    }
     const interactDino = this.dinos.findInteractableDino(this.position, aimedDino, 5.4);
     const nearestPoop = this.dinos.findNearestPoop(this.position, 3.5);
     const nearestBuilding = this.buildings.findNearestBuilding(this.position, 4.8);
@@ -1380,18 +1385,30 @@ export class PlayerController {
 
     this.torchLight.intensity = 0;
 
-    // Đồng bộ TargetHUD & RiddenDino snapshot
+    // Đồng bộ TargetHUD, mục tiêu ngắm cho thú 'tamed_attack' & lệnh Huýt sáo [T] khi đang cưỡi
     this.camera.getWorldDirection(this.camLookDir);
+    const aimedWhileRiding = this.dinos.findTargetDino(
+      this.camera.position,
+      this.camLookDir,
+      24 + dist
+    );
+    const validAimedWhileRiding =
+      aimedWhileRiding && aimedWhileRiding.id !== mount.id ? aimedWhileRiding : null;
+    this.dinos.setPlayerAimTarget(
+      validAimedWhileRiding ? validAimedWhileRiding.id : null,
+      this.position
+    );
+    if (this.input.consumeWhistle()) {
+      this.dinos.whistleCycleBehavior(
+        this.position,
+        validAimedWhileRiding ? validAimedWhileRiding.id : null
+      );
+    }
     if (this.elapsed - this.lastDinoHudSync >= 0.08) {
       this.lastDinoHudSync = this.elapsed;
-      const aimed = this.dinos.findTargetDino(
-        this.camera.position,
-        this.camLookDir,
-        24 + dist
-      );
       store.setTargetDino(
-        aimed && aimed.id !== mount.id
-          ? this.dinos.toSnapshot(aimed, this.position)
+        validAimedWhileRiding
+          ? this.dinos.toSnapshot(validAimedWhileRiding, this.position)
           : null
       );
       store.setInteractableDino(null);

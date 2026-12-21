@@ -13,7 +13,7 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { Engine } from './game/Engine';
 import { InputManager } from './game/InputManager';
 import { useGameStore } from './store/gameStore';
-import { TamedBehaviorMode } from './types/game';
+import { TamedBehavior } from './types/game';
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -268,8 +268,12 @@ export const App: React.FC = () => {
     engineRef.current?.dinos.feedTamedDino(dinoId);
   };
 
-  const handleSetBehavior = (dinoId: string, mode: TamedBehaviorMode) => {
+  const handleSetBehavior = (dinoId: string, mode: TamedBehavior) => {
     engineRef.current?.dinos.setTamedBehavior(dinoId, mode);
+  };
+
+  const handleToggleAutoForaging = (dinoId: string, enabled: boolean) => {
+    engineRef.current?.dinos.setAutoForaging(dinoId, enabled);
   };
 
   const handleEquipSaddle = (dinoId: string) => {
@@ -418,6 +422,7 @@ export const App: React.FC = () => {
               onForceNarcotic={handleForceNarcotic}
               onFeedHeal={handleFeedHeal}
               onSetBehavior={handleSetBehavior}
+              onToggleAutoForaging={handleToggleAutoForaging}
               onEquipSaddle={handleEquipSaddle}
               onMount={handleMountDino}
               onEquipShoulder={handleEquipShoulder}

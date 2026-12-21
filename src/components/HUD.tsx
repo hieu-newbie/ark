@@ -717,7 +717,7 @@ export const HUD: React.FC<HUDProps> = ({
                 onClick={onRequestLock}
                 className="pointer-events-auto rounded-full border border-emerald-400/35 bg-slate-950/75 px-3.5 py-1.5 text-[11px] sm:text-xs font-medium text-emerald-200 shadow-lg backdrop-blur-md hover:bg-slate-900/90 transition cursor-pointer text-center"
               >
-                Nhấn chuột xoay góc nhìn • <span className="text-white font-semibold">I/Tab</span>: Túi đồ &amp; Bách khoa • <span className="text-white font-semibold">E</span>: Tương tác
+                Nhấn chuột xoay góc nhìn • <span className="text-white font-semibold">I/Tab</span>: Túi đồ &amp; Bách khoa • <span className="text-white font-semibold">E</span>: Tương tác • <span className="text-white font-semibold">T</span>: Huýt sáo thú
               </button>
             )}
           </div>

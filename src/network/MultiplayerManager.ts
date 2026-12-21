@@ -57,6 +57,8 @@ export interface NetDinoState {
   tamingProgress: number;
   hasSaddle: boolean;
   isFlying: boolean;
+  isAutoForaging?: boolean;
+  isAttackingTarget?: boolean;
   isForageBagFull?: boolean;
   isGrazing?: boolean;
   forageAnchor?: { x: number; z: number } | null;
