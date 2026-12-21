@@ -59,6 +59,11 @@ export interface DinoEntity {
   aiState: DinoAIState;
   tamedPreference: TamedBehavior;
   combatTargetId: string | null;
+  // Hệ sinh thái hoang dã tự cắn nhau (Wild-vs-Wild) & ăn xác 3 giây
+  wildTargetId: string | null;
+  wildFleeFromId: string | null;
+  corpseEatTimer: number;
+  wildScanTimer: number;
 
   // Chế độ Gia súc Tự tìm hoa quả (tách cờ boolean riêng, chỉ bật trên loài canAutoForage)
   isAutoForaging: boolean;
@@ -191,6 +196,7 @@ export class DinoManager {
   private dinos: DinoEntity[] = [];
   private poops: PoopEntity[] = [];
   public onClientDinoHit?: (hit: NetDinoHitPayload) => void;
+  public onClientBolaHit?: (dinoId: string) => void;
   public onDinoTamed?: (dino: SerializedTamedDino) => void;
   public onDinoStateChanged?: (dino: SerializedTamedDino) => void;
   public onDinoUnclaimed?: (dino: SerializedTamedDino, releaseToWild: boolean) => void;
@@ -775,6 +781,10 @@ export class DinoManager {
       aiState: 'wander',
       tamedPreference: 'tamed_follow',
       combatTargetId: null,
+      wildTargetId: null,
+      wildFleeFromId: null,
+      corpseEatTimer: 0,
+      wildScanTimer: 0.3 + Math.random() * 0.7,
       isAutoForaging: false,
       forageAnchor: null,
       forageTargetBushId: null,
@@ -1749,16 +1759,18 @@ export class DinoManager {
       return true;
     }
 
-    // Phản ứng AI khi bị tấn công
+    // Phản ứng AI khi bị người chơi tấn công
     if (dino.aiState !== 'unconscious') {
       if (cfg.behavior === 'passive') {
         dino.aiState = 'flee';
+        dino.wildFleeFromId = null;
         dino.fleeTimer = 8;
         if (cfg.canFly && !dino.isBolaTrapped) {
           dino.isFlying = true;
           dino.targetAltitude = Math.max(dino.position.y + 8, 16);
         }
       } else if (!dino.isCurled) {
+        dino.wildTargetId = null;
         dino.aiState = 'chase';
       }
     }
@@ -1781,6 +1793,20 @@ export class DinoManager {
     if (dino.aiState === 'unconscious') {
       store.pushNotice(`${dino.displayName} đã bất tỉnh rồi!`);
       return false;
+    }
+
+    // Ở chế độ Co-op Client: gửi yêu cầu trói Bola lên Host (Authoritative)
+    if (this.networkClientMode && this.onClientBolaHit) {
+      if (cfg.sizeClass === 'large' || dino.variant === 'alpha') {
+        store.pushNotice(
+          'Quái quá lớn! Bola không có tác dụng — Hãy dựng bẫy trụ hoặc Bẫy gấu!',
+          'warning'
+        );
+        return false;
+      }
+      this.onClientBolaHit(dinoId);
+      this.spawnHitParticles(dino.position, 0xeab308);
+      return true;
     }
 
     if (cfg.sizeClass === 'large' || dino.variant === 'alpha') {
@@ -3569,6 +3595,84 @@ export class DinoManager {
       this.runDynamicBiomeSpawner(playerPos);
     }
 
+    // Xử lý cú cắn trong hệ sinh thái hoang dã (Wild-vs-Wild) mà không làm loãng XP / toast của người chơi
+    const applyWildDinoAttack = (attacker: DinoEntity, victim: DinoEntity): void => {
+      const aCfg = DINO_SPECIES[attacker.species];
+      const vCfg = DINO_SPECIES[victim.species];
+      const alphaBoost = attacker.variant === 'alpha' ? 1.6 : 1.0;
+      const spinoBoost =
+        attacker.species === 'spinosaurus' && attacker.waterBuffTimer > 0 ? 1.25 : 1.0;
+      let dmg = Math.max(6, Math.round(aCfg.wildDamage * alphaBoost * spinoBoost));
+
+      if (victim.species === 'doedicurus' && victim.isCurled) {
+        dmg = Math.max(1, Math.round(dmg * 0.3));
+      }
+
+      victim.hp = Math.max(0, victim.hp - dmg);
+      victim.hitTimer = 0.26;
+      this.spawnHitParticles(victim.position, 0xef4444);
+
+      if (victim.position.distanceTo(playerPos) <= 38) {
+        this.spawnDamagePopup(victim.position, victim.actualHeight, dmg, dmg >= 55);
+      }
+
+      // Knockback khi quái lớn cắn / húc trúng
+      if (aCfg.sizeClass === 'large' && victim.hp > 0 && !victim.isBolaTrapped) {
+        this.applyKnockback(victim, attacker.position, 9.5);
+      }
+
+      // Doedicurus cuộn tròn khi HP < 35%
+      if (
+        victim.species === 'doedicurus' &&
+        !victim.isCurled &&
+        victim.hp > 0 &&
+        victim.hp / victim.maxHp < 0.35
+      ) {
+        victim.isCurled = true;
+      }
+
+      if (victim.hp <= 0) {
+        victim.aiState = 'dead';
+        victim.isFlying = false;
+        victim.isCurled = false;
+        victim.isBolaTrapped = false;
+        victim.bolaTimer = 0;
+        victim.bearTrapTimer = 0;
+        victim.poisonTimer = 0;
+        victim.poisonTorporRemaining = 0;
+        victim.bolaWrapMesh.visible = false;
+        victim.wildTargetId = null;
+        victim.wildFleeFromId = null;
+        victim.corpseTimer = CORPSE_DURATION;
+        victim.corpseHarvestLeft = 3;
+
+        attacker.wildTargetId = null;
+        attacker.aiState = 'wander';
+        // Quái ăn thịt hạ gục con mồi -> cúi xuống ăn xác 3 giây (hồi 20% HP) rồi mới đi săn tiếp!
+        if (aCfg.diet === 'carnivore' || aCfg.diet === 'piscivore') {
+          attacker.corpseEatTimer = 3.0;
+        }
+        return;
+      }
+
+      // Phản ứng AI của nạn nhân hoang dã
+      if (!victim.tamed && !victim.isUnclaimed && victim.aiState !== 'unconscious') {
+        if (vCfg.behavior === 'passive') {
+          victim.aiState = 'flee';
+          victim.wildFleeFromId = attacker.id;
+          victim.fleeTimer = 8;
+          if (vCfg.canFly && !victim.isBolaTrapped) {
+            victim.isFlying = true;
+            victim.targetAltitude = Math.max(victim.position.y + 8, 16);
+          }
+        } else if (!victim.isCurled) {
+          // Nhóm Trung lập (Trike, Stego, Anky, Therizino, Mammoth, Bronto...) & Hung dữ lập tức phản công!
+          victim.wildTargetId = attacker.id;
+          victim.aiState = 'chase';
+        }
+      }
+    };
+
     // 2. Cập nhật AI, Distance Culling & hoạt ảnh cho từng sinh vật
     for (let i = this.dinos.length - 1; i >= 0; i--) {
       const dino = this.dinos[i];
@@ -3821,20 +3925,16 @@ export class DinoManager {
       let moveX = 0;
       let moveZ = 0;
 
-      // Phát hiện người chơi cho Aggressive và Territorial (không tấn công nếu đang Vô chủ hoặc vừa thả về tự nhiên trong 15s)
-      if (
-        !dino.tamed &&
-        !dino.isUnclaimed &&
-        dino.releasePeaceTimer <= 0 &&
-        !playerDead &&
-        dino.aiState === 'wander'
-      ) {
-        if (cfg.behavior === 'aggressive' && distToPlayer <= cfg.detectRange) {
-          // Megalodon chỉ đuổi khi người chơi ở sát/dưới mặt nước
-          if (cfg.habitat !== 'aquatic' || playerPos.y <= this.world.waterLevel + 0.65) {
-            dino.aiState = 'chase';
-          }
-        } else if (cfg.behavior === 'territorial' && distToPlayer <= cfg.detectRange) {
+      // Phát hiện mục tiêu (Người chơi & Quái hoang khác loài trong bán kính 100m quanh người chơi)
+      if (!dino.tamed && !dino.isUnclaimed && dino.aiState === 'wander' && dino.corpseEatTimer <= 0) {
+        const playerEligible =
+          !playerDead &&
+          dino.releasePeaceTimer <= 0 &&
+          distToPlayer <= cfg.detectRange &&
+          (cfg.habitat !== 'aquatic' || playerPos.y <= this.world.waterLevel + 0.65);
+
+        if (cfg.behavior === 'territorial' && playerEligible) {
+          dino.wildTargetId = null;
           dino.aiState = 'warning';
           dino.warningTimer = 2.4;
           useGameStore
@@ -3843,11 +3943,169 @@ export class DinoManager {
               `${dino.displayName} đang cảnh báo lãnh thổ! Hãy lùi lại!`,
               'warning'
             );
+        } else if (cfg.behavior === 'aggressive') {
+          let bestWild: DinoEntity | null = null;
+          let bestWildDist = Infinity;
+
+          // Chỉ quét quái hoang đánh nhau trong bán kính 100 đơn vị quanh người chơi & giãn nhịp để tối ưu FPS
+          dino.wildScanTimer -= dt;
+          if (distToPlayer <= 100 && dino.wildScanTimer <= 0) {
+            dino.wildScanTimer = 0.55 + Math.random() * 0.45;
+            const scanRange = Math.max(28, Math.min(35, cfg.detectRange + 8));
+            for (let j = 0; j < this.dinos.length; j++) {
+              const other = this.dinos[j];
+              if (
+                other.id === dino.id ||
+                other.species === dino.species ||
+                other.tamed ||
+                other.isUnclaimed ||
+                other.hp <= 0 ||
+                other.aiState === 'dead' ||
+                other.aiState === 'unconscious' ||
+                other.aiState === 'carried' ||
+                other.aiState === 'shoulder'
+              ) {
+                continue;
+              }
+              const dOther = dino.position.distanceTo(other.position);
+              if (dOther > scanRange || dOther >= bestWildDist) continue;
+
+              // Đảm bảo tương thích môi trường (cá biển không đuổi thú trên đồi, thú cạn không đuổi cá giữa biển)
+              const otherTerrain = this.world.getTerrainHeight(other.position.x, other.position.z);
+              if (cfg.habitat === 'aquatic' && otherTerrain > -0.45) continue;
+              if (cfg.habitat === 'land' && (otherTerrain < 0.25 || other.isFlying)) continue;
+
+              bestWildDist = dOther;
+              bestWild = other;
+            }
+          }
+
+          if (playerEligible && (!bestWild || distToPlayer <= bestWildDist)) {
+            dino.wildTargetId = null;
+            dino.aiState = 'chase';
+          } else if (bestWild) {
+            dino.wildTargetId = bestWild.id;
+            dino.aiState = 'chase';
+          }
+        } else if (cfg.behavior === 'passive' && distToPlayer <= 100) {
+          // Nhóm thụ động: bỏ chạy hoảng loạn nếu có quái ăn thịt áp sát trong 11m
+          dino.wildScanTimer -= dt;
+          if (dino.wildScanTimer <= 0) {
+            dino.wildScanTimer = 0.65 + Math.random() * 0.45;
+            for (let j = 0; j < this.dinos.length; j++) {
+              const other = this.dinos[j];
+              if (
+                other.id === dino.id ||
+                other.species === dino.species ||
+                other.tamed ||
+                other.hp <= 0 ||
+                other.aiState === 'dead' ||
+                other.aiState === 'unconscious'
+              ) {
+                continue;
+              }
+              if (DINO_SPECIES[other.species].behavior !== 'aggressive') continue;
+              if (dino.position.distanceTo(other.position) <= 11.5) {
+                dino.aiState = 'flee';
+                dino.wildFleeFromId = other.id;
+                dino.fleeTimer = 6.5;
+                if (cfg.canFly && !dino.isBolaTrapped) {
+                  dino.isFlying = true;
+                  dino.targetAltitude = Math.max(dino.position.y + 8, 16);
+                }
+                break;
+              }
+            }
+          }
         }
       }
 
-      if (dino.aiState === 'torpor_flee') {
+      // Xử lý Phản kháng cận chiến khi bị trói Bola (khóa tọa độ x/z tại chỗ nhưng vẫn xoay chậm & cắn phía trước!)
+      if (dino.isBolaTrapped && !dino.tamed && !dino.isUnclaimed) {
+        moveSpeed = 0;
+        const alphaScale = dino.variant === 'alpha' ? 1.25 : 1;
+        const bolaBiteRange = dino.colliderRadius * alphaScale + 2.2;
+        const fwdX = Math.sin(dino.yaw);
+        const fwdZ = Math.cos(dino.yaw);
+
+        if (cfg.wildDamage > 0) {
+          // Ưu tiên kiểm tra người chơi đứng trong tầm cắn cận chiến trước mặt nó
+          let retaliated = false;
+          if (!playerDead && distToPlayer <= bolaBiteRange) {
+            const dotP =
+              distToPlayer > 0.01 ? (dxPlayer * fwdX + dzPlayer * fwdZ) / distToPlayer : 1;
+            // Nếu người chơi chưa vòng hẳn ra sau đuôi -> xoay thân chậm về phía người chơi
+            if (dotP > -0.15) {
+              dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 1.45);
+            }
+            // Chỉ tung đòn cắn khi mục tiêu nằm trong góc phía trước đầu (~140°)
+            if (dotP >= 0.35 && dino.attackCooldown <= 0) {
+              dino.attackCooldown = 1.4;
+              dino.attackAnimTimer = 0.4;
+              const alphaBoost = dino.variant === 'alpha' ? 1.6 : 1.0;
+              const spinoBoost =
+                dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+              onDamagePlayer(
+                Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
+                dino.displayName
+              );
+            }
+            retaliated = true;
+          }
+
+          // Nếu có sinh vật khác (hoang dã hoặc thú thuần) đứng sát trước đầu khi đang bị trói -> cũng cắn trả!
+          if (!retaliated) {
+            let closeOther: DinoEntity | null = null;
+            let closeOtherDist = Infinity;
+            for (let j = 0; j < this.dinos.length; j++) {
+              const other = this.dinos[j];
+              if (
+                other.id === dino.id ||
+                other.hp <= 0 ||
+                other.aiState === 'dead' ||
+                other.aiState === 'unconscious' ||
+                other.aiState === 'shoulder' ||
+                other.aiState === 'carried'
+              ) {
+                continue;
+              }
+              if (!other.tamed && other.species === dino.species) continue;
+              const dO = Math.hypot(
+                other.position.x - dino.position.x,
+                other.position.z - dino.position.z
+              );
+              const limitO = bolaBiteRange + other.colliderRadius * 0.45;
+              if (dO <= limitO && dO < closeOtherDist) {
+                closeOtherDist = dO;
+                closeOther = other;
+              }
+            }
+            if (closeOther) {
+              const ox = closeOther.position.x - dino.position.x;
+              const oz = closeOther.position.z - dino.position.z;
+              const dotO = closeOtherDist > 0.01 ? (ox * fwdX + oz * fwdZ) / closeOtherDist : 1;
+              if (dotO > -0.15) {
+                dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(ox, oz), dt * 1.45);
+              }
+              if (dotO >= 0.35 && dino.attackCooldown <= 0) {
+                dino.attackCooldown = 1.4;
+                dino.attackAnimTimer = 0.4;
+                applyWildDinoAttack(dino, closeOther);
+              }
+            }
+          }
+        }
+      } else if (!dino.tamed && !dino.isUnclaimed && dino.corpseEatTimer > 0) {
+        // Quái ăn thịt dừng cúi đầu ăn xác 3 giây sau khi hạ gục con mồi, hồi tổng cộng +20% HP
+        dino.corpseEatTimer = Math.max(0, dino.corpseEatTimer - dt);
+        dino.hp = Math.min(dino.maxHp, dino.hp + ((dino.maxHp * 0.2) / 3.0) * dt);
+        moveSpeed = 0;
+        if (Math.random() < dt * 2.5) {
+          this.spawnHitParticles(dino.position, 0xdc2626);
+        }
+      } else if (dino.aiState === 'torpor_flee') {
         // Hoảng loạn bỏ chạy ngược hướng người chơi ở tốc độ cao (kể cả Rex/Raptor/Spino/Theri!)
+        dino.wildTargetId = null;
         const awayLen = Math.max(0.01, distToPlayer);
         moveX = -dxPlayer / awayLen;
         moveZ = -dzPlayer / awayLen;
@@ -3868,41 +4126,105 @@ export class DinoManager {
         dino.fleeTimer -= dt;
         if (dino.fleeTimer <= 0) {
           dino.aiState = 'wander';
+          dino.wildFleeFromId = null;
         } else {
-          const awayLen = Math.max(0.01, distToPlayer);
-          moveX = -dxPlayer / awayLen;
-          moveZ = -dzPlayer / awayLen;
+          // Chạy ngược hướng kẻ thù (quái ăn thịt nếu có, ngược lại chạy khỏi người chơi)
+          const threat = dino.wildFleeFromId ? this.getDinoById(dino.wildFleeFromId) : undefined;
+          if (threat && threat.hp > 0 && threat.aiState !== 'dead') {
+            const dxT = threat.position.x - dino.position.x;
+            const dzT = threat.position.z - dino.position.z;
+            const lenT = Math.max(0.01, Math.hypot(dxT, dzT));
+            moveX = -dxT / lenT;
+            moveZ = -dzT / lenT;
+          } else {
+            const awayLen = Math.max(0.01, distToPlayer);
+            moveX = -dxPlayer / awayLen;
+            moveZ = -dzPlayer / awayLen;
+          }
           moveSpeed = (cfg.canFly ? cfg.flySpeed ?? cfg.runSpeed : cfg.runSpeed) * 0.82;
         }
       } else if (dino.aiState === 'chase' || dino.aiState === 'attack') {
-        const lostAggro =
-          playerDead ||
-          distToPlayer > 30 ||
-          (cfg.habitat === 'aquatic' && playerPos.y > this.world.waterLevel + 1.2);
+        // Nhánh A: Quái hoang truy đuổi & cắn nhau với 1 con quái hoang khác loài
+        if (!dino.tamed && !dino.isUnclaimed && dino.wildTargetId) {
+          const prey = this.getDinoById(dino.wildTargetId);
+          const preyDist = prey
+            ? Math.hypot(prey.position.x - dino.position.x, prey.position.z - dino.position.z)
+            : Infinity;
+          const invalidPrey =
+            !prey ||
+            prey.tamed ||
+            prey.isUnclaimed ||
+            prey.hp <= 0 ||
+            prey.aiState === 'dead' ||
+            prey.aiState === 'unconscious' ||
+            prey.aiState === 'carried' ||
+            prey.aiState === 'shoulder' ||
+            preyDist > 42 ||
+            distToPlayer > 115;
 
-        if (lostAggro) {
-          dino.aiState = 'wander';
-        } else if (distToPlayer <= cfg.attackRange) {
-          dino.aiState = 'attack';
-          dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 8);
-          if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
-            dino.attackCooldown = 1.35;
-            dino.attackAnimTimer = 0.34;
-            const alphaBoost = dino.variant === 'alpha' ? 1.6 : 1.0;
-            const spinoBoost =
-              dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
-            onDamagePlayer(
-              Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
-              dino.displayName
+          if (invalidPrey) {
+            dino.wildTargetId = null;
+            dino.aiState = 'wander';
+          } else {
+            const px = prey.position.x - dino.position.x;
+            const pz = prey.position.z - dino.position.z;
+            const reach = Math.max(
+              cfg.attackRange,
+              dino.colliderRadius + prey.colliderRadius + 1.6
             );
+
+            if (preyDist <= reach) {
+              dino.aiState = 'attack';
+              dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(px, pz), dt * 8);
+              if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
+                dino.attackCooldown = 1.35;
+                dino.attackAnimTimer = 0.4;
+                applyWildDinoAttack(dino, prey);
+              }
+            } else {
+              dino.aiState = 'chase';
+              moveX = px / Math.max(0.01, preyDist);
+              moveZ = pz / Math.max(0.01, preyDist);
+              const spinoSpd =
+                dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+              moveSpeed = cfg.runSpeed * 0.72 * spinoSpd;
+              if (cfg.canFly) {
+                dino.isFlying = preyDist > 8 || prey.isFlying;
+                dino.targetAltitude = Math.max(prey.position.y + 1.6, 3.2);
+              }
+            }
           }
         } else {
-          dino.aiState = 'chase';
-          moveX = dxPlayer / Math.max(0.01, distToPlayer);
-          moveZ = dzPlayer / Math.max(0.01, distToPlayer);
-          const spinoSpd =
-            dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
-          moveSpeed = cfg.runSpeed * 0.68 * spinoSpd;
+          // Nhánh B: Quái hoang truy đuổi & tấn công người chơi
+          const lostAggro =
+            playerDead ||
+            distToPlayer > 30 ||
+            (cfg.habitat === 'aquatic' && playerPos.y > this.world.waterLevel + 1.2);
+
+          if (lostAggro) {
+            dino.aiState = 'wander';
+          } else if (distToPlayer <= cfg.attackRange) {
+            dino.aiState = 'attack';
+            dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 8);
+            if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
+              dino.attackCooldown = 1.35;
+              dino.attackAnimTimer = 0.36;
+              const alphaBoost = dino.variant === 'alpha' ? 1.6 : 1.0;
+              const spinoBoost =
+                dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+              onDamagePlayer(
+                Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
+                dino.displayName
+              );
+            }
+          } else {
+            dino.aiState = 'chase';
+            moveX = dxPlayer / Math.max(0.01, distToPlayer);
+            moveZ = dzPlayer / Math.max(0.01, distToPlayer);
+            const spinoSpd =
+              dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+            moveSpeed = cfg.runSpeed * 0.68 * spinoSpd;
+          }
         }
       } else if (dino.aiState === 'tamed_attack') {
         // === CHẾ ĐỘ ⚔️ TẤN CÔNG: Hộ vệ quanh người chơi (~4-5m), chỉ truy đuổi mục tiêu ngắm (<=25m) hoặc vừa bị đánh (10s) ===
@@ -4189,10 +4511,12 @@ export class DinoManager {
             : 0;
       }
 
-      // Khóa chặt di chuyển nếu đang bị trói Bola (30s) hoặc dính Bẫy gấu lớn (12s)
+      // Khóa chặt di chuyển (x, z) nếu đang bị trói Bola (30s) hoặc dính Bẫy gấu lớn (12s) — vẫn cho phép cắn trả ở trên!
       const isImmobilized = dino.isBolaTrapped || dino.bearTrapTimer > 0;
       if (isImmobilized) {
         moveSpeed = 0;
+        dino.knockbackVelX = 0;
+        dino.knockbackVelZ = 0;
       }
 
       if (moveSpeed > 0.05) {
@@ -4528,8 +4852,14 @@ export class DinoManager {
       }
     }
 
-    // Hoạt ảnh bước đi của chân
-    if (moveSpeed > 0.2 && !dino.isFlying) {
+    // Hoạt ảnh bước đi của chân (hoặc giãy giụa mạnh khi bị trói dây Bola!)
+    if (dino.isBolaTrapped) {
+      dino.bodyPivot.rotation.z += Math.sin(elapsed * 14 + dino.animSeed) * 0.065;
+      dino.legs.forEach((leg, idx) => {
+        const sign = idx % 2 === 0 ? 1 : -1;
+        leg.rotation.x = Math.sin(elapsed * 16 + dino.animSeed + idx * 1.1) * 0.24 * sign;
+      });
+    } else if (moveSpeed > 0.2 && !dino.isFlying) {
       dino.walkPhase += dt * (4.5 + moveSpeed * 0.85);
       const amp = Math.min(0.72, 0.25 + moveSpeed * 0.04);
       dino.legs.forEach((leg, idx) => {
@@ -4571,8 +4901,8 @@ export class DinoManager {
         Math.sin(elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.35) * tailAmp + whipSwing;
     }
 
-    // Cổ vươn nhẹ theo nhịp thở khi đứng yên, cúi xuống khi gặm bụi quả & chồm tới khi tấn công
-    const isGrazingNow = dino.forageGrazeTimer > 0;
+    // Cổ vươn nhẹ theo nhịp thở khi đứng yên, cúi xuống khi gặm bụi quả / ăn xác (3s) & chồm tới khi tấn công
+    const isGrazingNow = dino.forageGrazeTimer > 0 || dino.corpseEatTimer > 0;
     if (dino.neckPivot) {
       const neckBreath = Math.sin(elapsed * 2.55 + dino.animSeed) * 0.055;
       const lungePitch =
@@ -4612,6 +4942,9 @@ export class DinoManager {
         targetOpen = 0.08 + p * 0.56;
       } else if (isGrazingNow) {
         targetOpen = 0.06 + Math.abs(Math.sin(elapsed * 8.5 + phaseOffset)) * 0.24;
+      } else if (dino.isBolaTrapped) {
+        // Gầm gừ liên tục khi bị trói dây Bola
+        targetOpen = 0.22 + Math.abs(Math.sin(elapsed * 9 + phaseOffset)) * 0.16;
       } else if (dino.aiState === 'chase' || dino.aiState === 'warning') {
         targetOpen = 0.16 + Math.sin(elapsed * 7.5 + phaseOffset) * 0.08;
       }
@@ -4807,6 +5140,9 @@ export class DinoManager {
         hasSaddle: d.hasSaddle,
         isFlying: d.isFlying,
         isAttacking: d.attackAnimTimer > 0,
+        isBolaTrapped: d.isBolaTrapped,
+        bolaRemaining: Math.ceil(d.bolaTimer),
+        isEatingCorpse: d.corpseEatTimer > 0,
         isAutoForaging: d.tamed ? d.isAutoForaging : false,
         isAttackingTarget: d.tamed && d.aiState === 'tamed_attack' && Boolean(d.combatTargetId),
         isForageBagFull: d.tamed ? this.isDinoForageBagFull(d) : false,
@@ -4859,6 +5195,10 @@ export class DinoManager {
       dino.combatTargetId = st.isAttackingTarget ? 'remote-target' : null;
       dino.forageBagFull = Boolean(st.isForageBagFull);
       dino.forageGrazeTimer = st.isGrazing ? 0.5 : 0;
+      dino.corpseEatTimer = st.isEatingCorpse ? 0.5 : 0;
+      dino.isBolaTrapped = Boolean(st.isBolaTrapped);
+      dino.bolaTimer = st.bolaRemaining ?? 0;
+      dino.bolaWrapMesh.visible = dino.isBolaTrapped;
       if (st.isAttacking && dino.attackAnimTimer <= 0.05) {
         dino.attackAnimTimer = 0.36;
       }

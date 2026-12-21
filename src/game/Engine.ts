@@ -342,6 +342,9 @@ export class Engine {
       applyRemoteDinoHit: (hit) => {
         this.dinos.applyRemoteDinoHit(hit);
       },
+      applyRemoteDinoBola: (dinoId) => {
+        this.dinos.applyBolaHit(dinoId);
+      },
       applyRemoteMountAttack: (dinoId, yaw) => {
         this.dinos.applyRemoteMountAttack(dinoId, yaw);
       },
@@ -377,6 +380,7 @@ export class Engine {
     this.world.onResourceHit = (resId, dmg, depleted) =>
       this.multiplayer.emitResourceHit(resId, dmg, depleted);
     this.dinos.onClientDinoHit = (hit) => this.multiplayer.emitDinoHit(hit);
+    this.dinos.onClientBolaHit = (dinoId) => this.multiplayer.emitDinoBola(dinoId);
     this.dinos.onMountAttack = (dinoId, yaw) => this.multiplayer.emitMountAttack(dinoId, yaw);
     this.dinos.onDinoTamed = (dino) => this.multiplayer.emitDinoTamed(dino);
     this.dinos.onDinoStateChanged = (dino) => this.multiplayer.emitDinoState(dino);

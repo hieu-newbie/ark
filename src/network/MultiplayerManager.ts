@@ -61,6 +61,9 @@ export interface NetDinoState {
   hasSaddle: boolean;
   isFlying: boolean;
   isAttacking?: boolean;
+  isBolaTrapped?: boolean;
+  bolaRemaining?: number;
+  isEatingCorpse?: boolean;
   isAutoForaging?: boolean;
   isAttackingTarget?: boolean;
   isForageBagFull?: boolean;
@@ -138,6 +141,7 @@ type NetPacket =
   | { type: 'trap_remove'; trapId: string }
   | { type: 'resource_hit'; resourceId: string; damage: number; depleted: boolean }
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
+  | { type: 'dino_bola'; dinoId: string }
   | { type: 'dino_mount_attack'; dinoId: string; yaw: number }
   | { type: 'dino_tamed'; dino: SerializedTamedDino; tamerName: string }
   | { type: 'dino_state'; dino: SerializedTamedDino }
@@ -170,6 +174,7 @@ export interface MultiplayerHandlers {
   applyRemoteTrapRemove: (trapId: string) => void;
   applyRemoteResourceHit: (resourceId: string, damage: number, depleted: boolean) => void;
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
+  applyRemoteDinoBola: (dinoId: string) => void;
   applyRemoteMountAttack: (dinoId: string, yaw: number) => void;
   applyRemoteDinoTamed: (dino: SerializedTamedDino, tamerName: string) => void;
   applyRemoteDinoState: (dino: SerializedTamedDino) => void;
@@ -749,6 +754,11 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'dino_bola') {
+      this.handlers.applyRemoteDinoBola(packet.dinoId);
+      return;
+    }
+
     if (packet.type === 'dino_mount_attack') {
       this.handlers.applyRemoteMountAttack(packet.dinoId, packet.yaw);
       this.broadcastFromHost(packet, conn.peer);
@@ -1070,6 +1080,12 @@ export class MultiplayerManager {
   public emitDinoHit(hit: NetDinoHitPayload): void {
     if (this.role === 'client') {
       this.sendPacket(this.hostConn, { type: 'dino_hit', hit });
+    }
+  }
+
+  public emitDinoBola(dinoId: string): void {
+    if (this.role === 'client') {
+      this.sendPacket(this.hostConn, { type: 'dino_bola', dinoId });
     }
   }
 
