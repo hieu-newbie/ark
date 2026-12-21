@@ -126,15 +126,16 @@ class GLBModelCacheManager {
     if (this.manifestPromise) return this.manifestPromise;
 
     this.manifestPromise = (async () => {
+      const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
       try {
-        const res = await fetch('./models/manifest.json', { cache: 'no-store' });
+        const res = await fetch(`${base}models/manifest.json`, { cache: 'no-store' });
         if (res.ok) {
           const data = (await res.json()) as { models?: unknown };
           if (Array.isArray(data.models)) {
             for (const entry of data.models) {
               if (typeof entry !== 'string' || !entry.toLowerCase().endsWith('.glb')) continue;
-              const base = entry.slice(0, -4).toLowerCase();
-              this.availableFiles.set(base, `./models/${encodeURIComponent(entry)}`);
+              const baseName = entry.slice(0, -4).toLowerCase();
+              this.availableFiles.set(baseName, `${base}models/${encodeURIComponent(entry)}`);
             }
           }
         }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ark-pocket-3d-static-v1';
+const CACHE_NAME = 'ark-pocket-3d-static-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -49,13 +49,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Điều hướng trang: ưu tiên mạng mới nhất, fallback cache khi mất mạng
+  // Điều hướng trang: ưu tiên mạng mới nhất (tránh lưu cache HTML lỗi 404 hoặc bản cũ gây màn hình trắng)
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          if (res && res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
           return res;
         })
         .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')))
@@ -63,12 +65,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // File tĩnh (JS/CSS/Icons/GLB/Manifest): trả từ cache nhanh + cập nhật nền
+  // File tĩnh (JS/CSS/Icons/GLB/Manifest): chỉ cache phản hồi 200 hợp lệ, tránh cache nhầm trang lỗi HTML cho JS/CSS
   event.respondWith(
     caches.match(req).then((cached) => {
       const networkFetch = fetch(req)
         .then((res) => {
-          if (res && res.status === 200 && res.type === 'basic') {
+          const contentType = res.headers.get('content-type') || '';
+          const isCodeAsset =
+            url.pathname.endsWith('.js') || url.pathname.endsWith('.css');
+          const validType = !isCodeAsset || !contentType.includes('text/html');
+          if (res && res.ok && res.type === 'basic' && validType) {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
           }

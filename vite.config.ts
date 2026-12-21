@@ -30,7 +30,7 @@ function arkModelsManifestPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const cleanUrl = (req.url ?? '').split('?')[0];
-        if (cleanUrl === '/models/manifest.json') {
+        if (cleanUrl === '/models/manifest.json' || cleanUrl.endsWith('/models/manifest.json')) {
           const payload = JSON.stringify({ models: scanGlbModels(modelsDir) });
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -55,7 +55,7 @@ function arkModelsManifestPlugin(): Plugin {
 }
 
 export default defineConfig({
-  base: './',
+  base: '/ark/',
   plugins: [react(), arkModelsManifestPlugin()],
   server: {
     host: true,

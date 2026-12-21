@@ -9,11 +9,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>
 );
 
-// Đăng ký Service Worker PWA (hỗ trợ cài đặt ứng dụng lên màn hình chính điện thoại & mở lại nhanh)
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+// Đăng ký Service Worker PWA ở bản production (tự ghép đúng BASE_URL `/ark/` cho GitHub Pages)
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Bỏ qua an toàn trên môi trường không hỗ trợ Service Worker
-    });
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+    navigator.serviceWorker
+      .register(`${base}sw.js`, { scope: base })
+      .catch(() => {
+        // Bỏ qua an toàn trên môi trường không hỗ trợ Service Worker
+      });
   });
 }
