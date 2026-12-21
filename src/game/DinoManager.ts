@@ -59,6 +59,7 @@ export interface DinoEntity {
   inventory: InventoryItem[];
   aiState: DinoAIState;
   tamedPreference: TamedBehavior;
+  isFollowingActive: boolean;
   combatTargetId: string | null;
   // Hệ sinh thái hoang dã tự cắn nhau (Wild-vs-Wild) & ăn xác 3 giây
   wildTargetId: string | null;
@@ -237,6 +238,7 @@ export class DinoManager {
   private playerTargetDinoId: string | null = null;
   private lastAttackedDinoId: string | null = null;
   private lastAttackedDinoTimer = 0;
+  private readonly followSlotMap = new Map<string, number>();
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpSeat = new THREE.Vector3();
@@ -679,13 +681,14 @@ export class DinoManager {
     }
 
     const cfg = DINO_SPECIES[dino.species];
-    const desiredDist = Math.max(4.0, dino.colliderRadius * 0.65 + 2.8);
+    const effectiveRadius = dino.colliderRadius * (dino.variant === 'alpha' ? 1.15 : 1.0);
+    const desiredDist = Math.max(4.5, effectiveRadius + 3.5);
 
-    // Tìm điểm đặt an toàn cách người chơi ~4 đơn vị, khớp đúng getTerrainHeight(x, z)
-    let bestX = playerPos.x - Math.sin(playerYaw) * desiredDist;
-    let bestZ = playerPos.z - Math.cos(playerYaw) * desiredDist;
+    // Tìm điểm đặt an toàn ở bên sườn cách mép thân ~3.5m, khớp đúng getTerrainHeight(x, z)
+    let bestX = playerPos.x - Math.sin(playerYaw + 0.75) * desiredDist;
+    let bestZ = playerPos.z - Math.cos(playerYaw + 0.75) * desiredDist;
     let bestY = this.world.getTerrainHeight(bestX, bestZ);
-    const candidateAngles = [0, 0.55, -0.55, 1.15, -1.15, 2.0, -2.0, Math.PI];
+    const candidateAngles = [0.75, -0.75, 1.35, -1.35, 0, 2.0, -2.0, Math.PI];
 
     for (const offset of candidateAngles) {
       const ang = playerYaw + offset;
@@ -813,6 +816,7 @@ export class DinoManager {
       inventory: [],
       aiState: 'wander',
       tamedPreference: 'tamed_follow',
+      isFollowingActive: false,
       combatTargetId: null,
       wildTargetId: null,
       wildFleeFromId: null,
@@ -3653,6 +3657,231 @@ export class DinoManager {
     }
   }
 
+  /**
+   * Tính hướng & tốc độ di chuyển bám theo an toàn cho thú đã thuần (`tamed_follow` / `tamed_attack` khi không giao tranh):
+   * - Giữ mép thân cách người chơi ít nhất `colliderRadius + 3.5m` với vùng đệm hysteresis `+2.5m` chống nhích liên tục.
+   * - Tự tách góc sang 2 bên sườn phía sau người chơi để không chắn tầm nhìn trước mặt & không chen vào Camera góc nhìn thứ 3.
+   * - Tự né sang ngang nếu tiến quá gần `cameraPos` (`< colliderRadius + 2.5m`), và lùi nhẹ nếu người chơi lùi sát thú.
+   */
+  private computeTamedFollowMotion(
+    dino: DinoEntity,
+    cfg: (typeof DINO_SPECIES)[DinoSpecies],
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    cameraPos: THREE.Vector3 | undefined,
+    playerSprinting: boolean,
+    dt: number
+  ): { moveX: number; moveZ: number; moveSpeed: number } {
+    const effectiveRadius = dino.colliderRadius * (dino.variant === 'alpha' ? 1.15 : 1.0);
+    const minSafeDist = effectiveRadius + 3.5;
+    const startFollowDist = minSafeDist + 2.5;
+    const maxFollowRange = Math.max(70, minSafeDist + 62);
+
+    const dxToPlayer = playerPos.x - dino.position.x;
+    const dzToPlayer = playerPos.z - dino.position.z;
+    const distToPlayer = Math.hypot(dxToPlayer, dzToPlayer);
+
+    // Quy ước hướng trong PlayerController: forward = (-sin(yaw), -cos(yaw)), back = (sin(yaw), cos(yaw)), right = (cos(yaw), -sin(yaw))
+    const backX = Math.sin(playerYaw);
+    const backZ = Math.cos(playerYaw);
+    const rightX = Math.cos(playerYaw);
+    const rightZ = -Math.sin(playerYaw);
+
+    // Phân bổ góc lệch 2 bên sườn sau cho nhiều thú cùng đi theo để không chồng lên nhau & né trục Camera 3P
+    const slotIdx = this.followSlotMap.get(dino.id) ?? 0;
+    const sideSign = slotIdx % 2 === 0 ? -1 : 1;
+    const tier = Math.floor(slotIdx / 2);
+    const angleFromBack =
+      tier === 0 ? 1.02 : tier === 1 ? 1.38 : 0.82 + ((tier - 2) % 3) * 0.36;
+    const flankAngle = sideSign * angleFromBack;
+    const cosA = Math.cos(flankAngle);
+    const sinA = Math.sin(flankAngle);
+    const flankDirX = backX * cosA + rightX * sinA;
+    const flankDirZ = backZ * cosA + rightZ * sinA;
+
+    const slotDist = minSafeDist + 0.75 + tier * 2.4;
+    const targetX = playerPos.x + flankDirX * slotDist;
+    const targetZ = playerPos.z + flankDirZ * slotDist;
+
+    // 1. Kiểm tra khoảng cách tới Camera góc nhìn thứ 3: nếu < colliderRadius + 2.5 -> ưu tiên né sang ngang ngay
+    const camClearRadius = effectiveRadius + 2.5;
+    let distToCam = Infinity;
+    let dxFromCam = 0;
+    let dzFromCam = 0;
+    if (cameraPos) {
+      dxFromCam = dino.position.x - cameraPos.x;
+      dzFromCam = dino.position.z - cameraPos.z;
+      distToCam = Math.hypot(dxFromCam, dzFromCam);
+    }
+
+    if (cameraPos && distToCam < camClearRadius) {
+      dino.isFollowingActive = false;
+      const lateralDot = dxFromCam * rightX + dzFromCam * rightZ;
+      const pushSide = Math.abs(lateralDot) > 0.15 ? (lateralDot >= 0 ? 1 : -1) : sideSign;
+      const awayCamX = distToCam > 0.05 ? dxFromCam / distToCam : pushSide * rightX;
+      const awayCamZ = distToCam > 0.05 ? dzFromCam / distToCam : pushSide * rightZ;
+
+      let evadeX = rightX * pushSide * 0.78 + awayCamX * 0.38;
+      let evadeZ = rightZ * pushSide * 0.78 + awayCamZ * 0.38;
+
+      // Không để động tác né camera đẩy thú ép ngược vào gần nhân vật
+      if (distToPlayer > 0.05) {
+        const toPX = dxToPlayer / distToPlayer;
+        const toPZ = dzToPlayer / distToPlayer;
+        const inward = evadeX * toPX + evadeZ * toPZ;
+        if (inward > 0) {
+          evadeX -= toPX * (inward + 0.2);
+          evadeZ -= toPZ * (inward + 0.2);
+        }
+      }
+
+      const len = Math.hypot(evadeX, evadeZ);
+      if (len > 0.01) {
+        evadeX /= len;
+        evadeZ /= len;
+      } else {
+        evadeX = rightX * pushSide;
+        evadeZ = rightZ * pushSide;
+      }
+
+      if (cfg.canFly) dino.isFlying = false;
+      return {
+        moveX: evadeX,
+        moveZ: evadeZ,
+        moveSpeed: Math.max(cfg.walkSpeed * 1.15, 4.2),
+      };
+    }
+
+    // 2. Nếu người chơi chủ động đi lùi quá sát (< minSafeDist - 1.0): tuyệt đối không tiến tới, thú vừa/lớn lùi nhẹ sang sườn
+    if (distToPlayer < minSafeDist - 1.0) {
+      dino.isFollowingActive = false;
+      if (cfg.canFly) dino.isFlying = false;
+
+      if (cfg.sizeClass === 'small' && effectiveRadius < 1.25) {
+        if (distToPlayer > 0.2) {
+          dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxToPlayer, dzToPlayer), dt * 4.5);
+        }
+        return { moveX: 0, moveZ: 0, moveSpeed: 0 };
+      }
+
+      let retreatX = distToPlayer > 0.05 ? -dxToPlayer / distToPlayer : flankDirX;
+      let retreatZ = distToPlayer > 0.05 ? -dzToPlayer / distToPlayer : flankDirZ;
+      retreatX = retreatX * 0.72 + rightX * sideSign * 0.35;
+      retreatZ = retreatZ * 0.72 + rightZ * sideSign * 0.35;
+
+      if (cameraPos && distToCam < camClearRadius + 2.5 && distToCam > 0.05) {
+        retreatX += (dxFromCam / distToCam) * 0.55;
+        retreatZ += (dzFromCam / distToCam) * 0.55;
+      }
+
+      const len = Math.hypot(retreatX, retreatZ);
+      if (len > 0.01) {
+        retreatX /= len;
+        retreatZ /= len;
+      }
+      return {
+        moveX: retreatX,
+        moveZ: retreatZ,
+        moveSpeed: Math.max(cfg.walkSpeed * 0.72, 2.5),
+      };
+    }
+
+    // 3. Vùng đệm Hysteresis: chỉ kích hoạt bám theo khi > startFollowDist, dừng hẳn khi <= minSafeDist
+    if (distToPlayer >= maxFollowRange) {
+      dino.isFollowingActive = false;
+      if (cfg.canFly) dino.isFlying = false;
+      return { moveX: 0, moveZ: 0, moveSpeed: 0 };
+    }
+
+    if (dino.isFollowingActive) {
+      if (distToPlayer <= minSafeDist) {
+        dino.isFollowingActive = false;
+      }
+    } else if (distToPlayer > startFollowDist) {
+      dino.isFollowingActive = true;
+    }
+
+    if (!dino.isFollowingActive) {
+      if (cfg.canFly) dino.isFlying = false;
+      return { moveX: 0, moveZ: 0, moveSpeed: 0 };
+    }
+
+    // 4. Hướng về điểm lệch sườn sau (targetX, targetZ), chủ động né ống kính Camera & tách thú đồng đội
+    const dxTarget = targetX - dino.position.x;
+    const dzTarget = targetZ - dino.position.z;
+    const distTarget = Math.hypot(dxTarget, dzTarget);
+
+    if (distTarget <= 1.2 && distToPlayer <= startFollowDist) {
+      dino.isFollowingActive = false;
+      if (cfg.canFly) dino.isFlying = false;
+      return { moveX: 0, moveZ: 0, moveSpeed: 0 };
+    }
+
+    let moveX = distTarget > 0.05 ? dxTarget / distTarget : dxToPlayer / Math.max(0.01, distToPlayer);
+    let moveZ = distTarget > 0.05 ? dzTarget / distTarget : dzToPlayer / Math.max(0.01, distToPlayer);
+
+    const camAvoidSoft = camClearRadius + 1.8;
+    if (cameraPos && distToCam < camAvoidSoft && distToCam > 0.05) {
+      const weight = ((camAvoidSoft - distToCam) / 1.8) * 1.15;
+      const latSign = dxFromCam * rightX + dzFromCam * rightZ >= 0 ? 1 : -1;
+      moveX += (dxFromCam / distToCam) * weight * 0.65 + rightX * latSign * weight * 0.75;
+      moveZ += (dzFromCam / distToCam) * weight * 0.65 + rightZ * latSign * weight * 0.75;
+    }
+
+    // Nếu thú đang ở phía trước mặt người chơi -> lượn vòng sang bên sườn thay vì đi cắt ngang trước mắt
+    if (distToPlayer < minSafeDist + 3.2 && distToPlayer > 0.05) {
+      const toDinoX = -dxToPlayer / distToPlayer;
+      const toDinoZ = -dzToPlayer / distToPlayer;
+      const inFrontDot = toDinoX * -backX + toDinoZ * -backZ;
+      if (inFrontDot > 0.25) {
+        moveX += rightX * sideSign * 0.9;
+        moveZ += rightZ * sideSign * 0.9;
+      }
+    }
+
+    // Giữ khoảng tách nhẹ giữa các thú đã thuần đang cùng đi theo
+    for (let j = 0; j < this.dinos.length; j++) {
+      const other = this.dinos[j];
+      if (
+        other.id === dino.id ||
+        !other.tamed ||
+        other.aiState === 'dead' ||
+        other.aiState === 'ridden' ||
+        other.aiState === 'shoulder'
+      ) {
+        continue;
+      }
+      const sepX = dino.position.x - other.position.x;
+      const sepZ = dino.position.z - other.position.z;
+      const sepMin = effectiveRadius + other.colliderRadius + 1.5;
+      const sepDistSq = sepX * sepX + sepZ * sepZ;
+      if (sepDistSq > 0.001 && sepDistSq < sepMin * sepMin) {
+        const sepDist = Math.sqrt(sepDistSq);
+        const push = ((sepMin - sepDist) / sepMin) * 0.9;
+        moveX += (sepX / sepDist) * push;
+        moveZ += (sepZ / sepDist) * push;
+      }
+    }
+
+    const norm = Math.hypot(moveX, moveZ);
+    if (norm > 0.01) {
+      moveX /= norm;
+      moveZ /= norm;
+    }
+
+    const shouldSprint = playerSprinting || distToPlayer > startFollowDist + 4.5;
+    const moveSpeed = shouldSprint
+      ? Math.max(cfg.runSpeed * 0.96, 11.8)
+      : Math.max(cfg.walkSpeed * 1.45, 7.2);
+
+    if (cfg.canFly) {
+      dino.isFlying = distToPlayer > startFollowDist + 5.0;
+      dino.targetAltitude = Math.max(playerPos.y + 4.5 + effectiveRadius * 0.35, 6.5);
+    }
+
+    return { moveX, moveZ, moveSpeed };
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -3661,7 +3890,9 @@ export class DinoManager {
     traps: TrapManager,
     buildings: BuildingManager,
     onDamagePlayer: (amount: number, attackerName: string) => void,
-    playerSprinting = false
+    playerSprinting = false,
+    playerYaw = 0,
+    cameraPos?: THREE.Vector3
   ): void {
     const cullRadius = this.world.getCullRadius();
     const cullSq = cullRadius * cullRadius;
@@ -3820,6 +4051,22 @@ export class DinoManager {
         }
       }
     };
+
+    // 1.5. Đánh số đội hình ổn định cho các thú đã thuần đang đi theo / hộ vệ để tách góc sườn không chồng lên nhau
+    this.followSlotMap.clear();
+    let followSlotCounter = 0;
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (
+        d.tamed &&
+        d.aiState !== 'dead' &&
+        d.aiState !== 'ridden' &&
+        d.aiState !== 'shoulder' &&
+        (d.aiState === 'tamed_follow' || (d.aiState === 'tamed_attack' && !d.combatTargetId))
+      ) {
+        this.followSlotMap.set(d.id, followSlotCounter++);
+      }
+    }
 
     // 2. Cập nhật AI, Distance Culling & hoạt ảnh cho từng sinh vật
     for (let i = this.dinos.length - 1; i >= 0; i--) {
@@ -4452,6 +4699,7 @@ export class DinoManager {
         dino.combatTargetId = combatTarget ? combatTarget.id : null;
 
         if (combatTarget) {
+          dino.isFollowingActive = false;
           const tx = combatTarget.position.x - dino.position.x;
           const tz = combatTarget.position.z - dino.position.z;
           const distTarget = Math.hypot(tx, tz);
@@ -4500,50 +4748,39 @@ export class DinoManager {
             }
           }
         } else {
-          // Không có mục tiêu chiến đấu -> đi hộ vệ quanh người chơi trong bán kính ~4–5 đơn vị
-          const guardAngle = (dino.animSeed * 2.399963) % (Math.PI * 2);
-          const guardRadius = 4.4;
-          const guardX = playerPos.x + Math.cos(guardAngle) * guardRadius;
-          const guardZ = playerPos.z + Math.sin(guardAngle) * guardRadius;
-          const dxG = guardX - dino.position.x;
-          const dzG = guardZ - dino.position.z;
-          const distGuard = Math.hypot(dxG, dzG);
-
-          if (distToPlayer > 5.0 && distToPlayer < 65) {
-            moveX = dxG / Math.max(0.01, distGuard);
-            moveZ = dzG / Math.max(0.01, distGuard);
-            const shouldSprint = playerSprinting || distToPlayer > 9.5;
-            moveSpeed = shouldSprint
-              ? Math.max(cfg.runSpeed * 0.92, 11.4)
-              : Math.max(cfg.walkSpeed * 1.45, 7.0);
-            if (cfg.canFly) {
-              dino.isFlying = distToPlayer > 11;
-              dino.targetAltitude = Math.max(playerPos.y + 4.5, 6);
-            }
-          } else if (cfg.canFly) {
-            dino.isFlying = false;
-          }
+          // Không có mục tiêu chiến đấu -> hộ vệ lệch 2 bên sườn sau người chơi, cách mép thân >= 3.5m và né Camera 3P
+          const motion = this.computeTamedFollowMotion(
+            dino,
+            cfg,
+            playerPos,
+            playerYaw,
+            cameraPos,
+            playerSprinting,
+            dt
+          );
+          moveX = motion.moveX;
+          moveZ = motion.moveZ;
+          moveSpeed = motion.moveSpeed;
         }
       } else if (dino.aiState === 'tamed_follow') {
-        // === CHẾ ĐỘ 👣 ĐI THEO: Bám sát người chơi (~3.5m), tự tăng tốc khi người chơi chạy nhanh, không tự đi đánh ===
+        // === CHẾ ĐỘ 👣 ĐI THEO: Dừng cách mép thân + 3.5m (hysteresis +2.5m), lệch sườn sau & né Camera 3P ===
         dino.combatTargetId = null;
-        if (distToPlayer > 3.6 && distToPlayer < 70) {
-          moveX = dxPlayer / Math.max(0.01, distToPlayer);
-          moveZ = dzPlayer / Math.max(0.01, distToPlayer);
-          const shouldSprint = playerSprinting || distToPlayer > 8.5;
-          moveSpeed = shouldSprint
-            ? Math.max(cfg.runSpeed * 0.96, 11.8)
-            : Math.max(cfg.walkSpeed * 1.45, 7.2);
-          if (cfg.canFly) {
-            dino.isFlying = distToPlayer > 10.5;
-            dino.targetAltitude = Math.max(playerPos.y + 4.5, 6);
-          }
-        } else if (cfg.canFly) {
-          dino.isFlying = false;
-        }
+        const motion = this.computeTamedFollowMotion(
+          dino,
+          cfg,
+          playerPos,
+          playerYaw,
+          cameraPos,
+          playerSprinting,
+          dt
+        );
+        moveX = motion.moveX;
+        moveZ = motion.moveZ;
+        moveSpeed = motion.moveSpeed;
       } else if (dino.aiState === 'tamed_stay') {
         // === CHẾ ĐỘ 🛑 ĐỨNG YÊN (hoặc Gia súc tự tìm hoa quả quanh điểm neo nếu bật cờ isAutoForaging) ===
         dino.combatTargetId = null;
+        dino.isFollowingActive = false;
         if (cfg.canFly) dino.isFlying = false;
 
         if (dino.isAutoForaging && cfg.canAutoForage) {

@@ -1245,7 +1245,9 @@ export class Engine {
             'warning'
           );
         },
-        this.player.getIsRunning()
+        this.player.getIsRunning(),
+        this.player.getYaw(),
+        this.camera.position
       );
       this.traps.update(dt, this.player.position, this.world.getCullRadius());
       this.buildings.update(dt, this.player.position, this.world.getCullRadius());
