@@ -316,6 +316,18 @@ export const App: React.FC = () => {
     engineRef.current?.dinos.transferAllFromDino(dinoId);
   };
 
+  const handleUnclaimDino = (dinoId: string) => {
+    engineRef.current?.unclaimDino(dinoId);
+  };
+
+  const handleClaimDino = (dinoId: string) => {
+    engineRef.current?.claimUnclaimedDino(dinoId);
+  };
+
+  const handleReleaseToWild = (dinoId: string) => {
+    engineRef.current?.releaseUnclaimedToWild(dinoId);
+  };
+
   const handleRequestLock = () => {
     engineRef.current?.input.requestPointerLock();
   };
@@ -430,6 +442,9 @@ export const App: React.FC = () => {
               onTransferToDino={handleTransferToDino}
               onTransferFromDino={handleTransferFromDino}
               onTransferAllFromDino={handleTransferAllFromDino}
+              onUnclaimDino={handleUnclaimDino}
+              onClaimDino={handleClaimDino}
+              onReleaseToWild={handleReleaseToWild}
             />
           )}
         </>

@@ -875,8 +875,8 @@ export const HUD: React.FC<HUDProps> = ({
                 ? 'border-cyan-400/80 bg-cyan-950/85 text-cyan-100 hover:bg-cyan-900/90'
                 : interactableDino.tamed
                 ? 'border-emerald-400/70 bg-emerald-950/85 text-emerald-100 hover:bg-emerald-900/90'
-                : interactableDino.tameType === 'passive'
-                ? 'border-amber-400/70 bg-amber-950/85 text-amber-100 hover:bg-amber-900/90'
+                : interactableDino.isUnclaimed || interactableDino.tameType === 'passive'
+                ? 'border-amber-400/75 bg-amber-950/85 text-amber-100 hover:bg-amber-900/90'
                 : 'border-fuchsia-400/70 bg-fuchsia-950/85 text-fuchsia-100 hover:bg-fuchsia-900/90'
             }`}
           >
@@ -884,6 +884,8 @@ export const HUD: React.FC<HUDProps> = ({
               <Snowflake className="w-4 h-4 text-cyan-300" />
             ) : interactableDino.tamed ? (
               <ShieldCheck className="w-4 h-4 text-emerald-300" />
+            ) : interactableDino.isUnclaimed ? (
+              <Shield className="w-4 h-4 text-amber-300" />
             ) : interactableDino.tameType === 'passive' ? (
               <Cat className="w-4 h-4 text-amber-300" />
             ) : (
@@ -894,6 +896,8 @@ export const HUD: React.FC<HUDProps> = ({
                 ? `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} để Thu ${interactableDino.displayName} vào Cryopod`
                 : interactableDino.tamed
                 ? `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} để Quản lý ${interactableDino.displayName}`
+                : interactableDino.isUnclaimed
+                ? `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} để Nhận nuôi / Thả ${interactableDino.displayName} (Vô chủ)`
                 : interactableDino.tameType === 'passive'
                 ? `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} Đút ăn thuần hóa ${interactableDino.displayName} (${interactableDino.tamingProgress}%)`
                 : `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} để Thuần hóa ${interactableDino.displayName}`}

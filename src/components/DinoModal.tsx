@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -38,6 +38,9 @@ interface DinoModalProps {
   onTransferToDino: (dinoId: string, playerItemUid: string) => void;
   onTransferFromDino: (dinoId: string, dinoItemUid: string) => void;
   onTransferAllFromDino: (dinoId: string) => void;
+  onUnclaimDino: (dinoId: string) => void;
+  onClaimDino: (dinoId: string) => void;
+  onReleaseToWild: (dinoId: string) => void;
 }
 
 export const DinoModal: React.FC<DinoModalProps> = ({
@@ -56,7 +59,24 @@ export const DinoModal: React.FC<DinoModalProps> = ({
   onTransferToDino,
   onTransferFromDino,
   onTransferAllFromDino,
+  onUnclaimDino,
+  onClaimDino,
+  onReleaseToWild,
 }) => {
+  const [confirmUnclaim, setConfirmUnclaim] = useState(false);
+
+  useEffect(() => {
+    setConfirmUnclaim(false);
+  }, [dino.id, dino.tamed, dino.isUnclaimed]);
+
+  useEffect(() => {
+    if (!confirmUnclaim) return;
+    const timer = window.setTimeout(() => {
+      setConfirmUnclaim(false);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmUnclaim]);
+
   const playerItems = useGameStore((s) => s.items);
   const cfg = DINO_SPECIES[dino.species];
 
@@ -78,7 +98,8 @@ export const DinoModal: React.FC<DinoModalProps> = ({
   const staminaPct = Math.max(0, Math.min(100, (dino.stamina / dino.maxStamina) * 100));
   const weightPct = Math.max(0, Math.min(100, (dino.weight / dino.maxWeight) * 100));
 
-  const isUnconscious = dino.aiState === 'unconscious' && !dino.tamed;
+  const isUnconscious = dino.aiState === 'unconscious' && !dino.tamed && !dino.isUnclaimed;
+  const isUnclaimed = dino.isUnclaimed && !dino.tamed;
   const reductionEntries = Object.entries(cfg.weightReductions) as Array<[ItemId, number]>;
 
   return (
@@ -96,12 +117,18 @@ export const DinoModal: React.FC<DinoModalProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               {dino.tamed ? (
                 <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+              ) : isUnclaimed ? (
+                <Shield className="w-5 h-5 text-amber-400 shrink-0" />
               ) : (
                 <Moon className="w-5 h-5 text-fuchsia-400 shrink-0" />
               )}
               <h2
                 className={`text-base sm:text-lg font-extrabold truncate ${
-                  dino.tamed ? 'text-emerald-300' : 'text-fuchsia-200'
+                  dino.tamed
+                    ? 'text-emerald-300'
+                    : isUnclaimed
+                    ? 'text-amber-300'
+                    : 'text-fuchsia-200'
                 }`}
               >
                 {dino.displayName} • Cấp {dino.level}
@@ -113,10 +140,16 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                   dino.tamed
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                    : isUnclaimed
+                    ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
                     : 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/40'
                 }`}
               >
-                {dino.tamed ? 'Đã thuần hóa' : 'Đang bất tỉnh'}
+                {dino.tamed
+                  ? 'Đã thuần hóa'
+                  : isUnclaimed
+                  ? 'Vô chủ • Nhận nuôi / Thả tự do'
+                  : 'Đang bất tỉnh'}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400 leading-snug">{cfg.description}</p>
@@ -335,6 +368,35 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                   Có: {narcoticOwned}
                 </span>
               </button>
+            </div>
+          )}
+
+          {/* BẢNG THÚ VÔ CHỦ (Nhận nuôi / Chuyển giao Co-op / Thả về hoang dã) */}
+          {isUnclaimed && (
+            <div className="space-y-3 rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4">
+              <div className="text-xs sm:text-sm text-amber-100 leading-relaxed">
+                <span className="font-extrabold text-amber-300">{dino.displayName}</span> hiện đang
+                ở trạng thái <span className="font-bold text-amber-200">Vô chủ</span>. Bạn hoặc đồng
+                đội trong phòng Co-op có thể nhận nuôi ngay lập tức, hoặc thả hẳn về tự nhiên.
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onClaimDino(dino.id)}
+                  className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-950/50 transition cursor-pointer active:scale-95"
+                >
+                  <span>🤝 Nhận nuôi (Claim)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onReleaseToWild(dino.id)}
+                  className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl border border-amber-400/60 bg-slate-950/70 hover:bg-amber-500/20 px-4 py-3 text-sm font-bold text-amber-200 transition cursor-pointer active:scale-95"
+                >
+                  <span>🌿 Thả về hoang dã</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -606,6 +668,37 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                     </button>
                   )}
                 </div>
+              </div>
+
+              {/* Khu vực Hủy liên kết (Unclaim) tách biệt ở góc dưới cùng, xác nhận 2 bước (4s) */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 border-t border-white/10 pt-3 mt-1">
+                <p className="text-[11px] text-slate-400 leading-snug">
+                  Hủy liên kết sẽ tự động hoàn trả Yên cưỡi &amp; toàn bộ vật phẩm trong túi thú về
+                  túi đồ của bạn, chuyển thú sang trạng thái Vô chủ (để nhường đồng đội Co-op hoặc
+                  thả về tự nhiên).
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirmUnclaim) {
+                      setConfirmUnclaim(true);
+                    } else {
+                      setConfirmUnclaim(false);
+                      onUnclaimDino(dino.id);
+                    }
+                  }}
+                  className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-2xl border px-4 py-2 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
+                    confirmUnclaim
+                      ? 'border-rose-400 bg-rose-500/35 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.35)] animate-pulse'
+                      : 'border-orange-400/50 bg-orange-500/15 hover:bg-rose-500/25 hover:border-rose-400/60 text-orange-200'
+                  }`}
+                >
+                  <span>
+                    {confirmUnclaim
+                      ? '⚠️ Bấm lần nữa để xác nhận thả thú'
+                      : '🔓 Hủy liên kết'}
+                  </span>
+                </button>
               </div>
             </div>
           )}

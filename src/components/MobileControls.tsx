@@ -352,6 +352,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                   ? 'border-cyan-400/85 bg-cyan-500/40 text-cyan-100'
                   : interactableDino.tamed
                   ? 'border-emerald-400/80 bg-emerald-500/35 text-emerald-100'
+                  : interactableDino.isUnclaimed
+                  ? 'border-amber-400/85 bg-amber-500/40 text-amber-100'
                   : 'border-fuchsia-400/80 bg-fuchsia-500/35 text-fuchsia-100'
               }`}
             >
@@ -363,6 +365,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               <span className="text-[9px] font-bold leading-none mt-0.5">
                 {holdingCryopod && interactableDino.tamed
                   ? 'Thu Cryo'
+                  : interactableDino.isUnclaimed
+                  ? 'Nhận nuôi'
                   : !interactableDino.tamed && interactableDino.tameType === 'passive'
                   ? 'Đút ăn'
                   : 'Tương tác'}

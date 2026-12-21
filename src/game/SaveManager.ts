@@ -39,6 +39,9 @@ export interface SerializedTamedDino {
   maxStamina: number;
   maxWeight: number;
   hasSaddle: boolean;
+  isUnclaimed?: boolean;
+  ownerId?: string | null;
+  ownerName?: string | null;
   tamedPreference: TamedBehavior;
   behavior?: TamedBehavior;
   isAutoForaging?: boolean;

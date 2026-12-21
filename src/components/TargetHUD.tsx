@@ -43,6 +43,7 @@ export const TargetHUD: React.FC = () => {
   const isDeadDino = targetDino.aiState === 'dead';
   const isUnconscious = targetDino.aiState === 'unconscious';
   const isTamed = targetDino.tamed;
+  const isUnclaimed = targetDino.isUnclaimed && !isTamed;
   const isAlpha = targetDino.variant === 'alpha';
   const isTek = targetDino.variant === 'tek';
 
@@ -68,6 +69,8 @@ export const TargetHUD: React.FC = () => {
       : targetDino.tamedBehavior === 'tamed_stay'
       ? 'Đã thuần • 🛑 Đứng yên'
       : 'Đã thuần • 👣 Đi theo'
+    : isUnclaimed
+    ? 'Vô chủ • Bấm [E] để nhận nuôi'
     : isAlpha
     ? 'Biến thể Alpha • Không thể thuần hóa'
     : isUnconscious
@@ -95,6 +98,8 @@ export const TargetHUD: React.FC = () => {
 
   const nameColor = isTamed
     ? 'text-emerald-300'
+    : isUnclaimed
+    ? 'text-amber-300'
     : isAlpha
     ? 'text-rose-400'
     : isTek
@@ -109,6 +114,8 @@ export const TargetHUD: React.FC = () => {
 
   const borderColor = isTamed
     ? 'border-emerald-400/50'
+    : isUnclaimed
+    ? 'border-amber-400/80 shadow-[0_0_16px_rgba(251,191,36,0.3)]'
     : isAlpha
     ? 'border-rose-500/80 shadow-[0_0_16px_rgba(244,63,94,0.35)]'
     : isTek
@@ -125,6 +132,7 @@ export const TargetHUD: React.FC = () => {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             {isTamed && <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />}
+            {isUnclaimed && !isDeadDino && <Shield className="w-4 h-4 text-amber-400 shrink-0" />}
             {isAlpha && !isDeadDino && <Flame className="w-4 h-4 text-rose-500 shrink-0 animate-pulse" />}
             {isTek && !isTamed && !isDeadDino && <Cpu className="w-4 h-4 text-sky-400 shrink-0" />}
             {isUnconscious && <Moon className="w-4 h-4 text-fuchsia-400 shrink-0" />}
@@ -245,14 +253,14 @@ export const TargetHUD: React.FC = () => {
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
                 <div
                   className={`h-full rounded-full transition-all duration-150 ${
-                    isTamed ? 'bg-emerald-400' : 'bg-rose-500'
+                    isTamed ? 'bg-emerald-400' : isUnclaimed ? 'bg-amber-400' : 'bg-rose-500'
                   }`}
                   style={{ width: `${hpPct}%` }}
                 />
               </div>
             </div>
 
-            {!isTamed && !isAlpha && targetDino.tameType === 'knockout' && (
+            {!isTamed && !isUnclaimed && !isAlpha && targetDino.tameType === 'knockout' && (
               <div>
                 <div className="flex items-center justify-between text-[10px] mb-0.5">
                   <span className="flex items-center gap-1 text-fuchsia-300 font-semibold">

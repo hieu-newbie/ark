@@ -48,6 +48,10 @@ export interface DinoEntity {
   maxWeight: number;
   tamingProgress: number;
   tamed: boolean;
+  isUnclaimed: boolean;
+  ownerId: string | null;
+  ownerName: string | null;
+  releasePeaceTimer: number;
   hasSaddle: boolean;
   inventory: InventoryItem[];
   aiState: DinoAIState;
@@ -171,6 +175,15 @@ export class DinoManager {
   public onClientDinoHit?: (hit: NetDinoHitPayload) => void;
   public onDinoTamed?: (dino: SerializedTamedDino) => void;
   public onDinoStateChanged?: (dino: SerializedTamedDino) => void;
+  public onDinoUnclaimed?: (dino: SerializedTamedDino, releaseToWild: boolean) => void;
+  public onDinoClaimed?: (
+    dino: SerializedTamedDino,
+    newOwnerId: string,
+    newOwnerName: string
+  ) => void;
+
+  private localOwnerId = 'local-player';
+  private localOwnerName = 'Người sống sót';
 
   private networkClientMode = false;
   private remoteTargets = new Map<string, { pos: THREE.Vector3; yaw: number }>();
@@ -322,6 +335,7 @@ export class DinoManager {
       const d = this.dinos[i];
       if (
         d.tamed ||
+        d.isUnclaimed ||
         d.aiState === 'unconscious' ||
         d.aiState === 'ridden' ||
         d.aiState === 'shoulder' ||
@@ -342,7 +356,7 @@ export class DinoManager {
     let wildNear = 0;
     for (let i = 0; i < this.dinos.length; i++) {
       const d = this.dinos[i];
-      if (d.tamed || d.aiState === 'dead') continue;
+      if (d.tamed || d.isUnclaimed || d.aiState === 'dead') continue;
       const dist = Math.hypot(d.position.x - playerPos.x, d.position.z - playerPos.z);
       if (dist <= ACTIVE_SPAWN_RADIUS + 18) {
         wildNear += 1;
@@ -441,6 +455,10 @@ export class DinoManager {
       maxWeight,
       tamingProgress: 0,
       tamed: false,
+      isUnclaimed: false,
+      ownerId: null,
+      ownerName: null,
+      releasePeaceTimer: 0,
       hasSaddle: false,
       inventory: [],
       aiState: 'wander',
@@ -800,6 +818,9 @@ export class DinoManager {
       hasRage: Boolean(cfg.hasRage),
       tamingProgress: Math.round(dino.tamingProgress),
       tamed: dino.tamed,
+      isUnclaimed: dino.isUnclaimed,
+      ownerId: dino.ownerId,
+      ownerName: dino.ownerName,
       hasSaddle: dino.hasSaddle,
       canMount: cfg.canMount,
       isShoulderPet: cfg.isShoulderPet,
@@ -907,9 +928,9 @@ export class DinoManager {
         return false;
       }
       const cfg = DINO_SPECIES[d.species];
-      if (d.tamed) return true;
+      if (d.tamed || d.isUnclaimed) return true;
       if (d.aiState === 'unconscious' && d.variant !== 'alpha') return true;
-      // Hỗ trợ thuần thụ động (Cat) khi còn hoang dã
+      // Hỗ trợ thuần thụ động (Cat, Moschops, Phiomia, Ovis...) khi còn hoang dã
       if (cfg.tameType === 'passive' && d.variant !== 'alpha') return true;
       return false;
     };
@@ -1056,6 +1077,16 @@ export class DinoManager {
 
     if (dino.tamed) {
       store.pushNotice(`${dino.displayName} là thú đã thuần hóa của bạn!`, 'default');
+      return false;
+    }
+
+    if (dino.isUnclaimed) {
+      if (!fromTamedAlly) {
+        store.pushNotice(
+          `${dino.displayName} đang vô chủ — bấm [E] để Nhận nuôi hoặc Thả về hoang dã!`,
+          'default'
+        );
+      }
       return false;
     }
 
@@ -1314,7 +1345,7 @@ export class DinoManager {
    */
   public feedPassiveDino(dinoId: string): boolean {
     const dino = this.getDinoById(dinoId);
-    if (!dino || dino.tamed || dino.aiState === 'dead') return false;
+    if (!dino || dino.tamed || dino.isUnclaimed || dino.aiState === 'dead') return false;
     const cfg = DINO_SPECIES[dino.species];
     if (cfg.tameType !== 'passive') return false;
 
@@ -1385,6 +1416,10 @@ export class DinoManager {
   private finalizeTaming(dino: DinoEntity): void {
     const store = useGameStore.getState();
     dino.tamed = true;
+    dino.isUnclaimed = false;
+    dino.ownerId = this.localOwnerId;
+    dino.ownerName = this.localOwnerName;
+    dino.releasePeaceTimer = 0;
     dino.hp = dino.maxHp;
     dino.torpor = 0;
     dino.stamina = dino.maxStamina;
@@ -1400,6 +1435,186 @@ export class DinoManager {
       'levelup'
     );
     this.onDinoTamed?.(this.serializeSingleDino(dino));
+  }
+
+  public setLocalOwnerIdentity(ownerId: string, ownerName: string): void {
+    this.localOwnerId = ownerId || 'local-player';
+    this.localOwnerName = ownerName || 'Người sống sót';
+  }
+
+  /**
+   * Hủy liên kết (Unclaim) thú đã thuần:
+   * - Tự động cho xuống thú / tháo khỏi vai nếu đang cưỡi hoặc đeo vai.
+   * - Tự động thu hồi Yên cưỡi + toàn bộ vật phẩm trong túi thú về túi người chơi.
+   * - Chuyển sang trạng thái Vô chủ (`isUnclaimed = true`), đi lang thang tự do & không tấn công chủ cũ.
+   */
+  public unclaimDino(
+    dinoId: string,
+    playerPos: THREE.Vector3,
+    onNeedDismount?: () => void
+  ): boolean {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || !dino.tamed || dino.aiState === 'dead') return false;
+
+    const store = useGameStore.getState();
+    const cfg = DINO_SPECIES[dino.species];
+
+    // 1. Nếu đang cưỡi con thú này -> tự động xuống thú an toàn trước
+    if (dino.aiState === 'ridden' || store.ridingDinoId === dino.id) {
+      if (onNeedDismount) {
+        onNeedDismount();
+      } else {
+        this.stopRiding(dino.id);
+        store.setRidingDino(null, null);
+      }
+    }
+
+    // 2. Nếu đang đeo thú vai -> tự động tháo khỏi vai đặt xuống đất trước
+    if (dino.aiState === 'shoulder' || store.shoulderPetId === dino.id) {
+      const groundY = this.world.getTerrainHeight(playerPos.x + 1.2, playerPos.z + 0.6);
+      dino.position.set(playerPos.x + 1.2, Math.max(groundY, 0.2), playerPos.z + 0.6);
+      dino.group.position.copy(dino.position);
+      dino.group.visible = true;
+      store.setShoulderPet(null, null, null);
+    }
+
+    // 3. Tự động thu hồi Yên cưỡi & toàn bộ vật phẩm đang có trong túi thú về túi người chơi
+    let recoveredSaddleName: string | null = null;
+    if (dino.hasSaddle && cfg.saddleItemId) {
+      store.addInventoryItemSilent({
+        uid: nextItemUid(cfg.saddleItemId),
+        itemId: cfg.saddleItemId,
+        quantity: 1,
+      });
+      recoveredSaddleName = ITEMS[cfg.saddleItemId].name;
+      dino.hasSaddle = false;
+      if (dino.saddleMesh) {
+        dino.saddleMesh.visible = false;
+      }
+    }
+
+    let recoveredItemUnits = 0;
+    if (dino.inventory.length > 0) {
+      for (const it of dino.inventory) {
+        store.addInventoryItemSilent({ ...it });
+        recoveredItemUnits += it.quantity;
+      }
+      dino.inventory = [];
+    }
+
+    // 4. Chuyển sang trạng thái Vô chủ (isUnclaimed = true)
+    dino.tamed = false;
+    dino.isUnclaimed = true;
+    dino.ownerId = null;
+    dino.ownerName = null;
+    dino.isAutoForaging = false;
+    dino.forageAnchor = null;
+    dino.forageTargetBushId = null;
+    dino.forageGrazeTimer = 0;
+    dino.forageSearchCooldown = 0;
+    dino.forageBagFull = false;
+    dino.combatTargetId = null;
+    dino.aiState = 'wander';
+    dino.tamedPreference = 'tamed_follow';
+    dino.tamingProgress = 100;
+    dino.torpor = 0;
+    dino.isFlying = false;
+
+    store.closeDinoModal();
+    this.spawnHitParticles(dino.position, 0xfbbf24);
+
+    if (recoveredSaddleName && recoveredItemUnits > 0) {
+      store.pushNotice(
+        `Đã hủy liên kết với ${dino.displayName} và thu hồi ${recoveredSaddleName} cùng ${recoveredItemUnits} vật phẩm!`,
+        'warning'
+      );
+    } else if (recoveredSaddleName) {
+      store.pushNotice(
+        `Đã hủy liên kết với ${dino.displayName} và thu hồi ${recoveredSaddleName}`,
+        'warning'
+      );
+    } else if (recoveredItemUnits > 0) {
+      store.pushNotice(
+        `Đã hủy liên kết với ${dino.displayName} và thu hồi ${recoveredItemUnits} vật phẩm từ túi thú`,
+        'warning'
+      );
+    } else {
+      store.pushNotice(
+        `Đã hủy liên kết với ${dino.displayName} — thú chuyển sang trạng thái Vô chủ`,
+        'warning'
+      );
+    }
+
+    this.onDinoUnclaimed?.(this.serializeSingleDino(dino), false);
+    return true;
+  }
+
+  /** Nhận nuôi (Claim) thú đang ở trạng thái Vô chủ (hỗ trợ chuyển giao thú trong Co-op) */
+  public claimUnclaimedDino(
+    dinoId: string,
+    ownerId?: string,
+    ownerName?: string
+  ): boolean {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || !dino.isUnclaimed || dino.aiState === 'dead') return false;
+
+    const finalOwnerId = ownerId || this.localOwnerId;
+    const finalOwnerName = ownerName || this.localOwnerName;
+
+    dino.tamed = true;
+    dino.isUnclaimed = false;
+    dino.ownerId = finalOwnerId;
+    dino.ownerName = finalOwnerName;
+    dino.releasePeaceTimer = 0;
+    dino.tamingProgress = 100;
+    dino.torpor = 0;
+    dino.isAutoForaging = false;
+    dino.combatTargetId = null;
+    dino.tamedPreference = 'tamed_follow';
+    dino.aiState = 'tamed_follow';
+
+    const store = useGameStore.getState();
+    store.markSpeciesTamed(dino.species);
+    this.spawnHitParticles(dino.position, 0x34d399);
+    store.pushNotice(
+      `🤝 Đã nhận nuôi ${dino.displayName} (Cấp ${dino.level}) thành thú của bạn!`,
+      'levelup'
+    );
+
+    this.onDinoClaimed?.(this.serializeSingleDino(dino), finalOwnerId, finalOwnerName);
+    return true;
+  }
+
+  /** Thả hẳn thú Vô chủ về tự nhiên (hoang dã hoàn toàn, kèm 15 giây miễn truy đuổi chủ cũ) */
+  public releaseUnclaimedToWild(dinoId: string): boolean {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || !dino.isUnclaimed || dino.aiState === 'dead') return false;
+
+    dino.tamed = false;
+    dino.isUnclaimed = false;
+    dino.ownerId = null;
+    dino.ownerName = null;
+    dino.isAutoForaging = false;
+    dino.forageAnchor = null;
+    dino.forageTargetBushId = null;
+    dino.forageGrazeTimer = 0;
+    dino.forageBagFull = false;
+    dino.combatTargetId = null;
+    dino.tamingProgress = 0;
+    dino.torpor = 0;
+    dino.aiState = 'wander';
+    dino.releasePeaceTimer = 15;
+
+    const store = useGameStore.getState();
+    store.closeDinoModal();
+    this.spawnHitParticles(dino.position, 0x84cc16);
+    store.pushNotice(
+      `🌿 Đã thả ${dino.displayName} về tự nhiên (15 giây an toàn không tấn công bạn)!`,
+      'default'
+    );
+
+    this.onDinoUnclaimed?.(this.serializeSingleDino(dino), true);
+    return true;
   }
 
   public forceFeedNarcoberry(dinoId: string): boolean {
@@ -2556,6 +2771,7 @@ export class DinoManager {
       }
       dino.passiveFeedCooldown = Math.max(0, dino.passiveFeedCooldown - dt);
       dino.bolaImmuneTimer = Math.max(0, dino.bolaImmuneTimer - dt);
+      dino.releasePeaceTimer = Math.max(0, dino.releasePeaceTimer - dt);
       dino.lastTorporHitTimer += dt;
 
       // Đếm ngược Bola (30s) -> hết giờ bật miễn nhiễm 10s
@@ -2791,8 +3007,14 @@ export class DinoManager {
       let moveX = 0;
       let moveZ = 0;
 
-      // Phát hiện người chơi cho Aggressive và Territorial (Therizinosaurus & Argentavis có cảnh báo!)
-      if (!dino.tamed && !playerDead && dino.aiState === 'wander') {
+      // Phát hiện người chơi cho Aggressive và Territorial (không tấn công nếu đang Vô chủ hoặc vừa thả về tự nhiên trong 15s)
+      if (
+        !dino.tamed &&
+        !dino.isUnclaimed &&
+        dino.releasePeaceTimer <= 0 &&
+        !playerDead &&
+        dino.aiState === 'wander'
+      ) {
         if (cfg.behavior === 'aggressive' && distToPlayer <= cfg.detectRange) {
           // Megalodon chỉ đuổi khi người chơi ở sát/dưới mặt nước
           if (cfg.habitat !== 'aquatic' || playerPos.y <= this.world.waterLevel + 0.65) {
@@ -2872,7 +3094,13 @@ export class DinoManager {
         // === CHẾ ĐỘ ⚔️ TẤN CÔNG: Hộ vệ quanh người chơi (~4-5m), chỉ truy đuổi mục tiêu ngắm (<=25m) hoặc vừa bị đánh (10s) ===
         const isValidCombatTarget = (cand: DinoEntity | undefined): cand is DinoEntity => {
           if (!cand || cand.id === dino.id) return false;
-          if (cand.tamed || cand.hp <= 0 || cand.aiState === 'dead' || cand.aiState === 'unconscious') {
+          if (
+            cand.tamed ||
+            cand.isUnclaimed ||
+            cand.hp <= 0 ||
+            cand.aiState === 'dead' ||
+            cand.aiState === 'unconscious'
+          ) {
             return false;
           }
           if (cand.aiState === 'carried' || cand.aiState === 'shoulder') return false;
@@ -3644,6 +3872,9 @@ export class DinoManager {
       maxStamina: d.maxStamina,
       maxWeight: d.maxWeight,
       hasSaddle: d.hasSaddle,
+      isUnclaimed: d.isUnclaimed,
+      ownerId: d.ownerId,
+      ownerName: d.ownerName,
       tamedPreference: d.tamedPreference,
       behavior: d.tamedPreference,
       isAutoForaging: d.isAutoForaging,
@@ -3657,7 +3888,7 @@ export class DinoManager {
 
   public serializeTamedDinos(): SerializedTamedDino[] {
     return this.dinos
-      .filter((d) => d.tamed && d.aiState !== 'dead')
+      .filter((d) => (d.tamed || d.isUnclaimed) && d.aiState !== 'dead')
       .map((d) => this.serializeSingleDino(d));
   }
 
@@ -3685,7 +3916,7 @@ export class DinoManager {
     const maxRadiusSq = 145 * 145;
     for (const d of this.dinos) {
       if (d.aiState === 'shoulder') continue;
-      let nearAny = d.tamed;
+      let nearAny = d.tamed || d.isUnclaimed;
       if (!nearAny) {
         for (const fp of focusPositions) {
           const dx = d.position.x - fp.x;
@@ -3714,6 +3945,9 @@ export class DinoManager {
         maxTorpor: d.maxTorpor,
         aiState: d.aiState,
         tamed: d.tamed,
+        isUnclaimed: d.isUnclaimed,
+        ownerId: d.ownerId,
+        ownerName: d.ownerName,
         tamingProgress: Math.round(d.tamingProgress),
         hasSaddle: d.hasSaddle,
         isFlying: d.isFlying,
@@ -3747,6 +3981,9 @@ export class DinoManager {
       dino.torpor = st.torpor;
       dino.maxTorpor = st.maxTorpor;
       dino.tamed = st.tamed;
+      dino.isUnclaimed = Boolean(st.isUnclaimed);
+      if (st.ownerId !== undefined) dino.ownerId = st.ownerId;
+      if (st.ownerName !== undefined) dino.ownerName = st.ownerName;
       dino.tamingProgress = st.tamingProgress;
       dino.hasSaddle = st.hasSaddle;
       if (dino.saddleMesh) dino.saddleMesh.visible = st.hasSaddle;
@@ -3795,7 +4032,7 @@ export class DinoManager {
     // Dọn các con hoang dã đã rời khỏi vùng sync của Host
     for (let i = this.dinos.length - 1; i >= 0; i--) {
       const d = this.dinos[i];
-      if (!d.tamed && !seen.has(d.id)) {
+      if (!d.tamed && !d.isUnclaimed && !seen.has(d.id)) {
         this.remoteTargets.delete(d.id);
         this.removeDinoOnly(d);
       }
@@ -3852,6 +4089,70 @@ export class DinoManager {
     existing.forageBagFull = this.isDinoForageBagFull(existing);
   }
 
+  public applyRemoteDinoUnclaim(
+    sd: SerializedTamedDino,
+    actorName: string,
+    releaseToWild = false
+  ): void {
+    const existing = this.getDinoById(sd.id);
+    if (existing) {
+      existing.tamed = false;
+      existing.isUnclaimed = !releaseToWild;
+      existing.ownerId = null;
+      existing.ownerName = null;
+      existing.hasSaddle = false;
+      if (existing.saddleMesh) existing.saddleMesh.visible = false;
+      existing.inventory = [];
+      existing.isAutoForaging = false;
+      existing.forageAnchor = null;
+      existing.forageTargetBushId = null;
+      existing.forageGrazeTimer = 0;
+      existing.forageBagFull = false;
+      existing.combatTargetId = null;
+      existing.aiState = 'wander';
+      existing.torpor = 0;
+      existing.tamingProgress = releaseToWild ? 0 : 100;
+      existing.releasePeaceTimer = releaseToWild ? 15 : 0;
+      this.spawnHitParticles(existing.position, releaseToWild ? 0x84cc16 : 0xfbbf24);
+    }
+    useGameStore
+      .getState()
+      .pushNotice(
+        releaseToWild
+          ? `${actorName} đã thả ${sd.displayName} về tự nhiên.`
+          : `${actorName} đã hủy liên kết ${sd.displayName} (Vô chủ — có thể nhận nuôi!)`,
+        'default'
+      );
+  }
+
+  public applyRemoteDinoClaim(
+    sd: SerializedTamedDino,
+    newOwnerId: string,
+    newOwnerName: string
+  ): void {
+    const existing = this.getDinoById(sd.id);
+    if (existing) {
+      existing.tamed = true;
+      existing.isUnclaimed = false;
+      existing.ownerId = newOwnerId;
+      existing.ownerName = newOwnerName;
+      existing.releasePeaceTimer = 0;
+      existing.tamingProgress = 100;
+      existing.torpor = 0;
+      existing.tamedPreference = 'tamed_follow';
+      existing.aiState = 'tamed_follow';
+      existing.isAutoForaging = false;
+      existing.combatTargetId = null;
+      this.spawnHitParticles(existing.position, 0x34d399);
+    }
+    useGameStore
+      .getState()
+      .pushNotice(
+        `🤝 ${newOwnerName} đã nhận nuôi ${sd.displayName} (Cấp ${sd.level})!`,
+        'levelup'
+      );
+  }
+
   public applyRemoteDinoTamed(sd: SerializedTamedDino, tamerName: string): void {
     const existing = this.getDinoById(sd.id);
     if (existing) {
@@ -3892,9 +4193,9 @@ export class DinoManager {
   }
 
   public restoreTamedDinos(list: SerializedTamedDino[]): void {
-    // Xóa các thú đã thuần hiện có trước khi khôi phục danh sách từ Save
+    // Xóa các thú đã thuần hoặc vô chủ hiện có trước khi khôi phục danh sách từ Save
     for (let i = this.dinos.length - 1; i >= 0; i--) {
-      if (this.dinos[i].tamed) {
+      if (this.dinos[i].tamed || this.dinos[i].isUnclaimed) {
         this.removeDinoOnly(this.dinos[i]);
       }
     }
@@ -3919,13 +4220,18 @@ export class DinoManager {
       spawned.maxStamina = Math.max(10, sd.maxStamina);
       spawned.stamina = Math.max(0, Math.min(spawned.maxStamina, sd.stamina));
       spawned.maxWeight = Math.max(20, sd.maxWeight);
-      spawned.tamed = true;
+      const isUnclaimed = Boolean(sd.isUnclaimed);
+      spawned.tamed = !isUnclaimed;
+      spawned.isUnclaimed = isUnclaimed;
+      spawned.ownerId = isUnclaimed ? null : (sd.ownerId ?? this.localOwnerId);
+      spawned.ownerName = isUnclaimed ? null : (sd.ownerName ?? this.localOwnerName);
       spawned.tamingProgress = 100;
-      spawned.hasSaddle = Boolean(sd.hasSaddle);
+      spawned.hasSaddle = !isUnclaimed && Boolean(sd.hasSaddle);
       const resolved = this.resolveSerializedBehavior(sd.species, sd);
-      spawned.tamedPreference = resolved.behavior;
-      spawned.isAutoForaging = resolved.isAutoForaging;
+      spawned.tamedPreference = isUnclaimed ? 'tamed_follow' : resolved.behavior;
+      spawned.isAutoForaging = isUnclaimed ? false : resolved.isAutoForaging;
       spawned.forageAnchor =
+        !isUnclaimed &&
         sd.forageAnchor &&
         typeof sd.forageAnchor.x === 'number' &&
         typeof sd.forageAnchor.z === 'number'
@@ -3933,16 +4239,19 @@ export class DinoManager {
           : spawned.isAutoForaging
           ? { x: sd.position.x, z: sd.position.z }
           : null;
-      spawned.inventory = Array.isArray(sd.inventory)
-        ? sd.inventory.map((it) => ({ ...it }))
-        : [];
+      spawned.inventory =
+        !isUnclaimed && Array.isArray(sd.inventory)
+          ? sd.inventory.map((it) => ({ ...it }))
+          : [];
       spawned.forageBagFull = this.isDinoForageBagFull(spawned);
       spawned.yaw = sd.yaw ?? 0;
       spawned.group.rotation.y = spawned.yaw;
       if (spawned.saddleMesh) {
         spawned.saddleMesh.visible = spawned.hasSaddle;
       }
-      if (sd.isShoulder) {
+      if (isUnclaimed) {
+        spawned.aiState = 'wander';
+      } else if (sd.isShoulder) {
         spawned.aiState = 'shoulder';
         spawned.group.visible = false;
         store.setShoulderPet(spawned.id, spawned.displayName, spawned.species);

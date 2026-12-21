@@ -704,7 +704,7 @@ export class PlayerController {
         this.dinos.captureDinoInCryopod(interactDino.id);
       } else if (interactDino) {
         const cfg = DINO_SPECIES[interactDino.species];
-        if (!interactDino.tamed && cfg.tameType === 'passive') {
+        if (!interactDino.tamed && !interactDino.isUnclaimed && cfg.tameType === 'passive') {
           this.dinos.feedPassiveDino(interactDino.id);
         } else {
           this.input.exitPointerLock();

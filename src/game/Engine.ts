@@ -348,8 +348,18 @@ export class Engine {
       applyRemoteDinoState: (dino) => {
         this.dinos.applyRemoteDinoState(dino);
       },
+      applyRemoteDinoUnclaim: (dino, actorName, releaseToWild) => {
+        this.dinos.applyRemoteDinoUnclaim(dino, actorName, releaseToWild);
+      },
+      applyRemoteDinoClaim: (dino, newOwnerId, newOwnerName) => {
+        this.dinos.applyRemoteDinoClaim(dino, newOwnerId, newOwnerName);
+      },
       onNetworkRoleChanged: (role) => {
         this.dinos.setNetworkClientMode(role === 'client');
+        this.dinos.setLocalOwnerIdentity(
+          this.multiplayer.getSelfOwnerId(),
+          this.multiplayer.getPlayerName()
+        );
       },
     });
     this.scene.add(this.multiplayer.group);
@@ -366,6 +376,14 @@ export class Engine {
     this.dinos.onClientDinoHit = (hit) => this.multiplayer.emitDinoHit(hit);
     this.dinos.onDinoTamed = (dino) => this.multiplayer.emitDinoTamed(dino);
     this.dinos.onDinoStateChanged = (dino) => this.multiplayer.emitDinoState(dino);
+    this.dinos.onDinoUnclaimed = (dino, releaseToWild) =>
+      this.multiplayer.emitDinoUnclaim(dino, releaseToWild);
+    this.dinos.onDinoClaimed = (dino, newOwnerId, newOwnerName) =>
+      this.multiplayer.emitDinoClaim(dino, newOwnerId, newOwnerName);
+    this.dinos.setLocalOwnerIdentity(
+      this.multiplayer.getSelfOwnerId(),
+      this.multiplayer.getPlayerName()
+    );
 
     this.applyQuality(this.currentQuality);
     this.updateDayNight(0);
@@ -729,13 +747,39 @@ export class Engine {
     const store = useGameStore.getState();
     const target = store.interactableDino;
     if (!target) return;
-    if (!target.tamed && target.tameType === 'passive') {
+    if (!target.tamed && !target.isUnclaimed && target.tameType === 'passive') {
       this.dinos.feedPassiveDino(target.id);
       return;
     }
     this.input.exitPointerLock();
     this.input.reset();
     store.openDinoModal(target.id, target);
+  }
+
+  public unclaimDino(dinoId: string): boolean {
+    return this.dinos.unclaimDino(dinoId, this.player.position, () => {
+      this.player.dismountCurrentDino();
+    });
+  }
+
+  public claimUnclaimedDino(dinoId: string): boolean {
+    const ownerId = this.multiplayer.getSelfOwnerId();
+    const ownerName = this.multiplayer.getPlayerName();
+    this.dinos.setLocalOwnerIdentity(ownerId, ownerName);
+    const ok = this.dinos.claimUnclaimedDino(dinoId, ownerId, ownerName);
+    if (ok) {
+      const updated = this.dinos.getDinoById(dinoId);
+      if (updated) {
+        useGameStore
+          .getState()
+          .setActiveDinoSnapshot(this.dinos.toSnapshot(updated, this.player.position));
+      }
+    }
+    return ok;
+  }
+
+  public releaseUnclaimedToWild(dinoId: string): boolean {
+    return this.dinos.releaseUnclaimedToWild(dinoId);
   }
 
   public releaseShoulderPet(): void {

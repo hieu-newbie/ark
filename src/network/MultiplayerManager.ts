@@ -54,6 +54,9 @@ export interface NetDinoState {
   maxTorpor: number;
   aiState: DinoAIState;
   tamed: boolean;
+  isUnclaimed?: boolean;
+  ownerId?: string | null;
+  ownerName?: string | null;
   tamingProgress: number;
   hasSaddle: boolean;
   isFlying: boolean;
@@ -135,6 +138,20 @@ type NetPacket =
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
   | { type: 'dino_tamed'; dino: SerializedTamedDino; tamerName: string }
   | { type: 'dino_state'; dino: SerializedTamedDino }
+  | {
+      type: 'DINO_UNCLAIM';
+      dinoId: string;
+      dino: SerializedTamedDino;
+      actorName: string;
+      releaseToWild?: boolean;
+    }
+  | {
+      type: 'DINO_CLAIM';
+      dinoId: string;
+      dino: SerializedTamedDino;
+      newOwnerId: string;
+      newOwnerName: string;
+    }
   | { type: 'chat'; message: ChatMessage };
 
 export interface MultiplayerHandlers {
@@ -152,6 +169,16 @@ export interface MultiplayerHandlers {
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
   applyRemoteDinoTamed: (dino: SerializedTamedDino, tamerName: string) => void;
   applyRemoteDinoState: (dino: SerializedTamedDino) => void;
+  applyRemoteDinoUnclaim: (
+    dino: SerializedTamedDino,
+    actorName: string,
+    releaseToWild?: boolean
+  ) => void;
+  applyRemoteDinoClaim: (
+    dino: SerializedTamedDino,
+    newOwnerId: string,
+    newOwnerName: string
+  ) => void;
   onNetworkRoleChanged: (role: MultiplayerRole) => void;
 }
 
@@ -322,6 +349,10 @@ export class MultiplayerManager {
 
   public getPlayerName(): string {
     return this.selfName;
+  }
+
+  public getSelfOwnerId(): string {
+    return this.selfPeerId ?? 'local-player';
   }
 
   // === TẠO PHÒNG (HOST) ===
@@ -735,6 +766,38 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'DINO_UNCLAIM') {
+      this.handlers.applyRemoteDinoUnclaim(packet.dino, packet.actorName, packet.releaseToWild);
+      this.broadcastFromHost(packet, conn.peer);
+      const msg: ChatMessage = {
+        id: nextChatId(),
+        senderName: 'Hệ thống',
+        text: packet.releaseToWild
+          ? `${packet.actorName} đã thả ${packet.dino.displayName} về tự nhiên.`
+          : `${packet.actorName} đã hủy liên kết ${packet.dino.displayName} (Vô chủ — có thể nhận nuôi!).`,
+        timestamp: Date.now(),
+        isSystem: true,
+      };
+      useGameStore.getState().pushChatMessage(msg);
+      this.broadcastFromHost({ type: 'chat', message: msg });
+      return;
+    }
+
+    if (packet.type === 'DINO_CLAIM') {
+      this.handlers.applyRemoteDinoClaim(packet.dino, packet.newOwnerId, packet.newOwnerName);
+      this.broadcastFromHost(packet, conn.peer);
+      const msg: ChatMessage = {
+        id: nextChatId(),
+        senderName: 'Hệ thống',
+        text: `${packet.newOwnerName} đã nhận nuôi ${packet.dino.displayName} (Cấp ${packet.dino.level})!`,
+        timestamp: Date.now(),
+        isSystem: true,
+      };
+      useGameStore.getState().pushChatMessage(msg);
+      this.broadcastFromHost({ type: 'chat', message: msg });
+      return;
+    }
+
     if (packet.type === 'chat') {
       const sender = this.members.find((m) => m.peerId === conn.peer);
       const cleanMsg: ChatMessage = {
@@ -824,6 +887,16 @@ export class MultiplayerManager {
 
     if (packet.type === 'dino_state') {
       this.handlers.applyRemoteDinoState(packet.dino);
+      return;
+    }
+
+    if (packet.type === 'DINO_UNCLAIM') {
+      this.handlers.applyRemoteDinoUnclaim(packet.dino, packet.actorName, packet.releaseToWild);
+      return;
+    }
+
+    if (packet.type === 'DINO_CLAIM') {
+      this.handlers.applyRemoteDinoClaim(packet.dino, packet.newOwnerId, packet.newOwnerName);
       return;
     }
 
@@ -1004,6 +1077,56 @@ export class MultiplayerManager {
   public emitDinoState(dino: SerializedTamedDino): void {
     if (this.role === 'solo') return;
     this.sendEvent({ type: 'dino_state', dino });
+  }
+
+  public emitDinoUnclaim(dino: SerializedTamedDino, releaseToWild = false): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({
+      type: 'DINO_UNCLAIM',
+      dinoId: dino.id,
+      dino,
+      actorName: this.selfName,
+      releaseToWild,
+    });
+    if (this.role === 'host') {
+      const msg: ChatMessage = {
+        id: nextChatId(),
+        senderName: 'Hệ thống',
+        text: releaseToWild
+          ? `${this.selfName} đã thả ${dino.displayName} về tự nhiên.`
+          : `${this.selfName} đã hủy liên kết ${dino.displayName} (Vô chủ — có thể nhận nuôi!).`,
+        timestamp: Date.now(),
+        isSystem: true,
+      };
+      useGameStore.getState().pushChatMessage(msg);
+      this.broadcastFromHost({ type: 'chat', message: msg });
+    }
+  }
+
+  public emitDinoClaim(
+    dino: SerializedTamedDino,
+    newOwnerId: string,
+    newOwnerName: string
+  ): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({
+      type: 'DINO_CLAIM',
+      dinoId: dino.id,
+      dino,
+      newOwnerId,
+      newOwnerName,
+    });
+    if (this.role === 'host') {
+      const msg: ChatMessage = {
+        id: nextChatId(),
+        senderName: 'Hệ thống',
+        text: `${newOwnerName} đã nhận nuôi ${dino.displayName} (Cấp ${dino.level})!`,
+        timestamp: Date.now(),
+        isSystem: true,
+      };
+      useGameStore.getState().pushChatMessage(msg);
+      this.broadcastFromHost({ type: 'chat', message: msg });
+    }
   }
 
   public sendChat(rawText: string): void {

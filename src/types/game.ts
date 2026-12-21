@@ -661,6 +661,9 @@ export interface DinoSnapshot {
   hasRage: boolean;
   tamingProgress: number;
   tamed: boolean;
+  isUnclaimed: boolean;
+  ownerId: string | null;
+  ownerName?: string | null;
   hasSaddle: boolean;
   canMount: boolean;
   isShoulderPet: boolean;
