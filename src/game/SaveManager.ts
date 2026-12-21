@@ -72,7 +72,7 @@ export interface ArkSaveData {
     items: InventoryItem[];
     equippedArmor: EquippedArmorState;
     hotbar: (string | null)[];
-    activeHotbarIndex: number;
+    activeHotbarIndex: number | null;
     preferredArrow: BowAmmoKey;
     preferredRifleAmmo: RifleAmmoKey;
     respawnPoint: RespawnPoint | null;
@@ -227,7 +227,9 @@ export function validateSaveData(
       equippedArmor,
       hotbar,
       activeHotbarIndex:
-        typeof p.activeHotbarIndex === 'number'
+        p.activeHotbarIndex === null
+          ? null
+          : typeof p.activeHotbarIndex === 'number'
           ? Math.max(0, Math.min(5, Math.floor(p.activeHotbarIndex)))
           : 0,
       preferredArrow: p.preferredArrow === 'stone_arrow' ? 'stone_arrow' : 'tranq_arrow',

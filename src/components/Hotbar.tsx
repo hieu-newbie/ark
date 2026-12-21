@@ -120,7 +120,7 @@ export const Hotbar: React.FC<HotbarProps> = ({
     );
   }
 
-  const activeUid = hotbar[activeHotbarIndex];
+  const activeUid = activeHotbarIndex !== null ? hotbar[activeHotbarIndex] : null;
   const activeItem = activeUid ? items.find((it) => it.uid === activeUid) ?? null : null;
   const activeDef = activeItem ? ITEMS[activeItem.itemId] : null;
   const stoneArrowCount = countItemInList(items, 'stone_arrow');
@@ -161,6 +161,12 @@ export const Hotbar: React.FC<HotbarProps> = ({
 
   return (
     <div className="pointer-events-none fixed bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 select-none max-w-[96vw]">
+      {activeHotbarIndex === null && (
+        <div className="pointer-events-none flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/70 px-3 py-0.5 text-[10px] font-semibold text-slate-300 backdrop-blur-md shadow">
+          <span>Tay không (Fist)</span>
+          <span className="text-slate-400">• Hái quả / Đấm gây Mê</span>
+        </div>
+      )}
       {activeDef && activeItem && (
         <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-slate-950/80 px-3 py-0.5 text-[11px] font-semibold text-slate-100 backdrop-blur-md shadow">
           <span>
@@ -271,7 +277,7 @@ export const Hotbar: React.FC<HotbarProps> = ({
       <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 rounded-2xl border border-white/15 bg-slate-950/70 p-1.5 backdrop-blur-md shadow-2xl">
         {hotbar.map((uid, idx) => {
           const item = uid ? items.find((it) => it.uid === uid) ?? null : null;
-          const isSelected = idx === activeHotbarIndex;
+          const isSelected = activeHotbarIndex !== null && idx === activeHotbarIndex;
           const durPct =
             item && item.durability !== undefined && item.maxDurability
               ? Math.max(0, Math.min(100, (item.durability / item.maxDurability) * 100))
@@ -293,8 +299,8 @@ export const Hotbar: React.FC<HotbarProps> = ({
               onClick={() => selectHotbarSlot(idx)}
               title={
                 item
-                  ? `${item.cryoData ? `Cryopod: ${item.cryoData.displayName}` : ITEMS[item.itemId].name} (Phím ${idx + 1})`
-                  : `Ô trống ${idx + 1}`
+                  ? `${item.cryoData ? `Cryopod: ${item.cryoData.displayName}` : ITEMS[item.itemId].name} (Phím ${idx + 1}${isSelected ? ' • Bấm lại để về Tay không' : ''})`
+                  : `Ô trống ${idx + 1}${isSelected ? ' • Bấm lại để bỏ chọn' : ''}`
               }
               className={`relative flex min-w-[44px] min-h-[44px] h-11 w-11 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-xl border-2 transition cursor-pointer active:scale-95 ${
                 isSelected

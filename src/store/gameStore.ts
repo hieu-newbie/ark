@@ -197,7 +197,7 @@ interface GameStoreState {
   items: InventoryItem[];
   equippedArmor: EquippedArmorState;
   hotbar: (string | null)[];
-  activeHotbarIndex: number;
+  activeHotbarIndex: number | null;
   preferredArrow: BowAmmoKey;
   preferredRifleAmmo: RifleAmmoKey;
   isInventoryOpen: boolean;
@@ -363,7 +363,7 @@ interface GameStoreState {
   addCryopodFilledItem: (cryoData: CryopodDinoData) => void;
   removeItemByUid: (uid: string) => void;
   extractItemFromPlayer: (uid: string, amount?: number) => InventoryItem | null;
-  selectHotbarSlot: (index: number) => void;
+  selectHotbarSlot: (index: number | null) => void;
   assignToHotbar: (uid: string, slotIndex: number) => void;
   clearHotbarSlot: (slotIndex: number) => void;
   useItemByUid: (uid: string) => boolean;
@@ -1387,20 +1387,42 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   selectHotbarSlot: (index) => {
-    if (index < 0 || index >= HOTBAR_SIZE) return;
     const state = get();
+    if (index === null) {
+      set({
+        activeHotbarIndex: null,
+        isSpyglassZoomed: false,
+      });
+      return;
+    }
+    if (index < 0 || index >= HOTBAR_SIZE) return;
+
     const uid = state.hotbar[index];
     const item = uid ? state.items.find((it) => it.uid === uid) : null;
+
+    // Vật phẩm tiêu hao (Quả, Thịt, Thuốc hồi máu, Bình nước) -> sử dụng ngay khi bấm
+    if (uid && item && ITEMS[item.itemId].category === 'consumable') {
+      const wasSelected = state.activeHotbarIndex === index;
+      get().useItemByUid(uid);
+      if (wasSelected) {
+        set({ activeHotbarIndex: null, isSpyglassZoomed: false });
+      }
+      return;
+    }
+
+    // Bấm lại đúng ô Hotbar đang chọn -> Bỏ chọn để chuyển về Tay không (Fist)
+    if (state.activeHotbarIndex === index) {
+      set({
+        activeHotbarIndex: null,
+        isSpyglassZoomed: false,
+      });
+      return;
+    }
+
     set({
       activeHotbarIndex: index,
       isSpyglassZoomed: item?.itemId === 'spyglass' ? state.isSpyglassZoomed : false,
     });
-
-    if (!uid || !item) return;
-
-    if (ITEMS[item.itemId].category === 'consumable') {
-      get().useItemByUid(uid);
-    }
   },
 
   assignToHotbar: (uid, slotIndex) =>
@@ -1444,7 +1466,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return true;
       }
       const freeSlot = state.hotbar.findIndex((s) => s === null);
-      const targetSlot = freeSlot !== -1 ? freeSlot : state.activeHotbarIndex;
+      const targetSlot = freeSlot !== -1 ? freeSlot : (state.activeHotbarIndex ?? 0);
       const nextHotbar = [...state.hotbar];
       nextHotbar[targetSlot] = uid;
       set({ hotbar: nextHotbar, activeHotbarIndex: targetSlot });
@@ -1603,6 +1625,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   damageEquippedTool: (amount) =>
     set((state) => {
+      if (state.activeHotbarIndex === null) return state;
       const uid = state.hotbar[state.activeHotbarIndex];
       if (!uid) return state;
       const target = state.items.find((it) => it.uid === uid);
@@ -1632,6 +1655,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   getEquippedItem: () => {
     const state = get();
+    if (state.activeHotbarIndex === null) return null;
     const uid = state.hotbar[state.activeHotbarIndex];
     if (!uid) return null;
     return state.items.find((it) => it.uid === uid) ?? null;

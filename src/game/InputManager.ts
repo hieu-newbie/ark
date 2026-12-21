@@ -27,6 +27,7 @@ export class InputManager {
   private mobileSprintActive = false;
   private mobileAscendHeld = false;
   private mobileDescendHeld = false;
+  private mobileHarvestHeld = false;
 
   private isMouseDraggingFallback = false;
   private isPrimaryMouseHeld = false;
@@ -120,6 +121,8 @@ export class InputManager {
       this.exitPointerLock();
       this.keys.clear();
       this.joystick = { x: 0, y: 0 };
+      this.isPrimaryMouseHeld = false;
+      this.mobileHarvestHeld = false;
       state.setChatOpen(true);
       return;
     }
@@ -137,6 +140,8 @@ export class InputManager {
         this.exitPointerLock();
         this.keys.clear();
         this.joystick = { x: 0, y: 0 };
+        this.isPrimaryMouseHeld = false;
+        this.mobileHarvestHeld = false;
       }
       state.setInventoryOpen(willOpen);
       return;
@@ -151,6 +156,8 @@ export class InputManager {
         this.exitPointerLock();
         this.keys.clear();
         this.joystick = { x: 0, y: 0 };
+        this.isPrimaryMouseHeld = false;
+        this.mobileHarvestHeld = false;
       }
       state.setWorldMapOpen(willOpen);
       return;
@@ -197,6 +204,8 @@ export class InputManager {
         e.preventDefault();
         this.keys.clear();
         this.joystick = { x: 0, y: 0 };
+        this.isPrimaryMouseHeld = false;
+        this.mobileHarvestHeld = false;
         state.setSettingsOpen(true);
         return;
       }
@@ -267,18 +276,20 @@ export class InputManager {
     if (this.isTouchControlsActive()) return;
 
     if (e.button === 0) {
-      this.isPrimaryMouseHeld = true;
       if (document.pointerLockElement === this.canvas) {
+        this.isPrimaryMouseHeld = true;
         this.attackQueued = true;
       } else {
         try {
           const maybePromise = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
           if (maybePromise && typeof maybePromise.catch === 'function') {
             maybePromise.catch(() => {
+              this.isPrimaryMouseHeld = true;
               this.attackQueued = true;
             });
           }
         } catch {
+          this.isPrimaryMouseHeld = true;
           this.attackQueued = true;
         }
       }
@@ -318,6 +329,9 @@ export class InputManager {
 
   private handlePointerLockChange(): void {
     const locked = document.pointerLockElement === this.canvas;
+    if (!locked) {
+      this.isPrimaryMouseHeld = false;
+    }
     useGameStore.getState().setPointerLocked(locked);
   }
 
@@ -326,11 +340,24 @@ export class InputManager {
     this.joystick = { x: 0, y: 0 };
     this.isMouseDraggingFallback = false;
     this.isPrimaryMouseHeld = false;
+    this.mobileHarvestHeld = false;
   }
 
   public isPrimaryHeld(): boolean {
     if (!this.isActivelyPlaying()) return false;
     return this.isPrimaryMouseHeld;
+  }
+
+  public setMobileHarvestHeld(held: boolean): void {
+    this.mobileHarvestHeld = held;
+  }
+
+  public isHarvestHeld(): boolean {
+    if (!this.isActivelyPlaying()) return false;
+    return (
+      this.mobileHarvestHeld ||
+      (this.isPrimaryMouseHeld && document.pointerLockElement === this.canvas)
+    );
   }
 
   public requestPointerLock(): void {
@@ -524,6 +551,8 @@ export class InputManager {
     this.mobileSprintActive = false;
     this.mobileAscendHeld = false;
     this.mobileDescendHeld = false;
+    this.mobileHarvestHeld = false;
+    this.isPrimaryMouseHeld = false;
     useGameStore.getState().setSprinting(false);
   }
 

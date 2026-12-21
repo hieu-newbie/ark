@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -82,6 +82,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const [joyActive, setJoyActive] = useState(false);
+  const [harvestHeld, setHarvestHeld] = useState(false);
 
   const joyPointerIdRef = useRef<number | null>(null);
   const joyOriginRef = useRef({ x: 0, y: 0 });
@@ -89,23 +90,40 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const lookPointerIdRef = useRef<number | null>(null);
   const lookLastRef = useRef({ x: 0, y: 0 });
 
-  if (
+  const stopHarvestHold = useCallback(() => {
+    setHarvestHeld(false);
+    input?.setMobileHarvestHeld(false);
+  }, [input]);
+
+  const isOverlayBlocked =
     isDead ||
     isInventoryOpen ||
     isWorldMapOpen ||
     isSettingsOpen ||
     isLobbyOpen ||
     isChatOpen ||
-    activeDinoModalId ||
-    activeStationId
-  )
-    return null;
+    Boolean(activeDinoModalId) ||
+    Boolean(activeStationId);
+
+  useEffect(() => {
+    if (isOverlayBlocked) {
+      stopHarvestHold();
+    }
+  }, [isOverlayBlocked, stopHarvestHold]);
+
+  useEffect(() => {
+    return () => {
+      input?.setMobileHarvestHeld(false);
+    };
+  }, [input]);
+
+  if (isOverlayBlocked) return null;
 
   const isFlyer = Boolean(riddenDino?.canFly);
   const isAquatic = riddenDino?.habitat === 'aquatic';
   const showVerticalControls = isFlyer || isAquatic;
 
-  const activeUid = hotbar[activeHotbarIndex];
+  const activeUid = activeHotbarIndex !== null ? hotbar[activeHotbarIndex] : null;
   const activeItem = activeUid ? items.find((it) => it.uid === activeUid) ?? null : null;
   const holdingBuilding = Boolean(activeItem && isBuildingItem(activeItem.itemId));
   const holdingTrap = Boolean(activeItem && isPureTrapItem(activeItem.itemId));
@@ -569,10 +587,22 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
           <button
             type="button"
+            onContextMenu={(e) => e.preventDefault()}
             onPointerDown={(e) => {
               e.stopPropagation();
+              e.preventDefault();
               input?.triggerAttack();
+              if (!holdingPlaceable && !holdingSpyglass && !holdingCryopodFilled && !holdingBola) {
+                setHarvestHeld(true);
+                input?.setMobileHarvestHeld(true);
+              }
             }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              stopHarvestHold();
+            }}
+            onPointerLeave={stopHarvestHold}
+            onPointerCancel={stopHarvestHold}
             aria-label={
               riddenDino
                 ? 'Tấn công thú cưỡi'
@@ -586,7 +616,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 ? 'Ném Bola'
                 : 'Thu thập hoặc Đánh'
             }
-            className={`flex min-w-[68px] min-h-[68px] h-[68px] w-[68px] flex-col items-center justify-center rounded-full border-2 shadow-xl backdrop-blur-md active:scale-90 transition ${
+            className={`flex min-w-[68px] min-h-[68px] h-[68px] w-[68px] flex-col items-center justify-center rounded-full border-2 shadow-xl backdrop-blur-md select-none touch-none transition ${
+              harvestHeld
+                ? 'scale-95 ring-4 ring-emerald-300/80 brightness-110'
+                : 'active:scale-90'
+            } ${
               holdingCryopodFilled
                 ? 'border-cyan-300 bg-cyan-500/75 text-slate-950 shadow-cyan-900/60'
                 : riddenDino || hasTarget || holdingPlaceable

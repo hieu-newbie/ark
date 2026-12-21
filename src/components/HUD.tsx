@@ -187,7 +187,7 @@ export const HUD: React.FC<HUDProps> = ({
   const currentWeight = getPlayerWeight();
   const armorSummary = getArmorSummary();
   const hasArmorEquipped = Boolean(equippedArmor.chest || equippedArmor.legs);
-  const activeUid = hotbar[activeHotbarIndex];
+  const activeUid = activeHotbarIndex !== null ? hotbar[activeHotbarIndex] : null;
   const equippedItem = activeUid ? items.find((it) => it.uid === activeUid) ?? null : null;
   const holdingEmptyCryopod = equippedItem?.itemId === 'cryopod';
   const isEncumbered = currentWeight > stats.maxWeight;

@@ -27,7 +27,7 @@ const WALK_SPEED = 6.4;
 const SPRINT_SPEED = 10.6;
 const GRAVITY = 24;
 const JUMP_SPEED = 8.9;
-const ATTACK_COOLDOWN = 0.42;
+const ATTACK_COOLDOWN = 0.48;
 const SWING_DURATION = 0.3;
 
 interface SprintDustPuff {
@@ -775,11 +775,21 @@ export class PlayerController {
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     let attackStaminaCost = 0;
 
-    const autoFireAssault =
-      this.equippedToolId === 'assault_rifle' &&
-      this.input.isPrimaryHeld() &&
-      document.pointerLockElement !== null;
-    const attackTriggered = this.input.consumeAttack() || autoFireAssault;
+    const canContinuousHarvest =
+      !activeBuildingKind &&
+      !activeTrapKind &&
+      this.equippedToolId !== 'spyglass' &&
+      this.equippedToolId !== 'cryopod' &&
+      this.equippedToolId !== 'cryopod_filled' &&
+      this.equippedToolId !== 'bola' &&
+      this.equippedToolId !== 'bow' &&
+      this.equippedToolId !== 'crossbow' &&
+      this.equippedToolId !== 'longneck_rifle' &&
+      this.equippedToolId !== 'shotgun';
+    const holdTriggered =
+      this.input.isHarvestHeld() &&
+      (canContinuousHarvest || this.equippedToolId === 'assault_rifle');
+    const attackTriggered = this.input.consumeAttack() || holdTriggered;
 
     if (attackTriggered && this.attackCooldown <= 0) {
       if (activeBuildingKind) {
@@ -1303,9 +1313,9 @@ export class PlayerController {
       else mount.stamina = Math.min(mount.maxStamina, mount.stamina + (isMoving ? 8 : 18) * dt);
     }
 
-    // Tấn công & Thu hoạch khi cưỡi
+    // Tấn công & Thu hoạch khi cưỡi (hỗ trợ nhấn giữ để thu hoạch/đánh liên tục)
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
-    if (this.input.consumeAttack() && this.attackCooldown <= 0) {
+    if ((this.input.consumeAttack() || this.input.isHarvestHeld()) && this.attackCooldown <= 0) {
       this.attackCooldown = 0.55;
       mount.stamina = Math.max(0, mount.stamina - 6);
       this.dinos.performRiddenAttack(mount.id);
