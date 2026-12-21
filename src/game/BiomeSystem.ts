@@ -38,7 +38,7 @@ export const BIOME_CONFIGS: Record<BiomeId, BiomeConfig> = {
     fogTintHex: 0x6ab39a,
     fogBlend: 0.18,
     mapColor: '#2f8249',
-    summary: 'Rừng cổ thụ đa dạng • Raptor, Theri, Rex, Bronto, Thylacoleo, Deinotherium, Silvanor',
+    summary: 'Rừng cổ thụ đa dạng • Raptor, Theri, Rex, Bronto, Titanosaur, Thylacoleo, Deinotherium, Silvanor',
     labelCoord: { x: 45, z: -5 },
   },
   snow: {
@@ -60,7 +60,7 @@ export const BIOME_CONFIGS: Record<BiomeId, BiomeConfig> = {
     fogTintHex: 0xebb56e,
     fogBlend: 0.44,
     mapColor: '#d98f3f',
-    summary: 'Nắng nóng (>38°C), giàu Kim loại • Giga, Carcha, Cerberax, Pyromane, Wyvern, Pyraxus, Drathorak',
+    summary: 'Nắng nóng (>38°C), giàu Kim loại • Giga (3x Rex), Titanosaur, Carcha, Cerberax, Wyvern, Pyraxus, Drathorak',
     labelCoord: { x: -205, z: 15 },
   },
   swamp: {

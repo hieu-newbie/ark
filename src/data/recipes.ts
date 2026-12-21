@@ -525,6 +525,17 @@ export const ENGRAMS: EngramDefinition[] = [
     iconItemId: 'saddle_tier2',
     unlocksRecipes: ['recipe_saddle_tier2'],
   },
+  {
+    id: 'soothing_balm_x10',
+    name: 'Thuốc Thuần Hóa x10',
+    description:
+      'Chế lọ thuốc hoàng kim tăng x10 tốc độ thuần hóa cho cả thú bất tỉnh (Giga, Rex, Spino) và thú thuần thụ động (Titanosaur, Moschops)!',
+    requiredLevel: 35,
+    cost: 6,
+    category: 'armor_survival',
+    iconItemId: 'soothing_balm_x10',
+    unlocksRecipes: ['recipe_soothing_balm_x10'],
+  },
 
   // === LV 36 ===
   {
@@ -1406,6 +1417,20 @@ export const RECIPES: RecipeDefinition[] = [
       { itemId: 'hide', amount: 32 },
       { itemId: 'fiber', amount: 40 },
       { itemId: 'metal_ingot', amount: 8, altItemId: 'metal', altAmount: 14 },
+    ],
+  },
+  {
+    id: 'recipe_soothing_balm_x10',
+    engramId: 'soothing_balm_x10',
+    outputItemId: 'soothing_balm_x10',
+    outputQuantity: 1,
+    xpReward: 70,
+    craftTimeMs: 1100,
+    ingredients: [
+      { itemId: 'poison_narcotic', amount: 10 },
+      { itemId: 'narcoberry', amount: 20 },
+      { itemId: 'cooked_meat', amount: 10 },
+      { itemId: 'berry', amount: 10 },
     ],
   },
 

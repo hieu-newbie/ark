@@ -44,6 +44,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { DINO_SPECIES } from '../data/dinos';
+import { ITEMS } from '../data/items';
 import { BIOME_CONFIGS } from '../game/BiomeSystem';
 import { countItemInList, MAX_LEVEL, useGameStore } from '../store/gameStore';
 import { ResourceItemKey } from '../types/game';
@@ -60,6 +61,8 @@ interface HUDProps {
   onToggleTamedDinos: () => void;
   onToggleWorldMap: () => void;
   onOpenDinoModal: () => void;
+  onUseSoothingBalm: () => void;
+  onFeedPassiveInteractable: () => void;
   onCaptureCryopod: () => void;
   onInteractBuilding: () => void;
   onDismantleBuilding: () => void;
@@ -94,6 +97,8 @@ export const HUD: React.FC<HUDProps> = ({
   onToggleTamedDinos,
   onToggleWorldMap,
   onOpenDinoModal,
+  onUseSoothingBalm,
+  onFeedPassiveInteractable,
   onCaptureCryopod,
   onInteractBuilding,
   onDismantleBuilding,
@@ -195,6 +200,29 @@ export const HUD: React.FC<HUDProps> = ({
   const activeUid = activeHotbarIndex !== null ? hotbar[activeHotbarIndex] : null;
   const equippedItem = activeUid ? items.find((it) => it.uid === activeUid) ?? null : null;
   const holdingEmptyCryopod = equippedItem?.itemId === 'cryopod';
+  const holdingSoothingBalm = equippedItem?.itemId === 'soothing_balm_x10';
+  const balmOwnedCount = countItemInList(items, 'soothing_balm_x10');
+  const interactableIsWildTameable = Boolean(
+    interactableDino &&
+      !interactableDino.tamed &&
+      !interactableDino.isUnclaimed &&
+      !interactableDino.isAlpha &&
+      (interactableDino.aiState === 'unconscious' || interactableDino.tameType === 'passive')
+  );
+  const interactableIsWildPassive = Boolean(
+    interactableDino &&
+      !interactableDino.tamed &&
+      !interactableDino.isUnclaimed &&
+      !interactableDino.isAlpha &&
+      interactableDino.aiState !== 'unconscious' &&
+      interactableDino.tameType === 'passive'
+  );
+  const holdingPassiveFood = Boolean(
+    interactableIsWildPassive &&
+      interactableDino &&
+      equippedItem &&
+      interactableDino.acceptedFoods.includes(equippedItem.itemId)
+  );
   const isEncumbered = currentWeight > stats.maxWeight;
   const weightPct = Math.min(100, (currentWeight / stats.maxWeight) * 100);
 
@@ -886,22 +914,30 @@ export const HUD: React.FC<HUDProps> = ({
         })}
       </div>
 
-      {/* Gợi ý tương tác Khủng long (Thu Cryopod / Thuần thụ động / Thuần bất tỉnh / Quản lý thú) */}
+      {/* Gợi ý tương tác Khủng long (Thuốc x10 / Cho ăn thụ động / Thu Cryopod / Thuần bất tỉnh / Quản lý thú) */}
       {!isDead && !anyModalOpen && !riddenDino && interactableDino && (
         <div
-          className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 max-w-[78vw] ${
+          className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 max-w-[92vw] ${
             isMobileMode ? 'bottom-[152px]' : 'bottom-28'
           }`}
         >
           <button
             type="button"
             onClick={
-              holdingEmptyCryopod && interactableDino.tamed
+              holdingSoothingBalm && interactableIsWildTameable
+                ? onUseSoothingBalm
+                : holdingPassiveFood
+                ? onFeedPassiveInteractable
+                : holdingEmptyCryopod && interactableDino.tamed
                 ? onCaptureCryopod
                 : onOpenDinoModal
             }
             className={`flex min-h-[46px] items-center gap-2 rounded-full border-2 px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-extrabold shadow-xl backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap ${
-              holdingEmptyCryopod && interactableDino.tamed
+              holdingSoothingBalm && interactableIsWildTameable
+                ? 'border-amber-300 bg-gradient-to-r from-amber-600/90 to-yellow-500/85 text-slate-950 shadow-amber-900/60'
+                : holdingPassiveFood
+                ? 'border-emerald-300 bg-emerald-900/90 text-emerald-50 hover:bg-emerald-800/90'
+                : holdingEmptyCryopod && interactableDino.tamed
                 ? 'border-cyan-400/90 bg-cyan-950/90 text-cyan-100 hover:bg-cyan-900/90'
                 : interactableDino.tamed
                 ? 'border-emerald-400/90 bg-emerald-950/90 text-emerald-100 hover:bg-emerald-900/90'
@@ -910,7 +946,11 @@ export const HUD: React.FC<HUDProps> = ({
                 : 'border-fuchsia-400/90 bg-fuchsia-950/90 text-fuchsia-100 hover:bg-fuchsia-900/90'
             }`}
           >
-            {holdingEmptyCryopod && interactableDino.tamed ? (
+            {holdingSoothingBalm && interactableIsWildTameable ? (
+              <FlaskConical className="w-4 h-4 text-slate-950 shrink-0" />
+            ) : holdingPassiveFood ? (
+              <Cherry className="w-4 h-4 text-emerald-300 shrink-0" />
+            ) : holdingEmptyCryopod && interactableDino.tamed ? (
               <Snowflake className="w-4 h-4 text-cyan-300 shrink-0" />
             ) : interactableDino.tamed ? (
               <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
@@ -922,7 +962,19 @@ export const HUD: React.FC<HUDProps> = ({
               <Moon className="w-4 h-4 text-fuchsia-300 shrink-0" />
             )}
             <span className="truncate">
-              {holdingEmptyCryopod && interactableDino.tamed
+              {holdingSoothingBalm && interactableIsWildTameable
+                ? interactableDino.tamingMultiplier >= 10
+                  ? `${interactableDino.displayName} đã bật ⚡ Thuần hóa x10`
+                  : `${isMobileMode ? 'Chạm' : '[E]'} ✨ Dùng Thuốc x10 lên ${interactableDino.displayName}`
+                : holdingPassiveFood && equippedItem
+                ? interactableDino.passiveFeedCooldown > 0
+                  ? `⏳ Đang tiêu hóa... chờ ${interactableDino.passiveFeedCooldown}s`
+                  : `${isMobileMode ? 'Chạm' : '[E]'} Cho ${interactableDino.displayName} ăn ${
+                      ITEMS[equippedItem.itemId].shortName
+                    } (${interactableDino.tamingProgress}%${
+                      interactableDino.tamingMultiplier >= 10 ? ' ⚡x10' : ''
+                    })`
+                : holdingEmptyCryopod && interactableDino.tamed
                 ? `${isMobileMode ? 'Chạm' : '[E]'} Thu ${interactableDino.displayName} (Cryopod)`
                 : interactableDino.tamed
                 ? isMobileMode
@@ -933,14 +985,30 @@ export const HUD: React.FC<HUDProps> = ({
                   ? `Nhận nuôi / Thả: ${interactableDino.displayName}`
                   : `[E] Tương tác với ${interactableDino.displayName} (Nhận nuôi / Thả)`
                 : interactableDino.tameType === 'passive'
-                ? isMobileMode
+                ? interactableDino.passiveFeedCooldown > 0
+                  ? `⏳ ${interactableDino.displayName} đang tiêu hóa (${interactableDino.passiveFeedCooldown}s)`
+                  : isMobileMode
                   ? `Cho ăn: ${interactableDino.displayName} (${interactableDino.tamingProgress}%)`
-                  : `[E] Tương tác với ${interactableDino.displayName} (Cho ăn ${interactableDino.tamingProgress}%)`
+                  : `[E] Cho ăn / Tương tác ${interactableDino.displayName} (${interactableDino.tamingProgress}%)`
                 : isMobileMode
                 ? `Thuần hóa: ${interactableDino.displayName}`
                 : `[E] Tương tác với ${interactableDino.displayName} (Thuần hóa)`}
             </span>
           </button>
+
+          {interactableIsWildTameable &&
+            !holdingSoothingBalm &&
+            balmOwnedCount > 0 &&
+            interactableDino.tamingMultiplier < 10 && (
+              <button
+                type="button"
+                onClick={onUseSoothingBalm}
+                className="flex min-h-[46px] items-center gap-1.5 rounded-full border-2 border-amber-300 bg-gradient-to-r from-amber-500/95 to-yellow-400/95 hover:from-amber-400 hover:to-yellow-300 px-3.5 py-1.5 text-xs sm:text-sm font-extrabold text-slate-950 shadow-xl shadow-amber-950/60 active:scale-95 transition cursor-pointer whitespace-nowrap"
+              >
+                <FlaskConical className="w-4 h-4 shrink-0" />
+                <span>✨ Dùng Thuốc x10 ({balmOwnedCount})</span>
+              </button>
+            )}
         </div>
       )}
 

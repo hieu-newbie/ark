@@ -92,6 +92,12 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
       return <CircleDot className={cls} />;
     case 'poison_narcotic':
       return <FlaskConical className={cls} />;
+    case 'soothing_balm_x10':
+      return (
+        <FlaskConical
+          className={`${className} text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]`}
+        />
+      );
     case 'gunpowder':
       return <Sparkles className={cls} />;
     case 'medical_brew':

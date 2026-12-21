@@ -31,6 +31,10 @@ export interface CreatureInput {
   behavior: DinoBehavior;
   diet: CreatureDiet;
   tameType?: DinoTameType;
+  tamingMethod?: 'knockout' | 'passive' | 'passive_berry';
+  passiveFeedInterval?: number;
+  tamingPerFeedRange?: [number, number];
+  tamedHpMultiplier?: number;
   canMount: boolean;
   isShoulderPet?: boolean;
   canFly?: boolean;
@@ -59,6 +63,7 @@ export interface CreatureInput {
   harvestMultiplier?: number;
   supportsTek?: boolean;
   supportsAlpha?: boolean;
+  canBeAlpha?: boolean;
   skill?: CreatureSkillConfig;
   /** Trục chuẩn hóa kích thước: 'height' (trục Y) hoặc 'length' (chiều dài lớn nhất X/Z) */
   scaleAxis?: CreatureScaleAxis;
@@ -219,7 +224,7 @@ function computeNormalizedBounds(
 
   return {
     height: Number(Math.max(0.45, height).toFixed(2)),
-    radius: Number(Math.max(0.34, Math.min(6.2, radius)).toFixed(2)),
+    radius: Number(Math.max(0.34, Math.min(14.5, radius)).toFixed(2)),
   };
 }
 
@@ -252,16 +257,22 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
       : ['raw_meat', 'raw_fish'];
 
   const isPassive = (c.tameType ?? 'knockout') === 'passive';
-  const tamingPerFeed =
-    c.rarity === 'mythic'
-      ? 10
-      : c.rarity === 'rare'
-      ? 15
-      : c.rarity === 'uncommon'
-      ? 20
-      : isPassive
-      ? 34
-      : 26;
+  const tamingPerFeed = c.tamingPerFeedRange
+    ? Number(((c.tamingPerFeedRange[0] + c.tamingPerFeedRange[1]) * 0.5).toFixed(1))
+    : c.rarity === 'mythic'
+    ? 10
+    : c.rarity === 'rare'
+    ? 15
+    : c.rarity === 'uncommon'
+    ? 20
+    : isPassive
+    ? 34
+    : 26;
+
+  const resolvedCanBeAlpha =
+    c.canBeAlpha !== undefined
+      ? c.canBeAlpha
+      : !c.isShoulderPet && c.behavior !== 'passive';
 
   const walkSpeed = Math.max(2.0, Number((c.speed * 0.34).toFixed(1)));
   const runSpeed = c.speed;
@@ -272,10 +283,14 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
   if (c.skill) {
     abilities.push(`Kỹ năng [F]: ${c.skill.name} — ${c.skill.description}`);
   }
-  if (c.supportsTek && c.supportsAlpha) {
-    abilities.push('Có biến thể Tek (8%) & Alpha (4%)');
+  if (c.supportsTek && resolvedCanBeAlpha) {
+    abilities.push('Có biến thể Tek (8%) & Đột biến Alpha x2 sức mạnh (6.5%)');
   } else if (c.supportsTek) {
     abilities.push('Có biến thể Tek (8%)');
+  } else if (resolvedCanBeAlpha) {
+    abilities.push('Có thể đột biến Alpha (6.5% • HP & ST x2, rơi Thuốc x10)');
+  } else if (c.canBeAlpha === false) {
+    abilities.push('Miễn nhiễm đột biến Alpha');
   }
 
   return {
@@ -292,6 +307,10 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
     behavior: c.behavior,
     diet: c.diet,
     tameType: c.tameType ?? 'knockout',
+    tamingMethod: c.tamingMethod ?? (isPassive ? 'passive' : 'knockout'),
+    passiveFeedInterval: c.passiveFeedInterval,
+    tamingPerFeedRange: c.tamingPerFeedRange,
+    tamedHpMultiplier: c.tamedHpMultiplier,
     canMount: c.canMount,
     isShoulderPet: Boolean(c.isShoulderPet),
     canFly: isFlyer,
@@ -346,7 +365,8 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
     harvestMultiplier: c.harvestMultiplier,
     torporDecayPerSec: c.rarity === 'mythic' ? 2.6 : c.rarity === 'rare' ? 2.1 : 1.5,
     supportsTek: c.supportsTek,
-    supportsAlpha: c.supportsAlpha,
+    supportsAlpha: c.supportsAlpha ?? resolvedCanBeAlpha,
+    canBeAlpha: resolvedCanBeAlpha,
     skill: c.skill,
 
     scaleAxis,

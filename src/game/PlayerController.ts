@@ -354,7 +354,7 @@ export class PlayerController {
     if (dino) {
       this.dinos.stopRiding(dino.id);
 
-      const dropDist = dino.colliderRadius * (dino.variant === 'alpha' ? 1.25 : 1) + 1.65;
+      const dropDist = dino.colliderRadius * (dino.variant === 'alpha' ? 1.15 : 1) + 1.65;
       const sideX = Math.cos(dino.yaw) * dropDist;
       const sideZ = -Math.sin(dino.yaw) * dropDist;
       const dropX = dino.position.x + sideX;
@@ -705,9 +705,39 @@ export class PlayerController {
       store.setDismantleProgress(0);
     }
 
-    // Phím E / nút Tương tác: Cryopod -> Mở bảng DinoModal cho thú -> Phân -> Công trình -> Bẫy -> Uống nước
+    // Phím E / nút Tương tác: Thuốc x10 -> Cho ăn thụ động (cầm Quả mọng) -> Cryopod -> DinoModal -> Phân -> Công trình -> Bẫy -> Uống nước
     if (this.input.consumeDrink()) {
-      if (this.equippedToolId === 'cryopod' && interactDino && interactDino.tamed) {
+      const equippedHotbarItem = store.getEquippedItem();
+      const interactCfg = interactDino ? DINO_SPECIES[interactDino.species] : null;
+      const isWildTameableTarget = Boolean(
+        interactDino &&
+          interactCfg &&
+          !interactDino.tamed &&
+          !interactDino.isUnclaimed &&
+          interactDino.variant !== 'alpha' &&
+          (interactDino.aiState === 'unconscious' || interactCfg.tameType === 'passive')
+      );
+      const isWildPassiveTarget = Boolean(
+        interactDino &&
+          interactCfg &&
+          !interactDino.tamed &&
+          !interactDino.isUnclaimed &&
+          interactDino.variant !== 'alpha' &&
+          interactDino.aiState !== 'unconscious' &&
+          interactCfg.tameType === 'passive'
+      );
+
+      if (equippedHotbarItem?.itemId === 'soothing_balm_x10' && isWildTameableTarget && interactDino) {
+        this.dinos.applySoothingBalm(interactDino.id);
+      } else if (
+        isWildPassiveTarget &&
+        interactDino &&
+        interactCfg &&
+        equippedHotbarItem &&
+        interactCfg.acceptedFoods.includes(equippedHotbarItem.itemId)
+      ) {
+        this.dinos.feedPassiveDino(interactDino.id);
+      } else if (this.equippedToolId === 'cryopod' && interactDino && interactDino.tamed) {
         this.dinos.captureDinoInCryopod(interactDino.id);
       } else if (interactDino) {
         this.input.exitPointerLock();
@@ -1361,14 +1391,14 @@ export class PlayerController {
     this.headbandTailR.rotation.x = 0.22 + Math.cos(this.elapsed * 4.9 * windBoost + 0.7) * 0.16;
     this.headbandTailR.rotation.y = Math.sin(this.elapsed * 3.5 * windBoost + 0.5) * 0.15;
 
-    // Góc nhìn thứ 3 tự lùi xa theo chiều cao thực của thú cưỡi (cameraDistance = baseDistance + dinoHeight * 1.4)
-    const alphaScale = mount.variant === 'alpha' ? 1.25 : 1;
+    // Góc nhìn thứ 3 tự lùi xa theo chiều cao thực của thú cưỡi (hỗ trợ cả Giga 19.5m & Titanosaur 29.9m)
+    const alphaScale = mount.variant === 'alpha' ? 1.15 : 1;
     const dinoHeight = mount.actualHeight * alphaScale;
     const baseDistance = 5.4;
     const dist = THREE.MathUtils.clamp(
       baseDistance + dinoHeight * 1.4 + mount.colliderRadius * alphaScale * 0.55,
       6.8,
-      32.0
+      72.0
     );
     const horiz = Math.cos(this.pitch) * dist;
     const vert = Math.sin(-this.pitch) * dist;

@@ -272,6 +272,18 @@ export const App: React.FC = () => {
     engineRef.current?.dinos.feedPassiveDino(dinoId);
   };
 
+  const handleApplySoothingBalm = (dinoId: string) => {
+    engineRef.current?.dinos.applySoothingBalm(dinoId);
+  };
+
+  const handleUseSoothingBalmInteractable = () => {
+    engineRef.current?.applySoothingBalmToInteractable();
+  };
+
+  const handleFeedPassiveInteractable = () => {
+    engineRef.current?.feedPassiveInteractable();
+  };
+
   const handleForceNarco = (dinoId: string) => {
     engineRef.current?.dinos.forceFeedNarcoberry(dinoId);
   };
@@ -395,6 +407,8 @@ export const App: React.FC = () => {
             onToggleTamedDinos={handleToggleTamedDinos}
             onToggleWorldMap={handleToggleWorldMap}
             onOpenDinoModal={handleOpenDinoModal}
+            onUseSoothingBalm={handleUseSoothingBalmInteractable}
+            onFeedPassiveInteractable={handleFeedPassiveInteractable}
             onCaptureCryopod={handleCaptureCryopod}
             onInteractBuilding={handleInteractBuilding}
             onDismantleBuilding={handleDismantleBuilding}
@@ -414,6 +428,8 @@ export const App: React.FC = () => {
             <MobileControls
               input={inputManager}
               onOpenDinoModal={handleOpenDinoModal}
+              onUseSoothingBalm={handleUseSoothingBalmInteractable}
+              onFeedPassiveInteractable={handleFeedPassiveInteractable}
               onCaptureCryopod={handleCaptureCryopod}
               onInteractBuilding={handleInteractBuilding}
               onDismantleBuilding={handleDismantleBuilding}
@@ -475,6 +491,7 @@ export const App: React.FC = () => {
               onClose={closeDinoModal}
               onFeedTame={handleFeedTame}
               onFeedPassive={handleFeedPassive}
+              onApplySoothingBalm={handleApplySoothingBalm}
               onForceNarco={handleForceNarco}
               onForceNarcotic={handleForceNarcotic}
               onFeedHeal={handleFeedHeal}

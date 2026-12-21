@@ -1313,11 +1313,15 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                             <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-white/5 p-2 text-center tabular-nums">
                               <div>
                                 <div className="text-[9px] text-slate-400">HP</div>
-                                <div className="font-bold text-rose-300">{sp.hp}</div>
+                                <div className="font-bold text-rose-300">
+                                  {sp.hp.toLocaleString('vi-VN')}
+                                </div>
                               </div>
                               <div>
                                 <div className="text-[9px] text-slate-400">Torpor</div>
-                                <div className="font-bold text-fuchsia-300">{sp.torpor}</div>
+                                <div className="font-bold text-fuchsia-300">
+                                  {sp.torpor.toLocaleString('vi-VN')}
+                                </div>
                               </div>
                               <div>
                                 <div className="text-[9px] text-slate-400">Sát thương</div>
@@ -1325,7 +1329,9 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                               </div>
                               <div>
                                 <div className="text-[9px] text-slate-400">Tải trọng</div>
-                                <div className="font-bold text-sky-300">{sp.weight}</div>
+                                <div className="font-bold text-sky-300">
+                                  {sp.weight.toLocaleString('vi-VN')}
+                                </div>
                               </div>
                             </div>
 

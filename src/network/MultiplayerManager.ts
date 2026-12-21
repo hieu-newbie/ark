@@ -41,6 +41,7 @@ export interface NetDinoState {
   id: string;
   species: DinoSpecies;
   variant: DinoVariant;
+  isAlpha?: boolean;
   name: string;
   displayName: string;
   level: number;
@@ -58,6 +59,8 @@ export interface NetDinoState {
   ownerId?: string | null;
   ownerName?: string | null;
   tamingProgress: number;
+  tamingMultiplier?: number;
+  passiveFeedCooldown?: number;
   hasSaddle: boolean;
   isFlying: boolean;
   isAttacking?: boolean;
@@ -142,6 +145,14 @@ type NetPacket =
   | { type: 'resource_hit'; resourceId: string; damage: number; depleted: boolean }
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
   | { type: 'dino_bola'; dinoId: string }
+  | { type: 'dino_balm'; dinoId: string; multiplier: number }
+  | {
+      type: 'dino_tame_progress';
+      dinoId: string;
+      tamingProgress: number;
+      passiveFeedCooldown: number;
+      tamingMultiplier: number;
+    }
   | { type: 'dino_mount_attack'; dinoId: string; yaw: number }
   | { type: 'dino_tamed'; dino: SerializedTamedDino; tamerName: string }
   | { type: 'dino_state'; dino: SerializedTamedDino }
@@ -175,6 +186,13 @@ export interface MultiplayerHandlers {
   applyRemoteResourceHit: (resourceId: string, damage: number, depleted: boolean) => void;
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
   applyRemoteDinoBola: (dinoId: string) => void;
+  applyRemoteDinoBalm: (dinoId: string, multiplier: number) => void;
+  applyRemoteDinoTameProgress: (
+    dinoId: string,
+    tamingProgress: number,
+    passiveFeedCooldown: number,
+    tamingMultiplier: number
+  ) => void;
   applyRemoteMountAttack: (dinoId: string, yaw: number) => void;
   applyRemoteDinoTamed: (dino: SerializedTamedDino, tamerName: string) => void;
   applyRemoteDinoState: (dino: SerializedTamedDino) => void;
@@ -759,6 +777,23 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'dino_balm') {
+      this.handlers.applyRemoteDinoBalm(packet.dinoId, packet.multiplier);
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
+    if (packet.type === 'dino_tame_progress') {
+      this.handlers.applyRemoteDinoTameProgress(
+        packet.dinoId,
+        packet.tamingProgress,
+        packet.passiveFeedCooldown,
+        packet.tamingMultiplier
+      );
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
     if (packet.type === 'dino_mount_attack') {
       this.handlers.applyRemoteMountAttack(packet.dinoId, packet.yaw);
       this.broadcastFromHost(packet, conn.peer);
@@ -902,6 +937,21 @@ export class MultiplayerManager {
 
     if (packet.type === 'dino_mount_attack') {
       this.handlers.applyRemoteMountAttack(packet.dinoId, packet.yaw);
+      return;
+    }
+
+    if (packet.type === 'dino_balm') {
+      this.handlers.applyRemoteDinoBalm(packet.dinoId, packet.multiplier);
+      return;
+    }
+
+    if (packet.type === 'dino_tame_progress') {
+      this.handlers.applyRemoteDinoTameProgress(
+        packet.dinoId,
+        packet.tamingProgress,
+        packet.passiveFeedCooldown,
+        packet.tamingMultiplier
+      );
       return;
     }
 
@@ -1087,6 +1137,27 @@ export class MultiplayerManager {
     if (this.role === 'client') {
       this.sendPacket(this.hostConn, { type: 'dino_bola', dinoId });
     }
+  }
+
+  public emitDinoBalm(dinoId: string, multiplier: number): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({ type: 'dino_balm', dinoId, multiplier });
+  }
+
+  public emitDinoTameProgress(
+    dinoId: string,
+    tamingProgress: number,
+    passiveFeedCooldown: number,
+    tamingMultiplier: number
+  ): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({
+      type: 'dino_tame_progress',
+      dinoId,
+      tamingProgress,
+      passiveFeedCooldown,
+      tamingMultiplier,
+    });
   }
 
   public emitMountAttack(dinoId: string, yaw: number): void {

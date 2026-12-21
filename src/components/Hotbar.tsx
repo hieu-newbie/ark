@@ -190,6 +190,16 @@ export const Hotbar: React.FC<HotbarProps> = ({
           {activeItem.itemId === 'cryopod_filled' && (
             <span className="text-emerald-300 text-[10px]">• Chuột trái để thả thú ra</span>
           )}
+          {activeItem.itemId === 'soothing_balm_x10' && (
+            <span className="text-amber-300 text-[10px] font-bold">
+              • Bấm [E] gần thú bất tỉnh / thuần thụ động để bật ⚡ x10!
+            </span>
+          )}
+          {activeItem.itemId === 'berry' && (
+            <span className="text-emerald-300 text-[10px]">
+              • Bấm [E] gần Titanosaur / thú ăn cỏ thụ động để cho ăn trực tiếp
+            </span>
+          )}
           {activeItem.itemId === 'spyglass' && (
             <button
               type="button"

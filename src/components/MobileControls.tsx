@@ -10,6 +10,7 @@ import {
   Droplets,
   Eye,
   Flame,
+  FlaskConical,
   Footprints,
   Hammer,
   Hand,
@@ -29,6 +30,8 @@ import { useGameStore } from '../store/gameStore';
 interface MobileControlsProps {
   input: InputManager | null;
   onOpenDinoModal: () => void;
+  onUseSoothingBalm: () => void;
+  onFeedPassiveInteractable: () => void;
   onCaptureCryopod: () => void;
   onInteractBuilding: () => void;
   onDismantleBuilding: () => void;
@@ -46,6 +49,8 @@ const JOYSTICK_MAX_RADIUS = 44;
 export const MobileControls: React.FC<MobileControlsProps> = ({
   input,
   onOpenDinoModal,
+  onUseSoothingBalm,
+  onFeedPassiveInteractable,
   onCaptureCryopod,
   onInteractBuilding,
   onDismantleBuilding,
@@ -135,6 +140,24 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const holdingSpyglass = activeItem?.itemId === 'spyglass';
   const holdingCryopod = activeItem?.itemId === 'cryopod';
   const holdingCryopodFilled = activeItem?.itemId === 'cryopod_filled';
+  const holdingSoothingBalm = activeItem?.itemId === 'soothing_balm_x10';
+  const isWildTameable = Boolean(
+    interactableDino &&
+      !interactableDino.tamed &&
+      !interactableDino.isUnclaimed &&
+      !interactableDino.isAlpha &&
+      (interactableDino.aiState === 'unconscious' || interactableDino.tameType === 'passive')
+  );
+  const holdingPassiveFood = Boolean(
+    interactableDino &&
+      !interactableDino.tamed &&
+      !interactableDino.isUnclaimed &&
+      !interactableDino.isAlpha &&
+      interactableDino.aiState !== 'unconscious' &&
+      interactableDino.tameType === 'passive' &&
+      activeItem &&
+      interactableDino.acceptedFoods.includes(activeItem.itemId)
+  );
 
   const handleJoystickDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (joyPointerIdRef.current !== null) return;
@@ -344,7 +367,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               onPointerDown={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                if (holdingCryopod && interactableDino.tamed) {
+                if (holdingSoothingBalm && isWildTameable) {
+                  onUseSoothingBalm();
+                } else if (holdingPassiveFood) {
+                  onFeedPassiveInteractable();
+                } else if (holdingCryopod && interactableDino.tamed) {
                   onCaptureCryopod();
                 } else {
                   onOpenDinoModal();
@@ -352,7 +379,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               }}
               aria-label="Tương tác sinh vật"
               className={`flex min-w-[58px] min-h-[52px] h-[52px] px-3 flex-col items-center justify-center rounded-2xl border-2 shadow-xl backdrop-blur-md active:scale-90 transition ${
-                holdingCryopod && interactableDino.tamed
+                holdingSoothingBalm && isWildTameable
+                  ? 'border-amber-200 bg-gradient-to-br from-amber-500 to-yellow-400 text-slate-950 shadow-amber-900/60'
+                  : holdingPassiveFood
+                  ? 'border-emerald-300 bg-emerald-500/65 text-white shadow-emerald-900/60'
+                  : holdingCryopod && interactableDino.tamed
                   ? 'border-cyan-300 bg-cyan-500/55 text-white shadow-cyan-900/60'
                   : interactableDino.tamed
                   ? 'border-emerald-300 bg-emerald-500/55 text-white shadow-emerald-900/60'
@@ -361,13 +392,19 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                   : 'border-fuchsia-300 bg-fuchsia-500/55 text-white shadow-fuchsia-900/60'
               }`}
             >
-              {holdingCryopod && interactableDino.tamed ? (
+              {holdingSoothingBalm && isWildTameable ? (
+                <FlaskConical className="w-5 h-5" />
+              ) : holdingCryopod && interactableDino.tamed ? (
                 <Snowflake className="w-5 h-5" />
               ) : (
                 <Hand className="w-5 h-5" />
               )}
               <span className="text-[10px] font-extrabold leading-none mt-0.5">
-                {holdingCryopod && interactableDino.tamed
+                {holdingSoothingBalm && isWildTameable
+                  ? 'Thuốc x10'
+                  : holdingPassiveFood
+                  ? 'Cho ăn'
+                  : holdingCryopod && interactableDino.tamed
                   ? 'Thu Cryo'
                   : interactableDino.isUnclaimed
                   ? 'Nhận nuôi'

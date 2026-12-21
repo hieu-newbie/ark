@@ -167,6 +167,17 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     weight: 0.15,
     accentColor: 'text-fuchsia-400',
   },
+  soothing_balm_x10: {
+    id: 'soothing_balm_x10',
+    name: 'Thuốc Thuần Hóa x10',
+    shortName: 'Thuốc x10',
+    description:
+      'Tinh chất thuần hóa hoàng kim quý hiếm (rơi 60% từ quái Alpha hoặc chế tại Engram Lv 35). Dùng lên thú bất tỉnh hoặc cầm trên Hotbar bấm [E] vào thú thuần thụ động để tăng x10 tốc độ thuần hóa!',
+    category: 'consumable',
+    stackable: true,
+    weight: 0.25,
+    accentColor: 'text-amber-300',
+  },
 
   // === VẬT PHẨM TIÊU HAO & BÌNH NƯỚC ===
   berry: {
@@ -1035,7 +1046,7 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Yên Cổ đại & Đại dương sâu',
     shortName: 'Yên Cổ đại',
     description:
-      'Yên hạng nặng cho quái thú khổng lồ: Giganotosaurus, Carcharodontosaurus, Dreadnoughtus, Cerberax, Boaratos, Magmasaur, Mosasaurus, Tusoteuthis, Shastasaurus, Grand Tortugar, Rhyniognatha, Quetzal.',
+      'Yên hạng nặng cho quái thú khổng lồ: Giganotosaurus, Titanosaur, Carcharodontosaurus, Dreadnoughtus, Cerberax, Boaratos, Magmasaur, Mosasaurus, Tusoteuthis, Shastasaurus, Grand Tortugar, Rhyniognatha, Quetzal.',
     category: 'saddle',
     stackable: false,
     weight: 6.0,
@@ -1080,6 +1091,7 @@ export function isArmorItem(itemId: ItemId): boolean {
 }
 
 export function isEquippableOnHotbar(itemId: ItemId): boolean {
+  if (itemId === 'soothing_balm_x10') return true;
   const cat = ITEMS[itemId].category;
   return cat === 'tool' || cat === 'weapon' || cat === 'trap';
 }

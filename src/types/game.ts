@@ -24,6 +24,7 @@ export type ResourceItemKey =
   | 'spoiled_meat'
   | 'dino_poop'
   | 'poison_narcotic'
+  | 'soothing_balm_x10'
   | 'gunpowder'
   | 'medical_brew'
   | 'waterskin'
@@ -216,6 +217,7 @@ export interface CreatureAccessories {
   frogBody?: boolean; // Dáng ếch không đuôi (Beelzebufo)
   beaverTail?: boolean; // Đuôi dẹt rộng (Castoroides)
   woollyBody?: boolean; // Bộ lông cừu trắng dày xốp (Ovis)
+  dorsalRockPlates?: boolean; // Các mỏm giáp đá lớn dọc sống lưng (Titanosaur)
 }
 
 export interface CreatureSkillConfig {
@@ -264,6 +266,7 @@ export type DinoSpecies =
   | 'stegosaurus'
   | 'trike'
   | 'brontosaurus'
+  | 'titanosaur'
   | 'parasaur'
   | 'dodo'
   | 'moschops'
@@ -597,6 +600,10 @@ export interface CreatureConfig {
   behavior: DinoBehavior;
   diet: CreatureDiet;
   tameType: DinoTameType;
+  tamingMethod?: 'knockout' | 'passive' | 'passive_berry';
+  passiveFeedInterval?: number; // Thời gian nghỉ tiêu hóa giữa 2 lần đút ăn (vd: 45s cho Titanosaur)
+  tamingPerFeedRange?: [number, number]; // Biên độ % thuần mỗi lần cho ăn (vd: [2, 3] cho Titanosaur)
+  tamedHpMultiplier?: number; // Hệ số cân bằng HP ngay sau khi thuần hóa (vd: 0.4 cho Giganotosaurus: 50k -> 20k)
   canMount: boolean;
   isShoulderPet: boolean;
   canFly?: boolean;
@@ -646,6 +653,7 @@ export interface CreatureConfig {
   torporDecayPerSec: number;
   supportsTek?: boolean;
   supportsAlpha?: boolean;
+  canBeAlpha?: boolean; // false = tuyệt đối không bao giờ đột biến Alpha (Giganotosaurus, Titanosaur)
   skill?: CreatureSkillConfig;
 
   // Thông số tạo hình 3D theo 12 Khung Hình Thể (Archetype) & Chuẩn kích thước theo Player = 1.8m
@@ -667,6 +675,7 @@ export interface DinoSnapshot {
   id: string;
   species: DinoSpecies;
   variant: DinoVariant;
+  isAlpha: boolean;
   sizeClass: DinoSizeClass;
   name: string;
   displayName: string;
@@ -686,6 +695,8 @@ export interface DinoSnapshot {
   rage: number; // 0..100 cho Giganotosaurus
   hasRage: boolean;
   tamingProgress: number;
+  tamingMultiplier: number; // 1 mặc định, 10 khi đã dùng Thuốc Thuần Hóa x10
+  passiveFeedCooldown: number; // Thời gian nghỉ tiêu hóa còn lại (giây) cho thú thuần thụ động
   tamed: boolean;
   isUnclaimed: boolean;
   ownerId: string | null;

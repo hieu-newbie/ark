@@ -345,6 +345,17 @@ export class Engine {
       applyRemoteDinoBola: (dinoId) => {
         this.dinos.applyBolaHit(dinoId);
       },
+      applyRemoteDinoBalm: (dinoId, multiplier) => {
+        this.dinos.applyRemoteDinoBalm(dinoId, multiplier);
+      },
+      applyRemoteDinoTameProgress: (dinoId, tamingProgress, passiveFeedCooldown, tamingMultiplier) => {
+        this.dinos.applyRemoteDinoTameProgress(
+          dinoId,
+          tamingProgress,
+          passiveFeedCooldown,
+          tamingMultiplier
+        );
+      },
       applyRemoteMountAttack: (dinoId, yaw) => {
         this.dinos.applyRemoteMountAttack(dinoId, yaw);
       },
@@ -381,6 +392,9 @@ export class Engine {
       this.multiplayer.emitResourceHit(resId, dmg, depleted);
     this.dinos.onClientDinoHit = (hit) => this.multiplayer.emitDinoHit(hit);
     this.dinos.onClientBolaHit = (dinoId) => this.multiplayer.emitDinoBola(dinoId);
+    this.dinos.onDinoBalmApplied = (dinoId, mult) => this.multiplayer.emitDinoBalm(dinoId, mult);
+    this.dinos.onDinoTameProgress = (dinoId, prog, cd, mult) =>
+      this.multiplayer.emitDinoTameProgress(dinoId, prog, cd, mult);
     this.dinos.onMountAttack = (dinoId, yaw) => this.multiplayer.emitMountAttack(dinoId, yaw);
     this.dinos.onDinoTamed = (dino) => this.multiplayer.emitDinoTamed(dino);
     this.dinos.onDinoStateChanged = (dino) => this.multiplayer.emitDinoState(dino);
@@ -630,6 +644,7 @@ export class Engine {
         shoulderPetSpecies: store.shoulderPetSpecies,
       },
       tamedDinos: this.dinos.serializeTamedDinos(),
+      wildTamingDinos: this.dinos.serializeWildTamingDinos(),
       buildings: this.buildings.serializeBuildings(),
       traps: this.traps.serializeTraps(),
     };
@@ -658,6 +673,7 @@ export class Engine {
     this.buildings.restoreBuildings(data.buildings);
     this.traps.restoreTraps(data.traps);
     this.dinos.restoreTamedDinos(data.tamedDinos);
+    this.dinos.restoreWildTamingDinos(data.wildTamingDinos);
     this.player.setTransform(data.player.position, data.player.yaw, data.player.pitch);
     this.autoSaveAcc = 0;
     this.updateDayNight(0);
@@ -774,6 +790,59 @@ export class Engine {
     this.input.exitPointerLock();
     this.input.reset();
     store.openDinoModal(target.id, target);
+  }
+
+  public applySoothingBalmToInteractable(): boolean {
+    const store = useGameStore.getState();
+    let targetId = store.interactableDino?.id ?? null;
+    if (!targetId) {
+      const lookDir = new THREE.Vector3();
+      this.camera.getWorldDirection(lookDir);
+      const found = this.dinos.findInteractableDino(
+        this.player.position,
+        this.camera.position,
+        lookDir
+      );
+      targetId = found?.id ?? null;
+    }
+    if (!targetId) return false;
+    const ok = this.dinos.applySoothingBalm(targetId);
+    if (ok) {
+      const updated = this.dinos.getDinoById(targetId);
+      if (updated) {
+        const snap = this.dinos.toSnapshot(updated, this.player.position);
+        store.setInteractableDino(snap);
+        if (store.activeDinoModalId === targetId) {
+          store.setActiveDinoSnapshot(snap);
+        }
+      }
+    }
+    return ok;
+  }
+
+  public feedPassiveInteractable(): boolean {
+    const store = useGameStore.getState();
+    let targetId = store.interactableDino?.id ?? null;
+    if (!targetId) {
+      const lookDir = new THREE.Vector3();
+      this.camera.getWorldDirection(lookDir);
+      const found = this.dinos.findInteractableDino(
+        this.player.position,
+        this.camera.position,
+        lookDir
+      );
+      targetId = found?.id ?? null;
+    }
+    if (!targetId) return false;
+    const ok = this.dinos.feedPassiveDino(targetId);
+    if (ok) {
+      const updated = this.dinos.getDinoById(targetId);
+      if (updated) {
+        const snap = this.dinos.toSnapshot(updated, this.player.position);
+        store.setInteractableDino(snap);
+      }
+    }
+    return ok;
   }
 
   public unclaimDino(dinoId: string): boolean {

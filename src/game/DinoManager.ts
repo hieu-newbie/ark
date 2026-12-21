@@ -24,7 +24,7 @@ import { buildDinoMesh, buildGlbDinoModel, DinoMeshRig } from './DinoMeshFactory
 import { ClonedGLBModel, glbModelCache } from './GLBModelCache';
 import { NetDinoHitPayload, NetDinoState } from '../network/MultiplayerManager';
 import { ProjectileManager } from './ProjectileManager';
-import { SerializedTamedDino } from './SaveManager';
+import { SerializedTamedDino, SerializedWildTamingDino } from './SaveManager';
 import {
   createBolaWrapMesh,
   createDinoPoopMesh,
@@ -49,6 +49,7 @@ export interface DinoEntity {
   maxStamina: number;
   maxWeight: number;
   tamingProgress: number;
+  tamingMultiplier: number; // 1 mặc định, 10 khi đã dùng Thuốc Thuần Hóa x10
   tamed: boolean;
   isUnclaimed: boolean;
   ownerId: string | null;
@@ -94,6 +95,7 @@ export interface DinoEntity {
   poisonTimer: number;
   poisonRate: number;
   poisonParticleAcc: number;
+  alphaAuraAcc: number;
   poopTimer: number;
   regenTimer: number;
   warningTimer: number;
@@ -165,6 +167,7 @@ interface DinoParticle {
   velocity: THREE.Vector3;
   life: number;
   maxLife: number;
+  gravity?: number;
 }
 
 interface DamagePopup {
@@ -197,6 +200,13 @@ export class DinoManager {
   private poops: PoopEntity[] = [];
   public onClientDinoHit?: (hit: NetDinoHitPayload) => void;
   public onClientBolaHit?: (dinoId: string) => void;
+  public onDinoBalmApplied?: (dinoId: string, multiplier: number) => void;
+  public onDinoTameProgress?: (
+    dinoId: string,
+    tamingProgress: number,
+    passiveFeedCooldown: number,
+    tamingMultiplier: number
+  ) => void;
   public onDinoTamed?: (dino: SerializedTamedDino) => void;
   public onDinoStateChanged?: (dino: SerializedTamedDino) => void;
   public onDinoUnclaimed?: (dino: SerializedTamedDino, releaseToWild: boolean) => void;
@@ -301,9 +311,27 @@ export class DinoManager {
 
   private rollVariant(species: DinoSpecies): DinoVariant {
     const cfg = DINO_SPECIES[species];
+    // Tuyệt đối loại trừ Giganotosaurus, Titanosaur và mọi loài canBeAlpha === false khỏi đột biến Alpha
+    if (
+      species === 'giganotosaurus' ||
+      species === 'titanosaur' ||
+      cfg.canBeAlpha === false
+    ) {
+      if (cfg.supportsTek && Math.random() < 0.08) return 'tek';
+      return 'normal';
+    }
+
     const r = Math.random();
-    if (cfg.supportsAlpha && r < 0.04) return 'alpha';
-    if (cfg.supportsTek && r < 0.12) return 'tek';
+    // 6.5% (trong khoảng 5%–8%) tỉ lệ đột biến Alpha cho quái săn mồi & trung lập hợp lệ
+    const alphaEligible =
+      !cfg.isShoulderPet &&
+      (cfg.canBeAlpha === true ||
+        cfg.supportsAlpha === true ||
+        cfg.behavior === 'aggressive' ||
+        cfg.behavior === 'territorial' ||
+        cfg.behavior === 'neutral');
+    if (alphaEligible && r < 0.065) return 'alpha';
+    if (cfg.supportsTek && r < 0.145) return 'tek';
     return 'normal';
   }
 
@@ -332,11 +360,15 @@ export class DinoManager {
       const species = pickSpeciesForBiome(biome);
       const cfg = DINO_SPECIES[species];
 
-      // Không bao giờ sinh quái hung dữ sát điểm hồi sinh ban đầu ở Bãi biển Nam
+      // Không bao giờ sinh quái hung dữ (hoặc Titanosaur 30m) sát điểm hồi sinh ban đầu ở Bãi biển Nam
+      const distSafe = Math.hypot(cx - safeSpawn.x, cz - safeSpawn.z);
       if (
         (cfg.behavior === 'aggressive' || cfg.behavior === 'territorial') &&
-        Math.hypot(cx - safeSpawn.x, cz - safeSpawn.z) < 42
+        distSafe < 42
       ) {
+        continue;
+      }
+      if (species === 'titanosaur' && distSafe < 62) {
         continue;
       }
 
@@ -384,7 +416,8 @@ export class DinoManager {
         d.aiState === 'shoulder' ||
         d.aiState === 'carried' ||
         d.isBolaTrapped ||
-        d.tamingProgress > 0
+        d.tamingProgress > 0 ||
+        d.tamingMultiplier > 1
       ) {
         continue;
       }
@@ -716,15 +749,13 @@ export class DinoManager {
     this.idSeq += 1;
     const id = `${species}-${this.idSeq}`;
 
-    // Tek có cấp độ cao hơn 20%; Alpha có HP gấp 3 lần và không thể gây mê
+    // Tek có cấp độ cao hơn 20%; Alpha giữ đúng cấp để chỉ số HP x2.0 & Damage x2.0 chính xác tuyệt đối
     const level =
       variant === 'tek'
         ? Math.max(baseLevel + 2, Math.round(baseLevel * 1.2))
-        : variant === 'alpha'
-        ? Math.max(baseLevel + 4, Math.round(baseLevel * 1.3))
         : baseLevel;
 
-    const hpMult = variant === 'alpha' ? 3.0 : variant === 'tek' ? 1.18 : 1.0;
+    const hpMult = variant === 'alpha' ? 2.0 : variant === 'tek' ? 1.18 : 1.0;
     const maxHp = Math.round(cfg.baseHp * (1 + (level - 1) * 0.03) * hpMult);
     const maxTorpor = Math.round(cfg.baseTorpor * (1 + (level - 1) * 0.02));
     const maxStamina = Math.round(cfg.baseStamina * (1 + (level - 1) * 0.02));
@@ -734,7 +765,7 @@ export class DinoManager {
       variant === 'tek'
         ? `Tek ${cfg.name}`
         : variant === 'alpha'
-        ? `Alpha ${cfg.name}`
+        ? `[ALPHA] ${cfg.name}`
         : cfg.name;
 
     const cachedGlb = glbModelCache.cloneModel(species);
@@ -771,6 +802,7 @@ export class DinoManager {
       maxStamina,
       maxWeight,
       tamingProgress: 0,
+      tamingMultiplier: 1,
       tamed: false,
       isUnclaimed: false,
       ownerId: null,
@@ -809,6 +841,7 @@ export class DinoManager {
       poisonTimer: 0,
       poisonRate: 0,
       poisonParticleAcc: 0,
+      alphaAuraAcc: Math.random() * 0.25,
       poopTimer: (20 + Math.random() * 45) / (cfg.poopRateMultiplier ?? 1.0),
       regenTimer: 0,
       warningTimer: 0,
@@ -1126,6 +1159,7 @@ export class DinoManager {
       id: dino.id,
       species: dino.species,
       variant: dino.variant,
+      isAlpha: dino.variant === 'alpha',
       sizeClass: cfg.sizeClass,
       name: dino.name,
       displayName: dino.displayName,
@@ -1145,6 +1179,8 @@ export class DinoManager {
       rage: Math.round(dino.rage),
       hasRage: Boolean(cfg.hasRage),
       tamingProgress: Math.round(dino.tamingProgress),
+      tamingMultiplier: dino.tamingMultiplier,
+      passiveFeedCooldown: Math.ceil(dino.passiveFeedCooldown),
       tamed: dino.tamed,
       isUnclaimed: dino.isUnclaimed,
       ownerId: dino.ownerId,
@@ -1186,7 +1222,7 @@ export class DinoManager {
   }
 
   public getRiderSeatWorldPosition(dino: DinoEntity, out: THREE.Vector3): THREE.Vector3 {
-    const scale = dino.variant === 'alpha' ? 1.25 : 1;
+    const scale = dino.variant === 'alpha' ? 1.15 : 1;
     this.tmpSeat.copy(dino.riderSeatLocal).multiplyScalar(scale);
     this.tmpSeat.applyAxisAngle(new THREE.Vector3(0, 1, 0), dino.yaw);
     return out.copy(dino.position).add(this.tmpSeat);
@@ -1207,7 +1243,7 @@ export class DinoManager {
       const d = this.dinos[i];
       if (d.aiState === 'shoulder' || !d.group.visible) continue;
       if (filter && !filter(d)) continue;
-      const alphaScale = d.variant === 'alpha' ? 1.25 : 1;
+      const alphaScale = d.variant === 'alpha' ? 1.15 : 1;
       const broadMax = maxDist + d.colliderRadius * alphaScale * 2.5 + 8;
       if (d.position.distanceTo(origin) <= broadMax) {
         candidates.push(d.group);
@@ -1263,7 +1299,7 @@ export class DinoManager {
 
     for (const dino of this.dinos) {
       if (dino.aiState === 'shoulder') continue;
-      const alphaScale = dino.variant === 'alpha' ? 1.25 : 1;
+      const alphaScale = dino.variant === 'alpha' ? 1.15 : 1;
       const effRadius = dino.colliderRadius * alphaScale;
       const effHeight = dino.actualHeight * alphaScale;
 
@@ -1308,7 +1344,7 @@ export class DinoManager {
   }
 
   public getInteractRange(d: DinoEntity): number {
-    const alphaScale = d.variant === 'alpha' ? 1.25 : 1;
+    const alphaScale = d.variant === 'alpha' ? 1.15 : 1;
     return Math.max(5.5, d.colliderRadius * alphaScale + 3.5);
   }
 
@@ -1341,7 +1377,7 @@ export class DinoManager {
 
     // Lớp 1: Raycast tâm ngắm trúng trực tiếp mesh của khủng long trong tầm `interactRange + 2`
     const camToPlayer = camPos.distanceTo(playerPos);
-    const rayHit = this.raycastDino(camPos, camDir, camToPlayer + 28, isInteractable);
+    const rayHit = this.raycastDino(camPos, camDir, camToPlayer + 40, isInteractable);
     if (rayHit) {
       const limit = this.getInteractRange(rayHit.dino) + 2;
       const distCenter = rayHit.dino.position.distanceTo(playerPos);
@@ -1383,7 +1419,7 @@ export class DinoManager {
   public findProjectileHit(point: THREE.Vector3): DinoEntity | null {
     for (const dino of this.dinos) {
       if (dino.aiState === 'ridden' || dino.aiState === 'shoulder') continue;
-      const scale = dino.variant === 'alpha' ? 1.25 : 1;
+      const scale = dino.variant === 'alpha' ? 1.15 : 1;
       const topY =
         dino.aiState === 'unconscious' || dino.aiState === 'dead'
           ? dino.position.y + 1.0
@@ -1663,21 +1699,33 @@ export class DinoManager {
         }
       }
 
-      const xpVal =
-        dino.variant === 'alpha'
-          ? 300
+      const baseXp =
+        dino.species === 'giganotosaurus' || dino.species === 'titanosaur'
+          ? 120
           : dino.species === 'rex' ||
             dino.species === 'spinosaurus' ||
-            dino.species === 'giganotosaurus'
+            dino.species === 'carcharodontosaurus' ||
+            cfg.rarity === 'mythic'
           ? 65
           : cfg.sizeClass === 'large'
           ? 38
           : 22;
+      const xpVal = dino.variant === 'alpha' ? baseXp * 3 : baseXp;
 
       if (dino.variant === 'alpha') {
-        store.addResources({ alpha_trophy: 1, raw_meat: 12, hide: 15 }, 300);
+        const droppedBalm = Math.random() < 0.6;
+        const meatKey: ResourceItemKey = cfg.habitat === 'aquatic' ? 'raw_fish' : 'raw_meat';
+        const alphaLoot: Partial<Record<ResourceItemKey, number>> = {
+          alpha_trophy: 1,
+          [meatKey]: 14,
+          hide: 16,
+          ...(droppedBalm ? { soothing_balm_x10: 1 } : {}),
+        };
+        store.addResources(alphaLoot, xpVal);
         store.pushNotice(
-          `CHIẾN THẮNG ${dino.displayName}! Nhận +300 XP & +1 Huy hiệu Alpha!`,
+          droppedBalm
+            ? `CHIẾN THẮNG ${dino.displayName}! +${xpVal} XP (x3), +1 Huy hiệu Alpha & ✨ RƠI +1 Thuốc Thuần Hóa x10!`
+            : `CHIẾN THẮNG ${dino.displayName}! Nhận +${xpVal} XP (x3), +1 Huy hiệu Alpha & nhiều Thịt/Da!`,
           'levelup'
         );
       } else {
@@ -1843,7 +1891,58 @@ export class DinoManager {
   }
 
   /**
-   * Thuần thụ động (Cat): lại gần bấm E để đút Thịt cá hoặc Thịt sống nhiều lần.
+   * Sử dụng 1 lọ Thuốc Thuần Hóa x10 (`soothing_balm_x10`) lên thú bất tỉnh hoặc thú thuần thụ động
+   * -> gắn buff `tamingMultiplier = 10` giúp mọi lần cho ăn sau tăng tiến độ gấp 10 lần!
+   */
+  public applySoothingBalm(dinoId: string): boolean {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || dino.tamed || dino.isUnclaimed || dino.aiState === 'dead') return false;
+
+    const cfg = DINO_SPECIES[dino.species];
+    const store = useGameStore.getState();
+
+    if (dino.variant === 'alpha') {
+      store.pushNotice(`${dino.displayName} là biến thể Alpha — không thể thuần hóa!`, 'warning');
+      return false;
+    }
+
+    const canUseOnDino = dino.aiState === 'unconscious' || cfg.tameType === 'passive';
+    if (!canUseOnDino) {
+      store.pushNotice(
+        `Hãy đánh ngất ${dino.displayName} trước khi dùng Thuốc Thuần Hóa x10!`,
+        'warning'
+      );
+      return false;
+    }
+
+    if (dino.tamingMultiplier >= 10) {
+      store.pushNotice(
+        `${dino.displayName} đã có ⚡ Hiệu ứng Thuần hóa x10 rồi!`,
+        'default'
+      );
+      return false;
+    }
+
+    if (!store.consumeItemById('soothing_balm_x10', 1)) {
+      store.pushNotice(
+        'Bạn cần có Thuốc Thuần Hóa x10 (rơi 60% từ quái Alpha hoặc chế tại Engram Lv 35)!',
+        'warning'
+      );
+      return false;
+    }
+
+    dino.tamingMultiplier = 10;
+    this.spawnGoldenSparkles(dino.position, dino.actualHeight, dino.colliderRadius);
+    store.pushNotice(
+      `✨ Đã dùng Thuốc Thuần Hóa x10 lên ${dino.displayName}! Tốc độ thuần hóa tăng gấp 10 lần!`,
+      'levelup'
+    );
+    this.onDinoBalmApplied?.(dino.id, 10);
+    return true;
+  }
+
+  /**
+   * Thuần thụ động (Titanosaur, Cat, Moschops, Phiomia, Ovis...): lại gần bấm E để đút thức ăn yêu thích.
    */
   public feedPassiveDino(dinoId: string): boolean {
     const dino = this.getDinoById(dinoId);
@@ -1854,7 +1953,7 @@ export class DinoManager {
     const store = useGameStore.getState();
     if (dino.passiveFeedCooldown > 0) {
       store.pushNotice(
-        `${dino.displayName} đang nhai... chờ ${Math.ceil(dino.passiveFeedCooldown)}s để đút tiếp!`
+        `${dino.displayName} đang tiêu hóa... chờ ${Math.ceil(dino.passiveFeedCooldown)}s để cho ăn tiếp!`
       );
       return false;
     }
@@ -1869,18 +1968,32 @@ export class DinoManager {
       return false;
     }
 
-    const tameGain = cfg.tamingPerFeed * store.settings.multipliers.tamingSpeed;
-    dino.tamingProgress = Math.min(100, dino.tamingProgress + tameGain);
-    dino.passiveFeedCooldown = 1.6;
-    this.spawnHitParticles(dino.position, 0x34d399);
+    const baseGain = cfg.tamingPerFeedRange
+      ? cfg.tamingPerFeedRange[0] +
+        Math.random() * (cfg.tamingPerFeedRange[1] - cfg.tamingPerFeedRange[0])
+      : cfg.tamingPerFeed;
+    const balmMult = Math.max(1, dino.tamingMultiplier);
+    const tameGain = baseGain * balmMult * store.settings.multipliers.tamingSpeed;
+    dino.tamingProgress = Math.min(100, Number((dino.tamingProgress + tameGain).toFixed(1)));
+    dino.passiveFeedCooldown = cfg.passiveFeedInterval ?? 1.6;
+    this.spawnHitParticles(dino.position, balmMult >= 10 ? 0xfbbf24 : 0x34d399);
 
     if (dino.tamingProgress >= 100) {
       this.finalizeTaming(dino);
     } else {
+      const cdText =
+        dino.passiveFeedCooldown >= 10 ? ` • Nghỉ tiêu hóa ${Math.ceil(dino.passiveFeedCooldown)}s` : '';
+      const x10Tag = balmMult >= 10 ? ' ⚡x10' : '';
       store.pushNotice(
-        `Đã đút ${ITEMS[foodToUse].name} cho ${dino.displayName} (Thuần hóa: ${Math.round(
-          dino.tamingProgress
-        )}%)`
+        `Đã đút ${ITEMS[foodToUse].name} cho ${dino.displayName} (+${tameGain.toFixed(
+          tameGain < 10 ? 1 : 0
+        )}%${x10Tag} → ${Math.round(dino.tamingProgress)}%${cdText})`
+      );
+      this.onDinoTameProgress?.(
+        dino.id,
+        dino.tamingProgress,
+        dino.passiveFeedCooldown,
+        dino.tamingMultiplier
       );
     }
     return true;
@@ -1900,17 +2013,25 @@ export class DinoManager {
       return false;
     }
 
-    const tameGain = cfg.tamingPerFeed * store.settings.multipliers.tamingSpeed;
-    dino.tamingProgress = Math.min(100, dino.tamingProgress + tameGain);
-    this.spawnHitParticles(dino.position, 0x34d399);
+    const balmMult = Math.max(1, dino.tamingMultiplier);
+    const tameGain = cfg.tamingPerFeed * balmMult * store.settings.multipliers.tamingSpeed;
+    dino.tamingProgress = Math.min(100, Number((dino.tamingProgress + tameGain).toFixed(1)));
+    this.spawnHitParticles(dino.position, balmMult >= 10 ? 0xfbbf24 : 0x34d399);
 
     if (dino.tamingProgress >= 100) {
       this.finalizeTaming(dino);
     } else {
+      const x10Tag = balmMult >= 10 ? ' ⚡x10' : '';
       store.pushNotice(
-        `Cho ${dino.displayName} ăn ${ITEMS[foodToUse].name} (Thuần hóa: ${Math.round(
-          dino.tamingProgress
-        )}%)`
+        `Cho ${dino.displayName} ăn ${ITEMS[foodToUse].name} (+${Math.round(
+          tameGain
+        )}%${x10Tag} → ${Math.round(dino.tamingProgress)}%)`
+      );
+      this.onDinoTameProgress?.(
+        dino.id,
+        dino.tamingProgress,
+        dino.passiveFeedCooldown,
+        dino.tamingMultiplier
       );
     }
     return true;
@@ -1918,11 +2039,25 @@ export class DinoManager {
 
   private finalizeTaming(dino: DinoEntity): void {
     const store = useGameStore.getState();
+    const cfg = DINO_SPECIES[dino.species];
     dino.tamed = true;
     dino.isUnclaimed = false;
     dino.ownerId = this.localOwnerId;
     dino.ownerName = this.localOwnerName;
     dino.releasePeaceTimer = 0;
+    dino.tamingMultiplier = 1;
+    dino.passiveFeedCooldown = 0;
+
+    // Cân bằng HP sau thuần hóa (Giganotosaurus giảm còn 40%: Lv 1 50.000 -> 20.000 HP, áp dụng mọi cấp!)
+    let balanceNote = '';
+    if (cfg.tamedHpMultiplier && cfg.tamedHpMultiplier !== 1) {
+      const wildMax = dino.maxHp;
+      dino.maxHp = Math.max(100, Math.round(dino.maxHp * cfg.tamedHpMultiplier));
+      balanceNote = ` • Cân bằng HP sau thuần: ${wildMax.toLocaleString(
+        'vi-VN'
+      )} → ${dino.maxHp.toLocaleString('vi-VN')} HP`;
+    }
+
     dino.hp = dino.maxHp;
     dino.torpor = 0;
     dino.stamina = dino.maxStamina;
@@ -1934,7 +2069,7 @@ export class DinoManager {
     store.markSpeciesTamed(dino.species);
     store.gainXp(50);
     store.pushNotice(
-      `THUẦN HÓA THÀNH CÔNG! ${dino.displayName} (Cấp ${dino.level}) đã thuộc về bạn (+50 XP)`,
+      `THUẦN HÓA THÀNH CÔNG! ${dino.displayName} (Cấp ${dino.level}) đã thuộc về bạn (+50 XP)${balanceNote}`,
       'levelup'
     );
     this.onDinoTamed?.(this.serializeSingleDino(dino));
@@ -3034,7 +3169,7 @@ export class DinoManager {
       Math.round(cfg.riddenDamage * levelMult * waterMult * rallyMult * rageMult)
     );
 
-    const mountAlpha = dino.variant === 'alpha' ? 1.25 : 1;
+    const mountAlpha = dino.variant === 'alpha' ? 1.15 : 1;
     const mountRadius = dino.colliderRadius * mountAlpha;
     const hasHeavyKnockback =
       cfg.sizeClass === 'large' ||
@@ -3042,15 +3177,17 @@ export class DinoManager {
       dino.species === 'rex' ||
       dino.species === 'spinosaurus' ||
       dino.species === 'giganotosaurus' ||
+      dino.species === 'titanosaur' ||
       dino.species === 'ankylosaurus' ||
       dino.species === 'stegosaurus';
     const knockbackPower =
+      dino.species === 'titanosaur' ||
       dino.species === 'giganotosaurus' ||
       dino.species === 'rex' ||
       dino.species === 'spinosaurus' ||
       dino.species === 'brontosaurus' ||
       dino.species === 'dreadnoughtus'
-        ? 14.5
+        ? 15.5
         : hasHeavyKnockback
         ? 10.5
         : 0;
@@ -3071,7 +3208,7 @@ export class DinoManager {
       const dz = other.position.z - dino.position.z;
       const dy = Math.abs(other.position.y - dino.position.y);
       const dist = Math.hypot(dx, dz);
-      const otherAlpha = other.variant === 'alpha' ? 1.25 : 1;
+      const otherAlpha = other.variant === 'alpha' ? 1.15 : 1;
       const maxHitDist = mountRadius + other.colliderRadius * otherAlpha + 3.2;
       if (dist > maxHitDist) continue;
       if (dy > Math.max(4.8, dino.actualHeight + other.actualHeight)) continue;
@@ -3352,7 +3489,7 @@ export class DinoManager {
         ) {
           continue;
         }
-        const oRad = other.colliderRadius * (other.variant === 'alpha' ? 1.25 : 1);
+        const oRad = other.colliderRadius * (other.variant === 'alpha' ? 1.15 : 1);
         if (
           other.position.distanceTo(midPos) <= sweepRadius + oRad ||
           other.position.distanceTo(dino.position) <= sweepRadius + oRad
@@ -3386,7 +3523,9 @@ export class DinoManager {
     }
     this.applyElementalSplash(
       dino.position,
-      skill.type === 'quake_stomp' || skill.type === 'tail_sweep' ? 11.5 : 7.5,
+      skill.type === 'quake_stomp' || skill.type === 'tail_sweep'
+        ? Math.max(11.5, dino.colliderRadius + 7.5)
+        : 7.5,
       skillDamage,
       skill.type === 'tail_sweep' && dino.species === 'baryonyx' ? 40 : 0,
       skill.colorHex,
@@ -3419,7 +3558,7 @@ export class DinoManager {
       ) {
         continue;
       }
-      const otherRad = other.colliderRadius * (other.variant === 'alpha' ? 1.25 : 1);
+      const otherRad = other.colliderRadius * (other.variant === 'alpha' ? 1.15 : 1);
       if (other.position.distanceTo(center) <= radius + otherRad) {
         this.damageDino(other.id, damage, torpor, null, 1.25, attackerMountId);
         if (other.hp > 0) {
@@ -3542,6 +3681,7 @@ export class DinoManager {
         const dino = this.dinos[i];
         dino.hitTimer = Math.max(0, dino.hitTimer - dt);
         dino.attackAnimTimer = Math.max(0, dino.attackAnimTimer - dt);
+        dino.passiveFeedCooldown = Math.max(0, dino.passiveFeedCooldown - dt);
         this.updateDinoPingBeam(dino, dt, elapsed);
         if (dino.aiState === 'ridden' || dino.aiState === 'shoulder') continue;
 
@@ -3560,13 +3700,22 @@ export class DinoManager {
 
         const dx = dino.position.x - playerPos.x;
         const dz = dino.position.z - playerPos.z;
-        const inView = dx * dx + dz * dz <= cullSq;
+        const effectiveCullSq =
+          dino.actualHeight >= 15 ? (cullRadius + 45) * (cullRadius + 45) : cullSq;
+        const inView = dx * dx + dz * dz <= effectiveCullSq;
         if (dino.group.visible !== inView) {
           dino.group.visible = inView;
         }
         dino.group.position.copy(dino.position);
         dino.group.rotation.y = dino.yaw;
         if (inView) {
+          if (dino.variant === 'alpha' && dino.aiState !== 'dead') {
+            dino.alphaAuraAcc += dt;
+            if (dino.alphaAuraAcc >= 0.28) {
+              dino.alphaAuraAcc = 0;
+              this.spawnAlphaAuraWisp(dino.position, dino.actualHeight, dino.colliderRadius);
+            }
+          }
           this.animateDinoPose(dino, dt, elapsed, moveSpeed);
         }
       }
@@ -3580,7 +3729,7 @@ export class DinoManager {
           this.particles.splice(i, 1);
           continue;
         }
-        p.velocity.y -= 14 * dt;
+        p.velocity.y -= (p.gravity ?? 14) * dt;
         p.mesh.position.addScaledVector(p.velocity, dt);
         p.mesh.scale.setScalar(Math.max(0.01, 1 - p.life / p.maxLife));
       }
@@ -3599,7 +3748,7 @@ export class DinoManager {
     const applyWildDinoAttack = (attacker: DinoEntity, victim: DinoEntity): void => {
       const aCfg = DINO_SPECIES[attacker.species];
       const vCfg = DINO_SPECIES[victim.species];
-      const alphaBoost = attacker.variant === 'alpha' ? 1.6 : 1.0;
+      const alphaBoost = attacker.variant === 'alpha' ? 2.0 : 1.0;
       const spinoBoost =
         attacker.species === 'spinosaurus' && attacker.waterBuffTimer > 0 ? 1.25 : 1.0;
       let dmg = Math.max(6, Math.round(aCfg.wildDamage * alphaBoost * spinoBoost));
@@ -3843,13 +3992,24 @@ export class DinoManager {
         continue;
       }
 
-      // Distance Culling cho sinh vật (ẩn mesh vượt bán kính 140 Cao / 90 Thấp)
+      // Distance Culling cho sinh vật (ẩn mesh vượt bán kính 140 Cao / 90 Thấp; cự thú >=15m mở rộng thêm +45m)
       if (dino.aiState !== 'ridden') {
         const dxCull = dino.position.x - playerPos.x;
         const dzCull = dino.position.z - playerPos.z;
-        const inView = dxCull * dxCull + dzCull * dzCull <= cullSq;
+        const effectiveCullSq =
+          dino.actualHeight >= 15 ? (cullRadius + 45) * (cullRadius + 45) : cullSq;
+        const inView = dxCull * dxCull + dzCull * dzCull <= effectiveCullSq;
         if (dino.group.visible !== inView) {
           dino.group.visible = inView;
+        }
+      }
+
+      // Hào quang / khói đỏ rực bay lên quanh biến thể đột biến Alpha
+      if (dino.variant === 'alpha' && dino.aiState !== 'dead' && dino.group.visible) {
+        dino.alphaAuraAcc += dt;
+        if (dino.alphaAuraAcc >= 0.26) {
+          dino.alphaAuraAcc = 0;
+          this.spawnAlphaAuraWisp(dino.position, dino.actualHeight, dino.colliderRadius);
         }
       }
 
@@ -3894,6 +4054,7 @@ export class DinoManager {
         if (dino.torpor <= 0) {
           dino.aiState = 'wander';
           dino.tamingProgress = 0;
+          dino.tamingMultiplier = 1;
           useGameStore
             .getState()
             .pushNotice(`${dino.displayName} (Cấp ${dino.level}) đã tỉnh dậy!`, 'warning');
@@ -4023,7 +4184,7 @@ export class DinoManager {
       // Xử lý Phản kháng cận chiến khi bị trói Bola (khóa tọa độ x/z tại chỗ nhưng vẫn xoay chậm & cắn phía trước!)
       if (dino.isBolaTrapped && !dino.tamed && !dino.isUnclaimed) {
         moveSpeed = 0;
-        const alphaScale = dino.variant === 'alpha' ? 1.25 : 1;
+        const alphaScale = dino.variant === 'alpha' ? 1.15 : 1;
         const bolaBiteRange = dino.colliderRadius * alphaScale + 2.2;
         const fwdX = Math.sin(dino.yaw);
         const fwdZ = Math.cos(dino.yaw);
@@ -4042,7 +4203,7 @@ export class DinoManager {
             if (dotP >= 0.35 && dino.attackCooldown <= 0) {
               dino.attackCooldown = 1.4;
               dino.attackAnimTimer = 0.4;
-              const alphaBoost = dino.variant === 'alpha' ? 1.6 : 1.0;
+              const alphaBoost = dino.variant === 'alpha' ? 2.0 : 1.0;
               const spinoBoost =
                 dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
               onDamagePlayer(
@@ -4150,6 +4311,7 @@ export class DinoManager {
           const preyDist = prey
             ? Math.hypot(prey.position.x - dino.position.x, prey.position.z - dino.position.z)
             : Infinity;
+          const maxPreyDist = Math.max(42, dino.colliderRadius * 2 + 28);
           const invalidPrey =
             !prey ||
             prey.tamed ||
@@ -4159,8 +4321,8 @@ export class DinoManager {
             prey.aiState === 'unconscious' ||
             prey.aiState === 'carried' ||
             prey.aiState === 'shoulder' ||
-            preyDist > 42 ||
-            distToPlayer > 115;
+            preyDist > maxPreyDist ||
+            distToPlayer > 125;
 
           if (invalidPrey) {
             dino.wildTargetId = null;
@@ -4170,7 +4332,7 @@ export class DinoManager {
             const pz = prey.position.z - dino.position.z;
             const reach = Math.max(
               cfg.attackRange,
-              dino.colliderRadius + prey.colliderRadius + 1.6
+              dino.colliderRadius + prey.colliderRadius + 1.8
             );
 
             if (preyDist <= reach) {
@@ -4180,6 +4342,10 @@ export class DinoManager {
                 dino.attackCooldown = 1.35;
                 dino.attackAnimTimer = 0.4;
                 applyWildDinoAttack(dino, prey);
+                // Titanosaur phản công dậm chân địa chấn diện rộng cực lớn
+                if (dino.species === 'titanosaur') {
+                  this.triggerWildTitanosaurStomp(dino, prey.id, playerPos, playerDead, onDamagePlayer);
+                }
               }
             } else {
               dino.aiState = 'chase';
@@ -4196,9 +4362,10 @@ export class DinoManager {
           }
         } else {
           // Nhánh B: Quái hoang truy đuổi & tấn công người chơi
+          const maxAggroDist = Math.max(30, cfg.attackRange + 16);
           const lostAggro =
             playerDead ||
-            distToPlayer > 30 ||
+            distToPlayer > maxAggroDist ||
             (cfg.habitat === 'aquatic' && playerPos.y > this.world.waterLevel + 1.2);
 
           if (lostAggro) {
@@ -4209,13 +4376,17 @@ export class DinoManager {
             if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
               dino.attackCooldown = 1.35;
               dino.attackAnimTimer = 0.36;
-              const alphaBoost = dino.variant === 'alpha' ? 1.6 : 1.0;
+              const alphaBoost = dino.variant === 'alpha' ? 2.0 : 1.0;
               const spinoBoost =
                 dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
               onDamagePlayer(
                 Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
                 dino.displayName
               );
+              // Titanosaur dậm chân gây sát thương diện rộng chấn động mặt đất
+              if (dino.species === 'titanosaur') {
+                this.triggerWildTitanosaurStomp(dino, null, playerPos, true, onDamagePlayer);
+              }
             }
           } else {
             dino.aiState = 'chase';
@@ -4511,6 +4682,11 @@ export class DinoManager {
             : 0;
       }
 
+      // Biến thể đột biến Alpha di chuyển nhanh hơn 15% so với bản thường
+      if (dino.variant === 'alpha' && moveSpeed > 0) {
+        moveSpeed *= 1.15;
+      }
+
       // Khóa chặt di chuyển (x, z) nếu đang bị trói Bola (30s) hoặc dính Bẫy gấu lớn (12s) — vẫn cho phép cắn trả ở trên!
       const isImmobilized = dino.isBolaTrapped || dino.bearTrapTimer > 0;
       if (isImmobilized) {
@@ -4644,7 +4820,7 @@ export class DinoManager {
         this.particles.splice(i, 1);
         continue;
       }
-      p.velocity.y -= 14 * dt;
+      p.velocity.y -= (p.gravity ?? 14) * dt;
       p.mesh.position.addScaledVector(p.velocity, dt);
       p.mesh.scale.setScalar(Math.max(0.01, 1 - p.life / p.maxLife));
     }
@@ -4684,7 +4860,7 @@ export class DinoManager {
         this.world.getTerrainHeight(dino.position.x, dino.position.z),
         this.world.waterLevel + 0.04
       );
-      const scale = dino.variant === 'alpha' ? 1.25 : 1;
+      const scale = dino.variant === 'alpha' ? 1.15 : 1;
       const alt = Math.max(0, dino.position.y - groundY);
       dino.blobShadow.position.y = -alt / scale + 0.06;
       const shadowScale = THREE.MathUtils.clamp(1 - alt * 0.025, 0.42, 1.0);
@@ -4985,6 +5161,116 @@ export class DinoManager {
     this.removeDinoOnly(dino);
   }
 
+  /** Dậm chân địa chấn diện rộng khi Titanosaur hoang dã phản công */
+  private triggerWildTitanosaurStomp(
+    titan: DinoEntity,
+    skipDinoId: string | null,
+    playerPos: THREE.Vector3,
+    skipPlayer: boolean,
+    onDamagePlayer: (amount: number, attackerName: string) => void
+  ): void {
+    const stompRadius = titan.colliderRadius + 8.5;
+    const cfg = DINO_SPECIES[titan.species];
+    const aoeDmg = Math.round(cfg.wildDamage * 1.15);
+
+    this.spawnHitParticles(titan.position, 0xf59e0b);
+    this.spawnHitParticles(titan.position, 0x9ca3af);
+
+    if (!skipPlayer && titan.position.distanceTo(playerPos) <= stompRadius) {
+      onDamagePlayer(aoeDmg, `${titan.displayName} (Dậm chân địa chấn)`);
+    }
+
+    for (const other of this.dinos) {
+      if (
+        other.id === titan.id ||
+        other.id === skipDinoId ||
+        other.hp <= 0 ||
+        other.aiState === 'dead' ||
+        other.aiState === 'shoulder' ||
+        other.aiState === 'carried'
+      ) {
+        continue;
+      }
+      if (other.position.distanceTo(titan.position) <= stompRadius + other.colliderRadius) {
+        other.hp = Math.max(0, other.hp - aoeDmg);
+        other.hitTimer = 0.28;
+        this.spawnHitParticles(other.position, 0xf59e0b);
+        if (!other.isBolaTrapped && other.hp > 0) {
+          this.applyKnockback(other, titan.position, 16);
+        }
+        if (other.hp <= 0) {
+          other.aiState = 'dead';
+          other.isFlying = false;
+          other.corpseTimer = CORPSE_DURATION;
+          other.corpseHarvestLeft = 3;
+        }
+      }
+    }
+  }
+
+  /** Khói & hào quang đỏ rực bốc lên quanh biến thể đột biến Alpha */
+  private spawnAlphaAuraWisp(origin: THREE.Vector3, height: number, radius: number): void {
+    const count = this.quality === 'high' ? 2 : 1;
+    const spread = Math.max(0.9, radius * 0.95);
+    for (let i = 0; i < count; i++) {
+      const colorHex = Math.random() > 0.35 ? 0xef4444 : 0xf97316;
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const mesh = new THREE.Mesh(this.particleGeom, mat);
+      const pScale = Math.min(2.2, Math.max(0.85, height * 0.22));
+      mesh.scale.setScalar(pScale);
+      mesh.position.set(
+        origin.x + (Math.random() - 0.5) * spread * 2,
+        origin.y + 0.35 + Math.random() * Math.max(0.9, height * 0.75),
+        origin.z + (Math.random() - 0.5) * spread * 2
+      );
+      this.group.add(mesh);
+      this.particles.push({
+        mesh,
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 0.7,
+          1.35 + Math.random() * 1.15,
+          (Math.random() - 0.5) * 0.7
+        ),
+        life: 0,
+        maxLife: 0.9,
+        gravity: -0.9,
+      });
+    }
+  }
+
+  /** Tia sáng hoàng kim lấp lánh khi dùng Thuốc Thuần Hóa x10 */
+  private spawnGoldenSparkles(origin: THREE.Vector3, height: number, radius: number): void {
+    const count = this.quality === 'high' ? 14 : 7;
+    const spread = Math.max(1.2, radius * 1.1);
+    for (let i = 0; i < count; i++) {
+      const colorHex = i % 2 === 0 ? 0xfbbf24 : 0xfef08a;
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      const mesh = new THREE.Mesh(this.particleGeom, mat);
+      mesh.scale.setScalar(1.2);
+      mesh.position.set(
+        origin.x + (Math.random() - 0.5) * spread * 2,
+        origin.y + 0.5 + Math.random() * Math.max(1.2, height * 0.75),
+        origin.z + (Math.random() - 0.5) * spread * 2
+      );
+      this.group.add(mesh);
+      this.particles.push({
+        mesh,
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 2.2,
+          2.0 + Math.random() * 2.4,
+          (Math.random() - 0.5) * 2.2
+        ),
+        life: 0,
+        maxLife: 1.05,
+        gravity: -0.6,
+      });
+    }
+  }
+
   /** Hạt độc tím & xanh lá bay nhẹ quanh sinh vật khi đang ngấm thuốc mê */
   private spawnPoisonWisp(origin: THREE.Vector3, height: number): void {
     const count = this.quality === 'high' ? 2 : 1;
@@ -5051,6 +5337,8 @@ export class DinoManager {
       id: d.id,
       species: d.species,
       variant: d.variant,
+      isAlpha: d.variant === 'alpha',
+      tamingMultiplier: d.tamingMultiplier,
       name: d.name,
       displayName: d.displayName,
       level: d.level,
@@ -5080,6 +5368,77 @@ export class DinoManager {
       .map((d) => this.serializeSingleDino(d));
   }
 
+  /** Lưu các sinh vật hoang dã đang thuần hóa dở (đặc biệt Titanosaur, Giga bất tỉnh hoặc đang mang buff Thuốc x10) */
+  public serializeWildTamingDinos(): SerializedWildTamingDino[] {
+    return this.dinos
+      .filter(
+        (d) =>
+          !d.tamed &&
+          !d.isUnclaimed &&
+          d.aiState !== 'dead' &&
+          (d.tamingProgress > 0 ||
+            d.tamingMultiplier > 1 ||
+            d.passiveFeedCooldown > 1 ||
+            d.aiState === 'unconscious')
+      )
+      .map((d) => ({
+        id: d.id,
+        species: d.species,
+        variant: d.variant,
+        isAlpha: d.variant === 'alpha',
+        name: d.name,
+        displayName: d.displayName,
+        level: d.level,
+        hp: Math.ceil(d.hp),
+        maxHp: d.maxHp,
+        torpor: Math.round(d.torpor),
+        maxTorpor: d.maxTorpor,
+        tamingProgress: Number(d.tamingProgress.toFixed(1)),
+        tamingMultiplier: d.tamingMultiplier,
+        passiveFeedCooldown: Number(d.passiveFeedCooldown.toFixed(1)),
+        isUnconscious: d.aiState === 'unconscious',
+        position: { x: d.position.x, y: d.position.y, z: d.position.z },
+        yaw: d.yaw,
+      }));
+  }
+
+  public restoreWildTamingDinos(list?: SerializedWildTamingDino[]): void {
+    if (!Array.isArray(list) || list.length === 0) return;
+    for (const wd of list) {
+      if (!DINO_SPECIES[wd.species]) continue;
+      // Tránh tạo trùng nếu cùng ID đã tồn tại
+      const existing = this.getDinoById(wd.id);
+      if (existing) {
+        this.removeDinoOnly(existing);
+      }
+      const spawned = this.spawnDinoAt(
+        wd.species,
+        wd.position.x,
+        wd.position.y,
+        wd.position.z,
+        wd.level,
+        wd.variant ?? 'normal'
+      );
+      if (wd.id) {
+        spawned.id = wd.id;
+        this.tagDinoMeshes(spawned.group, spawned.id, spawned.blobShadow);
+      }
+      spawned.name = wd.name;
+      spawned.displayName = wd.displayName;
+      spawned.level = wd.level;
+      spawned.maxHp = Math.max(1, wd.maxHp);
+      spawned.hp = Math.max(1, Math.min(spawned.maxHp, wd.hp));
+      spawned.maxTorpor = Math.max(1, wd.maxTorpor);
+      spawned.torpor = Math.max(0, Math.min(spawned.maxTorpor, wd.torpor));
+      spawned.tamingProgress = Math.max(0, Math.min(99.9, wd.tamingProgress ?? 0));
+      spawned.tamingMultiplier = Math.max(1, wd.tamingMultiplier ?? 1);
+      spawned.passiveFeedCooldown = Math.max(0, wd.passiveFeedCooldown ?? 0);
+      spawned.aiState = wd.isUnconscious ? 'unconscious' : 'wander';
+      spawned.yaw = wd.yaw ?? 0;
+      spawned.group.rotation.y = spawned.yaw;
+    }
+  }
+
   // === ĐỒNG BỘ KHỦNG LONG CO-OP (HOST AUTHORITATIVE -> CLIENT INTERPOLATION) ===
 
   public setNetworkClientMode(isClient: boolean): void {
@@ -5104,7 +5463,7 @@ export class DinoManager {
     const maxRadiusSq = 145 * 145;
     for (const d of this.dinos) {
       if (d.aiState === 'shoulder') continue;
-      let nearAny = d.tamed || d.isUnclaimed;
+      let nearAny = d.tamed || d.isUnclaimed || d.tamingProgress > 0 || d.tamingMultiplier > 1;
       if (!nearAny) {
         for (const fp of focusPositions) {
           const dx = d.position.x - fp.x;
@@ -5120,6 +5479,7 @@ export class DinoManager {
         id: d.id,
         species: d.species,
         variant: d.variant,
+        isAlpha: d.variant === 'alpha',
         name: d.name,
         displayName: d.displayName,
         level: d.level,
@@ -5137,6 +5497,8 @@ export class DinoManager {
         ownerId: d.ownerId,
         ownerName: d.ownerName,
         tamingProgress: Math.round(d.tamingProgress),
+        tamingMultiplier: d.tamingMultiplier,
+        passiveFeedCooldown: Number(d.passiveFeedCooldown.toFixed(1)),
         hasSaddle: d.hasSaddle,
         isFlying: d.isFlying,
         isAttacking: d.attackAnimTimer > 0,
@@ -5181,6 +5543,12 @@ export class DinoManager {
       if (st.ownerId !== undefined) dino.ownerId = st.ownerId;
       if (st.ownerName !== undefined) dino.ownerName = st.ownerName;
       dino.tamingProgress = st.tamingProgress;
+      if (typeof st.tamingMultiplier === 'number') {
+        dino.tamingMultiplier = Math.max(1, st.tamingMultiplier);
+      }
+      if (typeof st.passiveFeedCooldown === 'number') {
+        dino.passiveFeedCooldown = Math.max(0, st.passiveFeedCooldown);
+      }
       dino.hasSaddle = st.hasSaddle;
       if (dino.saddleMesh) dino.saddleMesh.visible = st.hasSaddle;
       if (st.tamed && Array.isArray(st.inventory)) {
@@ -5253,6 +5621,32 @@ export class DinoManager {
       hit.torporDot ?? 0,
       hit.torporDotDuration ?? 0
     );
+  }
+
+  public applyRemoteDinoBalm(dinoId: string, multiplier: number): void {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || dino.tamed || dino.aiState === 'dead') return;
+    dino.tamingMultiplier = Math.max(1, multiplier);
+    this.spawnGoldenSparkles(dino.position, dino.actualHeight, dino.colliderRadius);
+    useGameStore
+      .getState()
+      .pushNotice(
+        `✨ Đồng đội đã dùng Thuốc Thuần Hóa x${dino.tamingMultiplier} lên ${dino.displayName}!`,
+        'levelup'
+      );
+  }
+
+  public applyRemoteDinoTameProgress(
+    dinoId: string,
+    tamingProgress: number,
+    passiveFeedCooldown: number,
+    tamingMultiplier: number
+  ): void {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || dino.tamed || dino.aiState === 'dead') return;
+    dino.tamingProgress = Math.max(dino.tamingProgress, Math.min(100, tamingProgress));
+    dino.passiveFeedCooldown = Math.max(0, passiveFeedCooldown);
+    dino.tamingMultiplier = Math.max(1, tamingMultiplier);
   }
 
   private resolveSerializedBehavior(

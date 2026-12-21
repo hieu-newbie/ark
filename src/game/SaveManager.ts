@@ -30,6 +30,8 @@ export interface SerializedTamedDino {
   id: string;
   species: DinoSpecies;
   variant: DinoVariant;
+  isAlpha?: boolean;
+  tamingMultiplier?: number;
   name: string;
   displayName: string;
   level: number;
@@ -50,6 +52,26 @@ export interface SerializedTamedDino {
   position: { x: number; y: number; z: number };
   yaw: number;
   inventory: InventoryItem[];
+}
+
+export interface SerializedWildTamingDino {
+  id: string;
+  species: DinoSpecies;
+  variant: DinoVariant;
+  isAlpha?: boolean;
+  name: string;
+  displayName: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  torpor: number;
+  maxTorpor: number;
+  tamingProgress: number;
+  tamingMultiplier: number;
+  passiveFeedCooldown: number;
+  isUnconscious: boolean;
+  position: { x: number; y: number; z: number };
+  yaw: number;
 }
 
 export interface SerializedTrap {
@@ -90,6 +112,7 @@ export interface ArkSaveData {
     shoulderPetSpecies: DinoSpecies | null;
   };
   tamedDinos: SerializedTamedDino[];
+  wildTamingDinos?: SerializedWildTamingDino[];
   buildings: SerializedBuilding[];
   traps: SerializedTrap[];
 }
@@ -258,6 +281,9 @@ export function validateSaveData(
         typeof p.shoulderPetSpecies === 'string' ? (p.shoulderPetSpecies as DinoSpecies) : null,
     },
     tamedDinos: Array.isArray(obj.tamedDinos) ? (obj.tamedDinos as SerializedTamedDino[]) : [],
+    wildTamingDinos: Array.isArray(obj.wildTamingDinos)
+      ? (obj.wildTamingDinos as SerializedWildTamingDino[])
+      : [],
     buildings: Array.isArray(obj.buildings) ? (obj.buildings as SerializedBuilding[]) : [],
     traps: Array.isArray(obj.traps) ? (obj.traps as SerializedTrap[]) : [],
   };

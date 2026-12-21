@@ -1523,6 +1523,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return true;
     }
 
+    if (target.itemId === 'soothing_balm_x10') {
+      set({
+        toasts: [
+          ...state.toasts,
+          makeToast(
+            'Thuốc Thuần Hóa x10 dùng cho khủng long! Cầm trên Hotbar rồi bấm [E] vào thú, hoặc bấm ✨ Dùng Thuốc x10 trong bảng thú.',
+            'warning'
+          ),
+        ].slice(-6),
+      });
+      return false;
+    }
+
     if (def.category !== 'consumable') return false;
 
     // Bình nước da (waterskin) & Bình nước kim loại (canteen) có số lượt uống tái nạp được!

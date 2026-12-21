@@ -69,7 +69,7 @@ export const GLB_OVERRIDES: Partial<
   ankylosaurus: { targetSize: 2.6, scaleAxis: 'height', rotationY: 0 },
   doedicurus: { targetSize: 2.6, scaleAxis: 'height', rotationY: 0 },
   therizinosaurus: { targetSize: 5.2, scaleAxis: 'height', rotationY: 0 },
-  giganotosaurus: { targetSize: 10.0, scaleAxis: 'height', rotationY: 0 },
+  giganotosaurus: { targetSize: 19.5, scaleAxis: 'height', rotationY: 0 },
   carcharodontosaurus: { targetSize: 9.8, scaleAxis: 'height', rotationY: 0 },
   mammoth: { targetSize: 5.6, scaleAxis: 'height', rotationY: 0 },
   deinotherium: { targetSize: 6.4, scaleAxis: 'height', rotationY: 0 },
@@ -95,6 +95,7 @@ export const GLB_OVERRIDES: Partial<
   grand_tortugar: { targetSize: 12.5, scaleAxis: 'length', rotationY: 0 },
   brontosaurus: { targetSize: 13.0, scaleAxis: 'height', rotationY: 0 },
   dreadnoughtus: { targetSize: 15.0, scaleAxis: 'height', rotationY: 0 },
+  titanosaur: { targetSize: 29.9, scaleAxis: 'height', rotationY: 0 },
   allosaurus: { targetSize: 4.4, scaleAxis: 'height', rotationY: 0 },
   carnotaurus: { targetSize: 3.8, scaleAxis: 'height', rotationY: 0 },
   baryonyx: { targetSize: 3.6, scaleAxis: 'height', rotationY: 0 },
@@ -2241,7 +2242,55 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
     neckPivot.add(headPivot);
     bodyPivot.add(neckPivot);
 
-    if (acc.spikes) {
+    if (acc.dorsalRockPlates) {
+      // Mỏm giáp đá núi đồ sộ chạy dọc sống lưng, vai & hông đặc trưng Titanosaur
+      const rockPlateMat = makeOrganicMat(config.accentColor, 'armor', 0.94);
+      const darkRockMat = makeOrganicMat(config.secondaryColor, 'armor', 0.95);
+      const spinePlates: Array<[number, number, number, number, number]> = [
+        [0, 1.38, 1.12, 0.56, 0.68],
+        [0, 1.54, 0.52, 0.72, 0.88],
+        [0, 1.56, -0.14, 0.76, 0.94],
+        [0, 1.42, -0.78, 0.68, 0.82],
+        [0, 1.18, -1.36, 0.52, 0.64],
+      ];
+      for (let i = 0; i < spinePlates.length; i++) {
+        const [px, py, pz, r, h] = spinePlates[i];
+        const crag = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(r, 0),
+          i % 2 === 0 ? rockPlateMat : darkRockMat
+        );
+        crag.scale.set(0.72, h / r, 1.18);
+        crag.position.set(px, py, pz);
+        crag.rotation.set(-0.18 + (i - 2) * 0.08, i * 0.45, 0);
+        bodyPivot.add(crag);
+      }
+
+      // Hai dãy mỏm đá bảo vệ sườn vai & hông Titanosaur
+      for (const side of [-1, 1]) {
+        for (const [ox, oy, oz, rad] of [
+          [side * 1.06, 0.72, 0.88, 0.42],
+          [side * 1.16, 0.76, 0.12, 0.48],
+          [side * 1.04, 0.64, -0.68, 0.44],
+        ]) {
+          const osteo = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), rockPlateMat);
+          osteo.scale.set(0.68, 0.85, 1.25);
+          osteo.position.set(ox, oy, oz);
+          osteo.rotation.set(0.12, side * 0.32, side * -0.42);
+          bodyPivot.add(osteo);
+        }
+      }
+
+      // Gờ giáp đá mọc dọc gáy cổ Titanosaur
+      for (let i = 0; i < 4; i++) {
+        const neckRock = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.28 - i * 0.035, 0),
+          rockPlateMat
+        );
+        neckRock.scale.set(0.65, 1.1, 0.95);
+        neckRock.position.set(0, 0.55 + i * 0.76, 0.14 + i * 0.36);
+        neckPivot.add(neckRock);
+      }
+    } else if (acc.spikes) {
       for (let i = 0; i < 6; i++) {
         const sp = createCurvedHornMesh(
           [
@@ -3982,11 +4031,11 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
   const colliderRadius = THREE.MathUtils.clamp(
     Math.min(bodySpanX, bodySpanZ) * 0.38 + Math.max(bodySpanX, bodySpanZ) * 0.14,
     0.34,
-    6.2
+    14.5
   );
 
-  const shadowRx = THREE.MathUtils.clamp(bodySpanX * 0.48, 0.38, 8.8);
-  const shadowRz = THREE.MathUtils.clamp(bodySpanZ * 0.44, 0.42, 10.5);
+  const shadowRx = THREE.MathUtils.clamp(bodySpanX * 0.48, 0.38, 22.0);
+  const shadowRz = THREE.MathUtils.clamp(bodySpanZ * 0.44, 0.42, 26.0);
   const blobShadow = createBlobShadow(shadowRx, shadowRz);
   group.add(blobShadow, bodyPivot);
 
@@ -4059,14 +4108,14 @@ export function buildDinoModel(
     });
   } else if (variant === 'alpha') {
     const tex = getProceduralTextures();
-    rig.group.scale.setScalar(1.25);
+    rig.group.scale.setScalar(1.15);
     const alphaRedMat = new THREE.MeshStandardMaterial({
       color: 0xdc2626,
       map: tex.dinoScalesDiffuse,
       bumpMap: tex.dinoScalesBump,
       bumpScale: 0.16,
-      emissive: 0x991b1b,
-      emissiveIntensity: 0.55,
+      emissive: 0xb91c1c,
+      emissiveIntensity: 0.62,
       roughness: 0.82,
       metalness: 0.0,
       flatShading: false,
@@ -4075,7 +4124,7 @@ export function buildDinoModel(
       color: 0xf97316,
       map: tex.dinoStripesDiffuse,
       emissive: 0xea580c,
-      emissiveIntensity: 0.65,
+      emissiveIntensity: 0.72,
       roughness: 0.8,
       metalness: 0.0,
       flatShading: false,
@@ -4090,11 +4139,11 @@ export function buildDinoModel(
     });
 
     const aura = new THREE.Mesh(
-      new THREE.SphereGeometry(1.18, 16, 12),
+      new THREE.SphereGeometry(1.22, 16, 12),
       new THREE.MeshBasicMaterial({
-        color: 0xff4522,
+        color: 0xff2222,
         transparent: true,
-        opacity: 0.11,
+        opacity: 0.15,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
@@ -4102,7 +4151,11 @@ export function buildDinoModel(
     aura.position.y = 0.25;
     rig.bodyPivot.add(aura);
 
-    const alphaLight = new THREE.PointLight(0xff3b22, 2.4, 14);
+    const alphaLight = new THREE.PointLight(
+      0xff2222,
+      3.2,
+      Math.max(16, rig.actualHeight * 3.8)
+    );
     alphaLight.position.set(0, 1.2, 0);
     rig.bodyPivot.add(alphaLight);
   }
@@ -4203,11 +4256,11 @@ export function buildGlbDinoModel(
   const colliderRadius = THREE.MathUtils.clamp(
     Math.min(glbSpanX, glbSpanZ) * 0.38 + Math.max(glbSpanX, glbSpanZ) * 0.14,
     0.34,
-    6.2
+    14.5
   );
 
-  const shadowRx = THREE.MathUtils.clamp(glbSpanX * 0.48, 0.38, 8.8);
-  const shadowRz = THREE.MathUtils.clamp(glbSpanZ * 0.44, 0.42, 10.5);
+  const shadowRx = THREE.MathUtils.clamp(glbSpanX * 0.48, 0.38, 22.0);
+  const shadowRz = THREE.MathUtils.clamp(glbSpanZ * 0.44, 0.42, 26.0);
   const blobShadow = createBlobShadow(shadowRx, shadowRz);
   group.add(blobShadow);
 
@@ -4219,7 +4272,7 @@ export function buildGlbDinoModel(
   );
 
   if (variant === 'alpha') {
-    group.scale.setScalar(1.25);
+    group.scale.setScalar(1.15);
     modelHolder.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material) {
         obj.material = Array.isArray(obj.material)
@@ -4230,14 +4283,14 @@ export function buildGlbDinoModel(
 
     const auraRadius = Math.max(
       0.85,
-      Math.max(scaledSize.x, scaledSize.y, scaledSize.z) * 0.52
+      Math.max(scaledSize.x, scaledSize.y, scaledSize.z) * 0.54
     );
     const aura = new THREE.Mesh(
       new THREE.SphereGeometry(auraRadius, 14, 12),
       new THREE.MeshBasicMaterial({
-        color: 0xff3b22,
+        color: 0xff2222,
         transparent: true,
-        opacity: 0.11,
+        opacity: 0.15,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
@@ -4246,9 +4299,9 @@ export function buildGlbDinoModel(
     bodyPivot.add(aura);
 
     const alphaLight = new THREE.PointLight(
-      0xff3b22,
-      2.8,
-      Math.max(12, actualHeight * 3.5)
+      0xff2222,
+      3.2,
+      Math.max(16, actualHeight * 3.8)
     );
     alphaLight.position.set(0, actualHeight * 0.65, 0);
     bodyPivot.add(alphaLight);
