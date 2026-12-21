@@ -19,6 +19,11 @@ import {
 } from '../types/game';
 import { SerializedBoat } from './BoatManager';
 import { SerializedBuilding } from './BuildingManager';
+import {
+  clampSoundVolume,
+  loadSoundMuted,
+  loadSoundVolume,
+} from './SoundManager';
 import { DEFAULT_WORLD_SEED } from './WorldGenerator';
 
 export const SAVE_STORAGE_KEY = 'ark_pocket_3d_save_v1';
@@ -343,6 +348,12 @@ export function validateSaveData(
       : loadFpsLimit();
   const showFps =
     typeof rawSettings.showFps === 'boolean' ? rawSettings.showFps : loadShowFps();
+  const soundVolume =
+    typeof rawSettings.soundVolume === 'number'
+      ? clampSoundVolume(rawSettings.soundVolume)
+      : loadSoundVolume();
+  const soundMuted =
+    typeof rawSettings.soundMuted === 'boolean' ? rawSettings.soundMuted : loadSoundMuted();
 
   const items = sanitizeItems(p.items);
   const rawHotbar = Array.isArray(p.hotbar) ? p.hotbar : [];
@@ -378,6 +389,8 @@ export function validateSaveData(
           : loadCameraSensitivity(),
       fpsLimit,
       showFps,
+      soundVolume,
+      soundMuted,
       multipliers: clampMultipliers(rawSettings.multipliers),
     },
     player: {

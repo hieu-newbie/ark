@@ -16,6 +16,8 @@ import {
   Sparkles,
   Upload,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
@@ -70,6 +72,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const setControlMode = (controlMode: ControlMode) => updateSettings({ controlMode });
   const setFpsLimit = (fpsLimit: FpsLimitOption) => updateSettings({ fpsLimit });
   const toggleShowFps = () => updateSettings({ showFps: !settings.showFps });
+  const toggleSoundMuted = () => updateSettings({ soundMuted: !settings.soundMuted });
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -362,7 +365,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </label>
           </div>
 
-          {/* 3. Đồ họa, Độ nhạy Camera & Thiết bị điều khiển */}
+          {/* 3. Âm thanh Web Audio (Tổng hợp nhẹ máy) */}
+          <div className="rounded-2xl border border-emerald-400/25 bg-slate-950/65 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {settings.soundMuted || settings.soundVolume <= 0 ? (
+                  <VolumeX className="w-4 h-4 text-rose-300 shrink-0" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                )}
+                <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                  Âm thanh (Web Audio tổng hợp)
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-md bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 text-xs font-extrabold text-emerald-200 tabular-nums">
+                  {settings.soundMuted ? 'Tắt' : `${Math.round(settings.soundVolume * 100)}%`}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleSoundMuted}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold active:scale-95 transition cursor-pointer ${
+                    settings.soundMuted
+                      ? 'border-rose-400/70 bg-rose-500/25 text-rose-100 hover:bg-rose-500/35'
+                      : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+                  }`}
+                >
+                  {settings.soundMuted ? (
+                    <>
+                      <VolumeX className="w-4 h-4" />
+                      <span>Đang tắt tiếng</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-4 h-4" />
+                      <span>Bật tiếng</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={Math.round(settings.soundVolume * 100)}
+              disabled={settings.soundMuted}
+              onChange={(e) =>
+                updateSettings({
+                  soundVolume: Number(e.target.value) / 100,
+                  soundMuted: false,
+                })
+              }
+              aria-label="Âm lượng tổng"
+              className="w-full accent-emerald-400 cursor-pointer h-2 disabled:opacity-45"
+            />
+            <div className="flex justify-between text-[10px] text-slate-400">
+              <span>0% (Yên tĩnh)</span>
+              <span>65% (Mặc định)</span>
+              <span>100% (Sống động)</span>
+            </div>
+          </div>
+
+          {/* 4. Đồ họa, Độ nhạy Camera & Thiết bị điều khiển */}
           <div className="rounded-2xl border border-white/10 bg-slate-950/65 p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider text-sky-300">

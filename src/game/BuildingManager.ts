@@ -13,6 +13,7 @@ import {
   StationSnapshot,
 } from '../types/game';
 import { getProceduralTextures } from './TextureGenerator';
+import { soundManager } from './SoundManager';
 import { disposeObjectGroup } from './ToolMeshFactory';
 import { World } from './World';
 
@@ -128,6 +129,10 @@ function getStationColliderHalfExtents(kind: BuildingItemKey): { hx: number; hz:
       return { hx: 1.12, hz: 0.68 };
     case 'mortar_pestle':
       return { hx: 0.56, hz: 0.56 };
+    case 'broodmother_trophy':
+    case 'megapithecus_trophy':
+    case 'dragon_trophy':
+      return { hx: 0.58, hz: 0.58 };
     default:
       return null;
   }
@@ -561,6 +566,72 @@ export class BuildingManager {
       return { group };
     }
 
+    // === 10. BỆ CÚP CHIẾN THẮNG TRÙM CUỐI OBELISK (TRƯNG BÀY TẠI CĂN CỨ) ===
+    if (
+      kind === 'broodmother_trophy' ||
+      kind === 'megapithecus_trophy' ||
+      kind === 'dragon_trophy'
+    ) {
+      const accentHex =
+        kind === 'broodmother_trophy'
+          ? 0x22c55e
+          : kind === 'megapithecus_trophy'
+          ? 0x38bdf8
+          : 0xf59e0b;
+      const goldMat = isGhost
+        ? makeMat(0x22c55e)
+        : makeMat(0xeab308, 0.55, 0.32, undefined, undefined, 0xb45309, 0.25);
+      const glowMat = isGhost
+        ? makeMat(0x22c55e)
+        : new THREE.MeshStandardMaterial({
+            color: accentHex,
+            emissive: accentHex,
+            emissiveIntensity: 0.85,
+            roughness: 0.28,
+            metalness: 0.3,
+          });
+
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.78, 0.34, 8), trimStoneMat);
+      base.position.y = 0.17;
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 0.92, 8), darkMetalMat);
+      pillar.position.y = 0.8;
+      const crownRing = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.46, 0.16, 8), goldMat);
+      crownRing.position.y = 1.32;
+      const coreOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), glowMat);
+      coreOrb.position.y = 1.82;
+
+      group.add(base, pillar, crownRing, coreOrb);
+
+      if (kind === 'broodmother_trophy') {
+        // Bức tượng đầu Nhện Chúa lục bảo + 4 cặp chân vươn nhẹ
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const leg = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.52, 4), darkMetalMat);
+          leg.position.set(Math.cos(a) * 0.34, 1.72, Math.sin(a) * 0.34);
+          leg.rotation.z = Math.cos(a) * 0.85;
+          leg.rotation.x = -Math.sin(a) * 0.85;
+          group.add(leg);
+        }
+      } else if (kind === 'megapithecus_trophy') {
+        // Bức tượng Khỉ Đột băng tinh với cầu vai đá băng
+        const shL = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), glowMat);
+        shL.position.set(-0.34, 1.74, 0);
+        const shR = shL.clone();
+        shR.position.x = 0.34;
+        group.add(shL, shR);
+      } else {
+        // Cánh Rồng Lửa hoàng kim dang rộng trên bệ cúp
+        for (const side of [-1, 1]) {
+          const wing = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.95, 4), goldMat);
+          wing.position.set(side * 0.46, 1.98, -0.05);
+          wing.rotation.z = -side * 0.95;
+          wing.scale.set(0.9, 1.0, 0.25);
+          group.add(wing);
+        }
+      }
+      return { group };
+    }
+
     // fabricator
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.06, 1.22), darkMetalMat);
     chassis.position.y = 0.53;
@@ -831,6 +902,7 @@ export class BuildingManager {
     this.syncBedMarkersToStore();
 
     this.spawnParticles(building.position, 0xd4a373, 7);
+    soundManager.playBuildPlace();
     const label = ITEMS[kind].name;
     const snapText = this.ghostSnapped ? ' (Bắt lưới khít!)' : '';
     const extraMsg =
@@ -1022,20 +1094,33 @@ export class BuildingManager {
     }
     this.syncBedMarkersToStore();
 
-    const recipe = RECIPES.find((r) => r.outputItemId === b.kind);
+    const isTrophy =
+      b.kind === 'broodmother_trophy' ||
+      b.kind === 'megapithecus_trophy' ||
+      b.kind === 'dragon_trophy';
+
     const refund: Partial<Record<ItemId, number>> = {};
-    if (recipe) {
-      for (const ing of recipe.ingredients) {
-        const half = Math.max(1, Math.floor(ing.amount * 0.5));
-        refund[ing.itemId] = (refund[ing.itemId] ?? 0) + half;
-      }
+    if (isTrophy) {
+      refund[b.kind] = 1;
     } else {
-      refund.wood = 2;
-      refund.stone = 2;
+      const recipe = RECIPES.find((r) => r.outputItemId === b.kind);
+      if (recipe) {
+        for (const ing of recipe.ingredients) {
+          const half = Math.max(1, Math.floor(ing.amount * 0.5));
+          refund[ing.itemId] = (refund[ing.itemId] ?? 0) + half;
+        }
+      } else {
+        refund.wood = 2;
+        refund.stone = 2;
+      }
     }
 
     store.addResources(refund, 0);
-    store.pushNotice(`Đã phá dỡ ${ITEMS[b.kind].name} (hoàn 50% nguyên liệu)`);
+    store.pushNotice(
+      isTrophy
+        ? `🏆 Đã thu hồi ${ITEMS[b.kind].name} về túi đồ!`
+        : `Đã phá dỡ ${ITEMS[b.kind].name} (hoàn 50% nguyên liệu)`
+    );
     this.onBuildingRemoved?.(buildingId);
     return true;
   }

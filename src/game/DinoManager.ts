@@ -31,6 +31,7 @@ import { ClonedGLBModel, glbModelCache } from './GLBModelCache';
 import { NetDinoHitPayload, NetDinoState } from '../network/MultiplayerManager';
 import { ProjectileManager } from './ProjectileManager';
 import { SerializedTamedDino, SerializedWildTamingDino } from './SaveManager';
+import { soundManager } from './SoundManager';
 import { MaterialCache } from './TextureGenerator';
 import {
   createBolaWrapMesh,
@@ -248,6 +249,12 @@ export class DinoManager {
   ) => void;
   public onDinoLeaveBoat?: (dinoId: string) => void;
   public onMountAttack?: (dinoId: string, yaw: number) => void;
+  public onMountCleaveAttack?: (
+    pos: THREE.Vector3,
+    yaw: number,
+    radius: number,
+    damage: number
+  ) => void;
   public onGiantFootstep?: (
     x: number,
     y: number,
@@ -533,6 +540,29 @@ export class DinoManager {
       }
     }
     return count;
+  }
+
+  /** Lấy tối đa `maxCount` thú chiến đấu đã thuần hóa đang ở quanh `center` (dùng đưa vào Đấu trường Boss Obelisk) */
+  public getOwnedCombatDinosNear(
+    center: THREE.Vector3,
+    maxDist: number,
+    maxCount: number
+  ): DinoEntity[] {
+    const maxSq = maxDist * maxDist;
+    const candidates: Array<{ dino: DinoEntity; distSq: number }> = [];
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (!this.isOwnedByPlayer(d)) continue;
+      if (d.hp <= 0 || d.aiState === 'dead' || d.aiState === 'shoulder') continue;
+      const dx = d.position.x - center.x;
+      const dz = d.position.z - center.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= maxSq) {
+        candidates.push({ dino: d, distSq: dSq });
+      }
+    }
+    candidates.sort((a, b) => a.distSq - b.distSq);
+    return candidates.slice(0, maxCount).map((c) => c.dino);
   }
 
   private isAtTamedLimit(ownerId = this.localOwnerId, customMsg?: string): boolean {
@@ -1687,6 +1717,7 @@ export class DinoManager {
       hide = Math.max(1, Math.round(hide * (0.85 + 0.15 * meleeMultiplier) * harvestMult));
 
       this.spawnHitParticles(dino.position, 0xdc2626);
+      soundManager.playHitImpact(false);
       dino.hitTimer = 0.22;
       dino.corpseHarvestLeft -= 1;
 
@@ -1780,6 +1811,9 @@ export class DinoManager {
 
     dino.hp = Math.max(0, dino.hp - effectiveDamage);
     dino.hitTimer = 0.28;
+    if (!fromTamedAlly) {
+      soundManager.playHitImpact(Boolean(attackerMountId) || effectiveDamage >= 55);
+    }
     if (effectiveDamage > 0) {
       this.spawnDamagePopup(
         dino.position,
@@ -2272,6 +2306,7 @@ export class DinoManager {
     dino.isAutoForaging = false;
     dino.combatTargetId = null;
     store.markSpeciesTamed(dino.species);
+    soundManager.playTameSuccess();
     store.gainXp(50);
     store.pushNotice(
       `THUẦN HÓA THÀNH CÔNG! ${dino.displayName} (Cấp ${dino.level}) đã thuộc về bạn (+50 XP)${balanceNote}`,
@@ -3518,6 +3553,11 @@ export class DinoManager {
     const cfg = DINO_SPECIES[dino.species];
     dino.attackAnimTimer = 0.42;
     this.onMountAttack?.(dino.id, dino.yaw);
+    if (cfg.sizeClass === 'large' || dino.variant === 'alpha') {
+      soundManager.playRoarLarge(dino.variant === 'alpha' ? 0.78 : 0.96);
+    } else {
+      soundManager.playScreechSmall();
+    }
 
     const forwardX = Math.sin(dino.yaw);
     const forwardZ = Math.cos(dino.yaw);
@@ -3589,6 +3629,9 @@ export class DinoManager {
         this.applyKnockback(target, dino.position, knockbackPower);
       }
     }
+
+    // Đòn đánh lan khi cưỡi cũng gây sát thương trực tiếp lên Boss Obelisk & nhện con!
+    this.onMountCleaveAttack?.(dino.position, dino.yaw, mountRadius + 3.8, finalDamage);
 
     // Thu hoạch tài nguyên chuyên biệt cho các loài khai thác
     if (cfg.harvestKinds && cfg.harvestKinds.length > 0) {
@@ -5060,6 +5103,11 @@ export class DinoManager {
                 Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
                 dino.displayName
               );
+              if (cfg.sizeClass === 'large' || dino.variant === 'alpha') {
+                soundManager.playRoarLarge(dino.variant === 'alpha' ? 0.75 : 0.93);
+              } else {
+                soundManager.playScreechSmall();
+              }
               this.recordPlayerAttacker(dino, elapsed);
             }
             retaliated = true;
@@ -5234,6 +5282,11 @@ export class DinoManager {
                 Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
                 dino.displayName
               );
+              if (cfg.sizeClass === 'large' || dino.variant === 'alpha') {
+                soundManager.playRoarLarge(dino.variant === 'alpha' ? 0.75 : 0.93);
+              } else {
+                soundManager.playScreechSmall();
+              }
               this.recordPlayerAttacker(dino, elapsed);
               // Titanosaur dậm chân gây sát thương diện rộng chấn động mặt đất
               if (dino.species === 'titanosaur') {

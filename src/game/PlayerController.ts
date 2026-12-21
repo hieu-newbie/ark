@@ -17,6 +17,7 @@ import { DinoEntity, DinoManager } from './DinoManager';
 import { buildDinoMesh, buildGlbDinoModel } from './DinoMeshFactory';
 import { glbModelCache } from './GLBModelCache';
 import { InputManager } from './InputManager';
+import { ObeliskBossManager } from './ObeliskBossManager';
 import {
   buildFirstPersonArms,
   buildPlayerAvatar,
@@ -24,6 +25,8 @@ import {
   PlayerAvatarRig,
 } from './PlayerModelBuilder';
 import { ProjectileManager } from './ProjectileManager';
+import { soundManager } from './SoundManager';
+import { SupplyDropManager } from './SupplyDropManager';
 import { MaterialCache } from './TextureGenerator';
 import { createToolMesh, disposeObjectGroup, ToolMeshRig } from './ToolMeshFactory';
 import { TrapManager } from './TrapManager';
@@ -60,6 +63,7 @@ export class PlayerController {
   private dustGeom = new THREE.IcosahedronGeometry(0.16, 1);
   private dustSpawnAcc = 0;
   private splashSpawnAcc = 0;
+  private footstepAcc = 0;
   private dustFootSide = 1;
 
   private velocity = new THREE.Vector3();
@@ -115,6 +119,8 @@ export class PlayerController {
   private readonly input: InputManager;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly projectiles: ProjectileManager;
+  private readonly supplyDrops: SupplyDropManager;
+  private readonly bosses: ObeliskBossManager;
 
   private readonly forwardVec = new THREE.Vector3();
   private readonly rightVec = new THREE.Vector3();
@@ -134,7 +140,9 @@ export class PlayerController {
     boats: BoatManager,
     input: InputManager,
     camera: THREE.PerspectiveCamera,
-    projectiles: ProjectileManager
+    projectiles: ProjectileManager,
+    supplyDrops: SupplyDropManager,
+    bosses: ObeliskBossManager
   ) {
     this.world = world;
     this.dinos = dinos;
@@ -144,6 +152,8 @@ export class PlayerController {
     this.input = input;
     this.camera = camera;
     this.projectiles = projectiles;
+    this.supplyDrops = supplyDrops;
+    this.bosses = bosses;
 
     const rig = buildPlayerAvatar();
     this.playerRig = rig;
@@ -353,6 +363,8 @@ export class PlayerController {
       !store.activeDinoModalId &&
       !store.activeStationId &&
       !store.activeBoatModalId &&
+      !store.activeSupplyDropId &&
+      !store.activeObeliskId &&
       !store.isDead
     ) {
       this.torchBurnAccumulator += dt;
@@ -525,7 +537,9 @@ export class PlayerController {
       store.isChatOpen ||
       store.activeDinoModalId ||
       store.activeStationId ||
-      store.activeBoatModalId
+      store.activeBoatModalId ||
+      store.activeSupplyDropId ||
+      store.activeObeliskId
     ) {
       this.isCurrentlyRunning = false;
       this.traps.clearGhost();
@@ -615,7 +629,10 @@ export class PlayerController {
     }
 
     const inShallowWater = this.position.y < this.world.waterLevel - 0.15;
-    let speed = (wantsSprint ? SPRINT_SPEED : WALK_SPEED) * armorSpeedMult;
+    let speed =
+      (wantsSprint ? SPRINT_SPEED : WALK_SPEED) *
+      armorSpeedMult *
+      this.bosses.getPlayerSpeedMultiplier();
     if (inShallowWater) speed *= 0.72;
     if (isEncumbered) speed *= 0.28;
 
@@ -718,6 +735,26 @@ export class PlayerController {
 
     this.animateLimbs(dt, isMoving, wantsSprint);
     this.updateSprintDust(dt, wantsSprint && isMoving && this.isGrounded && !inShallowWater);
+    if (isMoving && this.isGrounded) {
+      this.footstepAcc += dt;
+      const stepInterval = wantsSprint ? 0.29 : 0.44;
+      if (this.footstepAcc >= stepInterval) {
+        this.footstepAcc = 0;
+        const biome = this.world.getBiomeAt(this.position.x, this.position.z);
+        const surface = inShallowWater
+          ? 'water'
+          : supportY !== null || boatDeckY !== null
+          ? 'stone'
+          : biome === 'snow'
+          ? 'snow'
+          : biome === 'beach' || biome === 'desert'
+          ? 'sand'
+          : 'grass';
+        soundManager.playFootstep(surface, wantsSprint);
+      }
+    } else {
+      this.footstepAcc = 0.22;
+    }
     if (inShallowWater && isMoving) {
       this.splashSpawnAcc += dt;
       if (this.splashSpawnAcc >= 0.14) {
@@ -752,6 +789,8 @@ export class PlayerController {
       this.camLookDir
     );
     const nearestPoop = this.dinos.findNearestPoop(this.position, 3.5);
+    const nearestSupplyDrop = this.supplyDrops.findNearestDrop(this.position, 5.8);
+    const nearestObelisk = this.bosses.findNearestObelisk(this.position, this.dinos);
     const nearestBoat = this.boats.findNearestBoat(this.position, 5.5);
     const nearestBuilding = this.buildings.findNearestBuilding(this.position, 4.8);
     const nearestTrap = this.traps.findNearestTrap(this.position, 4.6);
@@ -760,9 +799,15 @@ export class PlayerController {
     const nextInteractId = interactDino?.id ?? null;
     const prevBoatId = store.interactableBoat?.id ?? null;
     const nextBoatId = nearestBoat?.id ?? null;
+    const prevDropId = store.interactableSupplyDrop?.id ?? null;
+    const nextDropId = nearestSupplyDrop?.id ?? null;
+    const prevObeliskId = store.interactableObelisk?.id ?? null;
+    const nextObeliskId = nearestObelisk?.id ?? null;
     if (
       prevInteractId !== nextInteractId ||
       prevBoatId !== nextBoatId ||
+      prevDropId !== nextDropId ||
+      prevObeliskId !== nextObeliskId ||
       this.elapsed - this.lastDinoHudSync >= 0.08
     ) {
       this.lastDinoHudSync = this.elapsed;
@@ -773,6 +818,8 @@ export class PlayerController {
         interactDino ? this.dinos.toSnapshot(interactDino, this.position) : null
       );
       store.setInteractablePoop(nearestPoop);
+      store.setInteractableSupplyDrop(nearestSupplyDrop);
+      store.setInteractableObelisk(nearestObelisk);
       store.setInteractableBoat(nearestBoat);
       store.setInteractableBuilding(nearestBuilding);
       store.setInteractableTrap(nearestTrap);
@@ -780,10 +827,22 @@ export class PlayerController {
 
     // Nhấn giữ phím E gần Công trình (Nền/Tường/Cửa) hoặc Bẫy để phá dỡ hoàn 50% nguyên liệu
     const canHoldDismantleBuilding = Boolean(
-      nearestBuilding && !nearestBuilding.hasStationUI && !interactDino && !nearestPoop && !nearestBoat
+      nearestBuilding &&
+        !nearestBuilding.hasStationUI &&
+        !interactDino &&
+        !nearestPoop &&
+        !nearestSupplyDrop &&
+        !nearestObelisk &&
+        !nearestBoat
     );
     const canHoldDismantleTrap = Boolean(
-      !nearestBuilding && nearestTrap && !interactDino && !nearestPoop && !nearestBoat
+      !nearestBuilding &&
+        nearestTrap &&
+        !interactDino &&
+        !nearestPoop &&
+        !nearestSupplyDrop &&
+        !nearestObelisk &&
+        !nearestBoat
     );
     if ((canHoldDismantleBuilding || canHoldDismantleTrap) && this.input.isInteractHeld()) {
       const deadzone = nearestBuilding?.isDoor ? 0.22 : 0;
@@ -854,6 +913,28 @@ export class PlayerController {
       } else if (nearestPoop) {
         this.dinos.collectPoop(nearestPoop.id);
         store.setInteractablePoop(null);
+      } else if (nearestSupplyDrop) {
+        const check = this.supplyDrops.canOpenDrop(nearestSupplyDrop.id);
+        if (!check.ok) {
+          store.pushNotice(check.reason ?? 'Chưa thể mở Hòm tiếp tế!', 'warning');
+        } else {
+          const snap = this.supplyDrops.getDropSnapshot(nearestSupplyDrop.id);
+          if (snap) {
+            soundManager.playSupplyDropOpen();
+            this.input.exitPointerLock();
+            this.input.reset();
+            store.openSupplyDropModal(snap.id, snap);
+            return;
+          }
+        }
+      } else if (nearestObelisk) {
+        const snap = this.bosses.getObeliskModalSnapshot(nearestObelisk.id, this.dinos);
+        if (snap) {
+          this.input.exitPointerLock();
+          this.input.reset();
+          store.openObeliskModal(snap.obeliskId, snap);
+          return;
+        }
       } else if (nearestBoat) {
         const boatEntity = this.boats.getBoatById(nearestBoat.id);
         if (boatEntity) {
@@ -989,6 +1070,7 @@ export class PlayerController {
             this.arrowOrigin.addScaledVector(this.camLookDir, 0.85);
           }
           this.projectiles.fireBola(this.arrowOrigin, this.camLookDir, 27);
+          soundManager.playSwing(false);
         }
       } else {
         this.attackCooldown =
@@ -1053,6 +1135,7 @@ export class PlayerController {
               isCrossbow,
               this.equippedToolId
             );
+            soundManager.playBowShot();
             store.damageEquippedTool(1);
           } else {
             store.pushNotice('Hết Mũi tên! Mở Túi đồ để chế Mũi tên đá hoặc Mũi tên tẩm độc.', 'warning');
@@ -1085,6 +1168,7 @@ export class PlayerController {
               isShocking ? 'shocking_dart' : isDart ? 'dart' : 'bullet',
               'longneck_rifle'
             );
+            soundManager.playGunShot('rifle');
             store.damageEquippedTool(1);
           } else {
             store.pushNotice('Hết Đạn súng trường! Mở Túi đồ chế Đạn súng / Đạn độc / Đạn siêu mê.', 'warning');
@@ -1112,6 +1196,7 @@ export class PlayerController {
                 'shotgun'
               );
             }
+            soundManager.playGunShot('shotgun');
             store.damageEquippedTool(1);
           } else {
             store.pushNotice('Hết Đạn ghém Shotgun! Mở Túi đồ để chế tạo thêm.', 'warning');
@@ -1132,6 +1217,7 @@ export class PlayerController {
               'bullet',
               'assault_rifle'
             );
+            soundManager.playGunShot('assault');
             store.damageEquippedTool(1);
           } else {
             store.pushNotice('Hết Đạn súng trường cho Súng trường tấn công!', 'warning');
@@ -1152,9 +1238,11 @@ export class PlayerController {
             'tek_rifle',
             2.8
           );
+          soundManager.playGunShot('tek');
           store.damageEquippedTool(1);
         } else {
           attackStaminaCost = 4;
+          soundManager.playSwing(Boolean(this.equippedToolId && (toolDef?.damage ?? 0) >= 35));
 
           const aimedEffRadius = aimedDino
             ? Math.max(aimedDino.colliderRadius, DINO_SPECIES[aimedDino.species].radius) *
@@ -1187,31 +1275,57 @@ export class PlayerController {
             store.setTargetDino(
               refreshed ? this.dinos.toSnapshot(refreshed, this.position) : null
             );
-          } else if (targetResource) {
-            const baseDmg = toolDef?.damage ?? 22;
-            const totalDamage = Math.round(baseDmg * store.stats.meleeMultiplier);
-            const gains = this.world.hitResource(
-              targetResource,
-              totalDamage,
-              this.equippedToolId,
-              store.stats.meleeMultiplier
+          } else {
+            const bossMeleeDmg = !this.equippedToolId
+              ? Math.round(8 * store.stats.meleeMultiplier)
+              : Math.round((toolDef?.damage ?? 22) * store.stats.meleeMultiplier);
+            const hitBoss = this.bosses.tryMeleeHit(
+              this.position,
+              this.camLookDir,
+              reach + 2.4,
+              bossMeleeDmg
             );
-            store.addResources(gains, 5);
+            if (hitBoss) {
+              if (this.equippedToolId) {
+                store.damageEquippedTool(1);
+              }
+            } else if (targetResource) {
+              const baseDmg = toolDef?.damage ?? 22;
+              const totalDamage = Math.round(baseDmg * store.stats.meleeMultiplier);
+              const gains = this.world.hitResource(
+                targetResource,
+                totalDamage,
+                this.equippedToolId,
+                store.stats.meleeMultiplier
+              );
+              if (targetResource.kind === 'tree') {
+                soundManager.playChopWood();
+              } else if (targetResource.kind === 'rock') {
+                soundManager.playMineRock(false);
+              } else if (targetResource.kind === 'metal_rock') {
+                soundManager.playMineRock(true);
+              } else if (targetResource.kind === 'bush') {
+                soundManager.playPickBush();
+              } else {
+                soundManager.playHitImpact(false);
+              }
+              store.addResources(gains, 5);
 
-            if (this.equippedToolId) {
-              store.damageEquippedTool(1);
-            }
+              if (this.equippedToolId) {
+                store.damageEquippedTool(1);
+              }
 
-            if (targetResource.depleted) {
-              store.setTargetHint(null);
-            } else {
-              store.setTargetHint({
-                id: targetResource.id,
-                name: targetResource.name,
-                kind: targetResource.kind,
-                hp: targetResource.hp,
-                maxHp: targetResource.maxHp,
-              });
+              if (targetResource.depleted) {
+                store.setTargetHint(null);
+              } else {
+                store.setTargetHint({
+                  id: targetResource.id,
+                  name: targetResource.name,
+                  kind: targetResource.kind,
+                  hp: targetResource.hp,
+                  maxHp: targetResource.maxHp,
+                });
+              }
             }
           }
         }
@@ -1282,7 +1396,8 @@ export class PlayerController {
     const spinoSpeedMult =
       mount.species === 'spinosaurus' && mount.waterBuffTimer > 0 ? 1.25 : 1.0;
     const rallySpeedMult = mount.rallyBuffTimer > 0 ? 1.25 : 1.0;
-    const totalSpeedMult = spinoSpeedMult * rallySpeedMult;
+    const totalSpeedMult =
+      spinoSpeedMult * rallySpeedMult * this.bosses.getPlayerSpeedMultiplier();
 
     this.forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
     this.rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
@@ -1569,6 +1684,8 @@ export class PlayerController {
       );
       store.setInteractableDino(null);
       store.setInteractablePoop(null);
+      store.setInteractableSupplyDrop(null);
+      store.setInteractableObelisk(null);
       store.setInteractableBoat(null);
       store.setInteractableBuilding(null);
       store.setInteractableTrap(null);
@@ -1695,6 +1812,8 @@ export class PlayerController {
       store.setTargetDino(null);
       store.setInteractableDino(null);
       store.setInteractablePoop(null);
+      store.setInteractableSupplyDrop(null);
+      store.setInteractableObelisk(null);
       store.setInteractableBoat(null);
       store.setInteractableBuilding(null);
       store.setInteractableTrap(null);

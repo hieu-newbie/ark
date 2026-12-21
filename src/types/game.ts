@@ -75,7 +75,10 @@ export type BuildingItemKey =
   | 'stone_wall'
   | 'dino_gate'
   | 'metal_foundation'
-  | 'metal_wall';
+  | 'metal_wall'
+  | 'broodmother_trophy'
+  | 'megapithecus_trophy'
+  | 'dragon_trophy';
 
 export type TrapItemKey = 'stone_pillar' | 'large_bear_trap' | BuildingItemKey;
 
@@ -538,6 +541,8 @@ export interface GameSettings {
   cameraSensitivity: number; // 0.3..2.0 (lưu vào localStorage)
   fpsLimit: FpsLimitOption; // 30 hoặc 60 FPS (giới hạn tần số quét chống nóng máy)
   showFps: boolean; // Bật/tắt bộ đếm FPS gọn ở góc màn hình
+  soundVolume: number; // 0.0..1.0 âm lượng Web Audio
+  soundMuted: boolean; // Tắt/Bật âm thanh
   multipliers: GameMultipliers;
 }
 
@@ -853,4 +858,110 @@ export interface ChatMessage {
   timestamp: number;
   isSystem?: boolean;
   colorHex?: string;
+}
+
+/** === CỘT SÁNG TIẾP TẾ (SUPPLY DROPS / BEACONS) === */
+export type SupplyDropTier = 'white' | 'green' | 'blue' | 'purple' | 'yellow';
+
+export interface SupplyDropMarker {
+  id: string;
+  tier: SupplyDropTier;
+  tierName: string;
+  requiredLevel: number;
+  colorHex: string;
+  x: number;
+  z: number;
+  remainingSec: number;
+}
+
+export interface SupplyDropHint {
+  id: string;
+  tier: SupplyDropTier;
+  tierName: string;
+  requiredLevel: number;
+  colorHex: string;
+  distance: number;
+  itemCount: number;
+  landed: boolean;
+}
+
+export interface SupplyDropSnapshot {
+  id: string;
+  tier: SupplyDropTier;
+  tierName: string;
+  requiredLevel: number;
+  colorHex: string;
+  remainingSec: number;
+  items: InventoryItem[];
+}
+
+/** === THÁP OBELISK & ĐẤU TRƯỜNG TRÙM CUỐI (BOSS ARENAS) === */
+export type ObeliskColor = 'green' | 'blue' | 'red';
+export type BossId = 'broodmother' | 'megapithecus' | 'dragon';
+
+export interface ObeliskMarker {
+  id: string;
+  color: ObeliskColor;
+  name: string;
+  colorHex: string;
+  nativeBossId: BossId;
+  x: number;
+  z: number;
+}
+
+export interface ObeliskHint {
+  id: string;
+  color: ObeliskColor;
+  name: string;
+  colorHex: string;
+  nativeBossId: BossId;
+  distance: number;
+  nearbyTamedCount: number;
+}
+
+export interface BossTributeItem {
+  itemId: ItemId;
+  amount: number;
+}
+
+export interface BossConfigSummary {
+  id: BossId;
+  name: string;
+  title: string;
+  obeliskColor: ObeliskColor;
+  requiredLevel: number;
+  maxHp: number;
+  description: string;
+  abilitySummary: string;
+  tributes: BossTributeItem[];
+  rewardSummary: string;
+  xpReward: number;
+  trophyItemId: 'broodmother_trophy' | 'megapithecus_trophy' | 'dragon_trophy';
+}
+
+export interface ObeliskModalSnapshot {
+  obeliskId: string;
+  obeliskColor: ObeliskColor;
+  obeliskName: string;
+  colorHex: string;
+  nativeBossId: BossId;
+  nearbyTamedCount: number;
+  nearbyTamedNames: string[];
+  bossActive: boolean;
+}
+
+export interface ActiveBossHudState {
+  bossId: BossId;
+  name: string;
+  title: string;
+  hp: number;
+  maxHp: number;
+  colorHex: string;
+  phaseLabel: string;
+  abilityWarning: string | null;
+  timeRemainingSec: number;
+  alliedDinosAlive: number;
+  alliedDinosTotal: number;
+  minionCount: number;
+  playerWebSlowSec: number;
 }

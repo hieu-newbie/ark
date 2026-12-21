@@ -18,11 +18,13 @@ import {
   LogOut,
   Megaphone,
   Orbit,
+  Package,
   Pickaxe,
   RotateCw,
   Sailboat,
   Snowflake,
   Swords,
+  Triangle,
   Wrench,
 } from 'lucide-react';
 import { isBoatItem, isBuildingItem, isPureTrapItem } from '../data/items';
@@ -41,6 +43,8 @@ interface MobileControlsProps {
   onOpenBoatModal: () => void;
   onExitBoat: () => void;
   onToggleBoatHeadlight: (boatId: string) => void;
+  onOpenSupplyDrop: () => void;
+  onOpenObelisk: () => void;
   onCookCampfire: () => void;
   onCollectPoop: () => void;
   onDismantleTrap: () => void;
@@ -67,6 +71,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onOpenBoatModal,
   onExitBoat,
   onToggleBoatHeadlight,
+  onOpenSupplyDrop,
+  onOpenObelisk,
   onCookCampfire,
   onCollectPoop,
   onDismantleTrap,
@@ -81,6 +87,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const hasTarget = useGameStore((s) => Boolean(s.targetHint || s.targetDino));
   const interactableDino = useGameStore((s) => s.interactableDino);
   const interactablePoop = useGameStore((s) => s.interactablePoop);
+  const interactableSupplyDrop = useGameStore((s) => s.interactableSupplyDrop);
+  const interactableObelisk = useGameStore((s) => s.interactableObelisk);
   const interactableBoat = useGameStore((s) => s.interactableBoat);
   const interactableBuilding = useGameStore((s) => s.interactableBuilding);
   const interactableTrap = useGameStore((s) => s.interactableTrap);
@@ -99,6 +107,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
   const activeStationId = useGameStore((s) => s.activeStationId);
   const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
+  const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
+  const activeObeliskId = useGameStore((s) => s.activeObeliskId);
   const toggleCameraMode = useGameStore((s) => s.toggleCameraMode);
   const toggleSpyglassZoom = useGameStore((s) => s.toggleSpyglassZoom);
 
@@ -147,7 +157,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     isChatOpen ||
     Boolean(activeDinoModalId) ||
     Boolean(activeStationId) ||
-    Boolean(activeBoatModalId);
+    Boolean(activeBoatModalId) ||
+    Boolean(activeSupplyDropId) ||
+    Boolean(activeObeliskId);
 
   useEffect(() => {
     if (isOverlayBlocked) {
@@ -369,6 +381,20 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       'border-amber-400 bg-amber-600/65 text-white shadow-amber-950/70 ring-2 ring-amber-300/60';
     interactIcon = <Hand className="w-4 h-4" />;
     interactAction = onCollectPoop;
+  } else if (interactableSupplyDrop) {
+    interactActive = true;
+    interactLabel = 'Tiếp tế';
+    interactClass =
+      'border-amber-300 bg-amber-500/75 text-slate-950 shadow-amber-900/70 ring-2 ring-amber-200/70';
+    interactIcon = <Package className="w-4 h-4" />;
+    interactAction = onOpenSupplyDrop;
+  } else if (interactableObelisk) {
+    interactActive = true;
+    interactLabel = 'Obelisk';
+    interactClass =
+      'border-rose-300 bg-rose-500/75 text-white shadow-rose-900/70 ring-2 ring-rose-300/70';
+    interactIcon = <Triangle className="w-4 h-4" />;
+    interactAction = onOpenObelisk;
   } else if (interactableBoat) {
     interactActive = true;
     interactLabel = 'Thuyền';

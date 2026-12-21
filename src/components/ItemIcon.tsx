@@ -115,6 +115,24 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
       return <Gem className={cls} />;
     case 'alpha_trophy':
       return <Trophy className={cls} />;
+    case 'broodmother_trophy':
+      return (
+        <Trophy
+          className={`${className} text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.9)]`}
+        />
+      );
+    case 'megapithecus_trophy':
+      return (
+        <Trophy
+          className={`${className} text-sky-300 drop-shadow-[0_0_8px_rgba(56,189,248,0.9)]`}
+        />
+      );
+    case 'dragon_trophy':
+      return (
+        <Trophy
+          className={`${className} text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]`}
+        />
+      );
 
     // Tools & Weapons
     case 'stone_pick':

@@ -82,7 +82,9 @@ export class InputManager {
       !state.isChatOpen &&
       !state.activeDinoModalId &&
       !state.activeStationId &&
-      !state.activeBoatModalId
+      !state.activeBoatModalId &&
+      !state.activeSupplyDropId &&
+      !state.activeObeliskId
     );
   }
 
@@ -126,6 +128,8 @@ export class InputManager {
       !state.activeDinoModalId &&
       !state.activeStationId &&
       !state.activeBoatModalId &&
+      !state.activeSupplyDropId &&
+      !state.activeObeliskId &&
       !state.isChatOpen
     ) {
       e.preventDefault();
@@ -148,6 +152,14 @@ export class InputManager {
       }
       if (state.activeBoatModalId) {
         state.closeBoatModal();
+        return;
+      }
+      if (state.activeSupplyDropId) {
+        state.closeSupplyDropModal();
+        return;
+      }
+      if (state.activeObeliskId) {
+        state.closeObeliskModal();
         return;
       }
       const willOpen = !state.isInventoryOpen;
@@ -215,6 +227,16 @@ export class InputManager {
         state.closeBoatModal();
         return;
       }
+      if (state.activeSupplyDropId) {
+        e.preventDefault();
+        state.closeSupplyDropModal();
+        return;
+      }
+      if (state.activeObeliskId) {
+        e.preventDefault();
+        state.closeObeliskModal();
+        return;
+      }
       if (state.isSettingsOpen) {
         e.preventDefault();
         state.setSettingsOpen(false);
@@ -261,7 +283,9 @@ export class InputManager {
       state.isChatOpen ||
       state.activeDinoModalId ||
       state.activeStationId ||
-      state.activeBoatModalId
+      state.activeBoatModalId ||
+      state.activeSupplyDropId ||
+      state.activeObeliskId
     ) {
       return;
     }

@@ -49,6 +49,8 @@ export const Hotbar: React.FC<HotbarProps> = ({
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
   const activeStationId = useGameStore((s) => s.activeStationId);
   const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
+  const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
+  const activeObeliskId = useGameStore((s) => s.activeObeliskId);
   const riddenDino = useGameStore((s) => s.riddenDino);
   const mountedBoatSnapshot = useGameStore((s) => s.mountedBoatSnapshot);
 
@@ -61,7 +63,9 @@ export const Hotbar: React.FC<HotbarProps> = ({
     isLobbyOpen ||
     activeDinoModalId ||
     activeStationId ||
-    activeBoatModalId
+    activeBoatModalId ||
+    activeSupplyDropId ||
+    activeObeliskId
   )
     return null;
 

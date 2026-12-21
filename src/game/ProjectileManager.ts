@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { DinoManager } from './DinoManager';
+import { ObeliskBossManager } from './ObeliskBossManager';
+import { soundManager } from './SoundManager';
 import {
   createArrowProjectileMesh,
   createBolaProjectileMesh,
@@ -227,7 +229,12 @@ export class ProjectileManager {
     });
   }
 
-  public update(dt: number, world: World, dinos: DinoManager): void {
+  public update(
+    dt: number,
+    world: World,
+    dinos: DinoManager,
+    bosses?: ObeliskBossManager
+  ): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i];
       proj.life += dt;
@@ -285,9 +292,27 @@ export class ProjectileManager {
           proj.mesh.lookAt(this.lookTarget);
         }
 
+        // 0. Kiểm tra trúng Boss Obelisk & Nhện con (ngoại trừ Bola)
+        if (bosses && proj.kind !== 'bola') {
+          const hitBoss = bosses.tryProjectileHit(
+            proj.position,
+            proj.damage,
+            proj.splashRadius
+          );
+          if (hitBoss) {
+            soundManager.playHitImpact(proj.damage >= 50);
+            this.removeAt(i);
+            hitHandled = true;
+            break;
+          }
+        }
+
         // 1. Kiểm tra trúng Khủng long
         const hitDino = dinos.findProjectileHit(proj.position);
         if (hitDino && hitDino.id !== proj.ownerMountId) {
+          if (proj.kind !== 'bola') {
+            soundManager.playHitImpact(proj.damage >= 50);
+          }
           if (proj.kind === 'bola') {
             dinos.applyBolaHit(hitDino.id);
           } else if (proj.kind === 'elemental') {
@@ -350,14 +375,17 @@ export class ProjectileManager {
           const hitNode = world.findProjectileHit(proj.position);
           if (hitNode) {
             if (proj.kind === 'elemental' || proj.kind === 'plasma') {
+              const sRad = proj.splashRadius > 0 ? proj.splashRadius : 3.5;
+              const sDmg = proj.kind === 'plasma' ? Math.round(proj.damage * 0.5) : proj.damage;
               dinos.applyElementalSplash(
                 proj.position,
-                proj.splashRadius > 0 ? proj.splashRadius : 3.5,
-                proj.kind === 'plasma' ? Math.round(proj.damage * 0.5) : proj.damage,
+                sRad,
+                sDmg,
                 proj.torpor,
                 proj.colorHex,
                 proj.ownerMountId
               );
+              bosses?.tryProjectileHit(proj.position, sDmg, sRad);
               this.removeAt(i);
             } else if (proj.kind === 'rifle') {
               this.removeAt(i);
@@ -382,14 +410,17 @@ export class ProjectileManager {
         const terrainY = world.getTerrainHeight(proj.position.x, proj.position.z);
         if (proj.position.y <= terrainY + 0.12) {
           if (proj.kind === 'elemental' || proj.kind === 'plasma') {
+            const sRad = proj.splashRadius > 0 ? proj.splashRadius : 3.5;
+            const sDmg = proj.kind === 'plasma' ? Math.round(proj.damage * 0.5) : proj.damage;
             dinos.applyElementalSplash(
               proj.position,
-              proj.splashRadius > 0 ? proj.splashRadius : 3.5,
-              proj.kind === 'plasma' ? Math.round(proj.damage * 0.5) : proj.damage,
+              sRad,
+              sDmg,
               proj.torpor,
               proj.colorHex,
               proj.ownerMountId
             );
+            bosses?.tryProjectileHit(proj.position, sDmg, sRad);
             this.removeAt(i);
           } else if (proj.kind === 'bola' || proj.kind === 'rifle') {
             this.removeAt(i);

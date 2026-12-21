@@ -9,6 +9,7 @@ import { BuildingManager } from './BuildingManager';
 import { DinoManager } from './DinoManager';
 import { FoliageInteractor } from './FoliageSystem';
 import { InputManager } from './InputManager';
+import { ObeliskBossManager } from './ObeliskBossManager';
 import { ParticleSystem } from './ParticleSystem';
 import { PlayerController } from './PlayerController';
 import { ProjectileManager } from './ProjectileManager';
@@ -21,6 +22,8 @@ import {
   saveToLocalStorage,
 } from './SaveManager';
 import { SkySystem } from './SkySystem';
+import { soundManager } from './SoundManager';
+import { SupplyDropManager } from './SupplyDropManager';
 import { getProceduralTextures } from './TextureGenerator';
 import { TrapManager } from './TrapManager';
 import { World } from './World';
@@ -36,7 +39,7 @@ import {
   WorldSnapshotPayload,
 } from '../network/MultiplayerManager';
 import { useGameStore } from '../store/gameStore';
-import { BiomeId, FpsLimitOption, GraphicsQuality } from '../types/game';
+import { BiomeId, BossId, FpsLimitOption, GraphicsQuality } from '../types/game';
 
 const REAL_SECONDS_PER_GAME_DAY = 180; // 1 ngày trong game = 3 phút thực tế
 const SHADOW_FRUSTUM_RADIUS = 45; // Bán kính phủ bóng tối ưu quanh người chơi (45m)
@@ -53,6 +56,8 @@ export class Engine {
   public readonly traps: TrapManager;
   public readonly buildings: BuildingManager;
   public readonly boats: BoatManager;
+  public readonly supplyDrops: SupplyDropManager;
+  public readonly bosses: ObeliskBossManager;
   public readonly multiplayer: MultiplayerManager;
 
   private container: HTMLElement;
@@ -124,6 +129,8 @@ export class Engine {
     const initialSettings = useGameStore.getState().settings;
     this.currentQuality = initialSettings.quality;
     this.currentFpsLimit = initialSettings.fpsLimit;
+    soundManager.attachUnlockListeners();
+    soundManager.syncSettings(initialSettings.soundVolume, initialSettings.soundMuted);
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -206,6 +213,12 @@ export class Engine {
     this.projectiles = new ProjectileManager();
     this.scene.add(this.projectiles.group);
 
+    this.supplyDrops = new SupplyDropManager();
+    this.scene.add(this.supplyDrops.group);
+
+    this.bosses = new ObeliskBossManager();
+    this.scene.add(this.bosses.group);
+
     this.input = new InputManager(this.renderer.domElement);
     this.player = new PlayerController(
       this.world,
@@ -215,11 +228,18 @@ export class Engine {
       this.boats,
       this.input,
       this.camera,
-      this.projectiles
+      this.projectiles,
+      this.supplyDrops,
+      this.bosses
     );
     this.scene.add(this.player.avatar);
     this.scene.add(this.player.dustGroup);
     this.scene.add(this.player.torchLight);
+
+    // Kết nối đòn đánh lan khi cưỡi thú sang hệ thống Boss Obelisk
+    this.dinos.onMountCleaveAttack = (pos, yaw, radius, damage) => {
+      this.bosses.tryMountCleave(pos, yaw, radius, damage);
+    };
 
     // Kết nối hạt bọt nước khi nhân vật bơi/lội & bụi đất dưới chân khủng long khổng lồ
     this.player.onWaterSplash = (x, z, count, scale) => {
@@ -266,6 +286,8 @@ export class Engine {
         if (typeof snapshot.worldSeed === 'number' && Number.isFinite(snapshot.worldSeed)) {
           const appliedSeed = this.world.setWorldSeed(snapshot.worldSeed, this.player.position);
           useGameStore.getState().setWorldSeed(appliedSeed);
+          this.bosses.rebuildObelisksForSeed(appliedSeed);
+          this.supplyDrops.reset();
         }
         this.dayCount = snapshot.dayCount;
         this.gameHours = snapshot.timeOfDay;
@@ -582,6 +604,69 @@ export class Engine {
     return this.boats.toggleHeadlight(boatId);
   }
 
+  // === CỘT SÁNG TIẾP TẾ (SUPPLY DROPS) & THÁP OBELISK / BOSS CUỐI GAME ===
+
+  public openNearestSupplyDropModal(): void {
+    const store = useGameStore.getState();
+    const target =
+      store.interactableSupplyDrop ??
+      this.supplyDrops.findNearestDrop(this.player.position, 5.8);
+    if (!target) return;
+    const check = this.supplyDrops.canOpenDrop(target.id);
+    if (!check.ok) {
+      store.pushNotice(check.reason ?? 'Chưa đủ cấp độ mở Hòm tiếp tế!', 'warning');
+      return;
+    }
+    const snap = this.supplyDrops.getDropSnapshot(target.id);
+    if (!snap) return;
+    soundManager.playSupplyDropOpen();
+    this.input.exitPointerLock();
+    this.input.reset();
+    store.openSupplyDropModal(snap.id, snap);
+  }
+
+  public takeSupplyDropItem(dropId: string, itemUid: string): boolean {
+    const ok = this.supplyDrops.takeItem(dropId, itemUid);
+    const snap = this.supplyDrops.getDropSnapshot(dropId);
+    useGameStore.getState().setActiveSupplyDropSnapshot(snap);
+    return ok;
+  }
+
+  public takeAllSupplyDropItems(dropId: string): boolean {
+    const ok = this.supplyDrops.takeAll(dropId);
+    const snap = this.supplyDrops.getDropSnapshot(dropId);
+    useGameStore.getState().setActiveSupplyDropSnapshot(snap);
+    return ok;
+  }
+
+  public openNearestObeliskModal(): void {
+    const store = useGameStore.getState();
+    const target =
+      store.interactableObelisk ??
+      this.bosses.findNearestObelisk(this.player.position, this.dinos);
+    if (!target) return;
+    const snap = this.bosses.getObeliskModalSnapshot(target.id, this.dinos);
+    if (!snap) return;
+    this.input.exitPointerLock();
+    this.input.reset();
+    store.openObeliskModal(snap.obeliskId, snap);
+  }
+
+  public summonBossAtObelisk(
+    obeliskId: string,
+    bossId: BossId
+  ): { ok: true } | { ok: false; error: string } {
+    const res = this.bosses.summonBoss(obeliskId, bossId, this.dinos, this.player.position);
+    if (res.ok) {
+      useGameStore.getState().closeObeliskModal();
+    }
+    return res;
+  }
+
+  public retreatBossFight(): void {
+    this.bosses.retreatBossFight();
+  }
+
   // === HỆ THỐNG MULTIPLAYER CO-OP ===
 
   public async hostCoopRoom(playerName: string): Promise<string> {
@@ -624,6 +709,8 @@ export class Engine {
         cameraSensitivity: store.settings.cameraSensitivity,
         fpsLimit: store.settings.fpsLimit,
         showFps: store.settings.showFps,
+        soundVolume: store.settings.soundVolume,
+        soundMuted: store.settings.soundMuted,
         multipliers: { ...store.settings.multipliers },
       },
       player: {
@@ -690,6 +777,8 @@ export class Engine {
       data.player.position
     );
     store.setWorldSeed(appliedSeed);
+    this.bosses.rebuildObelisksForSeed(appliedSeed);
+    this.supplyDrops.reset();
     this.dayCount = data.dayCount;
     this.gameHours = data.timeOfDay;
     this.applyQuality(data.settings.quality);
@@ -721,6 +810,8 @@ export class Engine {
     const spawn = this.world.getSafeSpawnPoint();
     const appliedSeed = this.world.setWorldSeed(freshSeed, spawn);
     store.setWorldSeed(appliedSeed);
+    this.bosses.rebuildObelisksForSeed(appliedSeed);
+    this.supplyDrops.reset();
     this.dayCount = 1;
     this.gameHours = 8.5;
     this.buildings.clearAllBuildings();
@@ -1158,10 +1249,11 @@ export class Engine {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     this.elapsed += dt;
 
-    // Cập nhật mức đồ họa ngay lập tức nếu người dùng thay đổi ở Menu
+    // Cập nhật mức đồ họa & âm lượng ngay lập tức nếu người dùng thay đổi ở Cài đặt
     if (store.settings.quality !== this.currentQuality) {
       this.applyQuality(store.settings.quality);
     }
+    soundManager.syncSettings(store.settings.soundVolume, store.settings.soundMuted);
 
     const focusPos =
       store.screen === 'playing' ? this.player.position : this.camera.position;
@@ -1173,6 +1265,44 @@ export class Engine {
       const isMpClient = this.multiplayer.isClient();
       // Host & Solo tự chạy đồng hồ Ngày/Đêm; Client nhận đồng bộ từ Host
       this.updateDayNight(isMpClient ? 0 : dt);
+
+      const handleDamageToPlayer = (damage: number, attackerName: string) => {
+        const cur = useGameStore.getState();
+        soundManager.playHitImpact(damage >= 45);
+        if (cur.ridingDinoId) {
+          const mount = this.dinos.getDinoById(cur.ridingDinoId);
+          if (mount && mount.hp > 0) {
+            const { finalDamage, blocked } = this.dinos.applySaddleArmorMitigation(mount, damage);
+            mount.hp = Math.max(0, mount.hp - finalDamage);
+            cur.pushNotice(
+              blocked > 0
+                ? `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu • Yên giáp chặn ${blocked})!`
+                : `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu)!`,
+              'warning'
+            );
+            if (mount.hp <= 0) {
+              this.player.dismountCurrentDino();
+              mount.aiState = 'dead';
+              mount.corpseTimer = 20;
+            }
+            return;
+          }
+        }
+        const armorSummary = cur.getArmorSummary();
+        const finalDamage =
+          armorSummary.totalArmor > 0
+            ? Math.max(1, Math.round(damage * (100 / (100 + armorSummary.totalArmor * 1.5))))
+            : damage;
+        const blocked = Math.max(0, damage - finalDamage);
+        cur.updateStats((prev) => ({ ...prev, hp: prev.hp - finalDamage }));
+        cur.pushNotice(
+          blocked > 0
+            ? `${attackerName} tấn công bạn (-${finalDamage} Máu • Giáp chặn ${blocked})!`
+            : `${attackerName} tấn công bạn (-${finalDamage} Máu)!`,
+          'warning'
+        );
+      };
+
       this.dinos.update(
         dt,
         this.elapsed,
@@ -1180,41 +1310,7 @@ export class Engine {
         store.isDead,
         this.traps,
         this.buildings,
-        (damage, attackerName) => {
-          const cur = useGameStore.getState();
-          if (cur.ridingDinoId) {
-            const mount = this.dinos.getDinoById(cur.ridingDinoId);
-            if (mount && mount.hp > 0) {
-              const { finalDamage, blocked } = this.dinos.applySaddleArmorMitigation(mount, damage);
-              mount.hp = Math.max(0, mount.hp - finalDamage);
-              cur.pushNotice(
-                blocked > 0
-                  ? `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu • Yên giáp chặn ${blocked})!`
-                  : `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu)!`,
-                'warning'
-              );
-              if (mount.hp <= 0) {
-                this.player.dismountCurrentDino();
-                mount.aiState = 'dead';
-                mount.corpseTimer = 20;
-              }
-              return;
-            }
-          }
-          const armorSummary = cur.getArmorSummary();
-          const finalDamage =
-            armorSummary.totalArmor > 0
-              ? Math.max(1, Math.round(damage * (100 / (100 + armorSummary.totalArmor * 1.5))))
-              : damage;
-          const blocked = Math.max(0, damage - finalDamage);
-          cur.updateStats((prev) => ({ ...prev, hp: prev.hp - finalDamage }));
-          cur.pushNotice(
-            blocked > 0
-              ? `${attackerName} tấn công bạn (-${finalDamage} Máu • Giáp chặn ${blocked})!`
-              : `${attackerName} tấn công bạn (-${finalDamage} Máu)!`,
-            'warning'
-          );
-        },
+        handleDamageToPlayer,
         this.player.getIsRunning(),
         this.player.getYaw(),
         this.camera.position
@@ -1229,7 +1325,30 @@ export class Engine {
         this.dinos,
         this.world.getCullRadius()
       );
-      this.projectiles.update(dt, this.world, this.dinos);
+      this.supplyDrops.update(dt, this.elapsed, this.player.position, store.level);
+      this.bosses.update(
+        dt,
+        this.elapsed,
+        this.player.position,
+        store.isDead,
+        this.dinos,
+        handleDamageToPlayer
+      );
+      this.projectiles.update(dt, this.world, this.dinos, this.bosses);
+
+      // Tiếng sóng biển rì rào nhẹ khi đứng gần bờ nước hoặc đang lái thuyền trên đại dương
+      const playerGroundH = this.world.getTerrainHeight(
+        this.player.position.x,
+        this.player.position.z
+      );
+      const shoreProximity = store.mountedBoatId
+        ? 0.88
+        : playerGroundH <= WATER_LEVEL + 1.2
+        ? 0.9
+        : playerGroundH <= WATER_LEVEL + 6.5
+        ? Math.max(0, 1 - (playerGroundH - (WATER_LEVEL + 1.2)) / 5.3) * 0.72
+        : 0;
+      soundManager.updateOceanAmbience(shoreProximity, dt);
       this.world.setFoliageInteractors(
         this.dinos.collectFoliageInteractors(this.player.position, this.foliageInteractorsBuf)
       );
@@ -1289,6 +1408,7 @@ export class Engine {
         }
       }
     } else {
+      soundManager.updateOceanAmbience(0, dt);
       this.updateMenuCamera();
       this.updateDayNight(dt * 0.25);
       this.particles.update(
@@ -1354,7 +1474,19 @@ export class Engine {
           this.dinos.getTamedDinoSummaries(this.player.position, store.ridingDinoId)
         );
         store.setBoatMarkers(this.boats.getBoatMarkers(store.mountedBoatId));
+        store.setSupplyDropMarkers(this.supplyDrops.getMarkers());
+        store.setObeliskMarkers(this.bosses.getObeliskMarkers());
         store.setRemotePlayerMarkers(this.multiplayer.getRemotePlayerMarkers());
+      }
+
+      if (store.activeSupplyDropId) {
+        const dropSnap = this.supplyDrops.getDropSnapshot(store.activeSupplyDropId);
+        store.setActiveSupplyDropSnapshot(dropSnap);
+      }
+
+      if (store.activeObeliskId) {
+        const obSnap = this.bosses.getObeliskModalSnapshot(store.activeObeliskId, this.dinos);
+        store.setActiveObeliskSnapshot(obSnap);
       }
 
       if (store.activeDinoModalId) {
@@ -1400,7 +1532,10 @@ export class Engine {
     this.traps.dispose();
     this.buildings.dispose();
     this.boats.dispose();
+    this.supplyDrops.dispose();
+    this.bosses.dispose();
     this.projectiles.dispose();
+    soundManager.dispose();
     this.world.dispose();
     this.sky.dispose();
     this.particles.dispose();

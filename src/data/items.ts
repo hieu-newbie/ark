@@ -1146,6 +1146,41 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     saddleTier: 'titanosaur_saddle',
     accentColor: 'text-amber-200',
   },
+
+  // === CÚP CHIẾN THẮNG TRÙM CUỐI OBELISK (ĐẶT TRƯNG BÀY TẠI CĂN CỨ) ===
+  broodmother_trophy: {
+    id: 'broodmother_trophy',
+    name: 'Cúp Chiến Thắng: Nhện Chúa',
+    shortName: 'Cúp Nhện',
+    description:
+      'Bệ cúp chiến thắng bằng vàng & ngọc lục bảo minh chứng hạ gục Broodmother Lysrix. Gắn lên Hotbar để đặt trưng bày tại căn cứ!',
+    category: 'trap',
+    stackable: true,
+    weight: 2.0,
+    accentColor: 'text-emerald-300',
+  },
+  megapithecus_trophy: {
+    id: 'megapithecus_trophy',
+    name: 'Cúp Chiến Thắng: Khỉ Đột Khổng Lồ',
+    shortName: 'Cúp Khỉ Đột',
+    description:
+      'Bệ cúp chiến thắng băng tinh minh chứng hạ gục Megapithecus. Gắn lên Hotbar để đặt trưng bày tại căn cứ!',
+    category: 'trap',
+    stackable: true,
+    weight: 2.0,
+    accentColor: 'text-sky-300',
+  },
+  dragon_trophy: {
+    id: 'dragon_trophy',
+    name: 'Cúp Chiến Thắng: Rồng Lửa Tối Thượng',
+    shortName: 'Cúp Rồng',
+    description:
+      'Bệ cúp chiến thắng tối thượng ánh lửa hoàng kim minh chứng chinh phục Dragon Lv 50. Gắn lên Hotbar để đặt trưng bày tại căn cứ!',
+    category: 'trap',
+    stackable: true,
+    weight: 2.5,
+    accentColor: 'text-amber-300',
+  },
 };
 
 export function isToolOrWeapon(itemId: ItemId): boolean {

@@ -23,10 +23,12 @@ import {
   Menu,
   Moon,
   Mountain,
+  Package,
   RotateCcw,
   Sailboat,
   Scale,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   Ship,
   Skull,
@@ -36,8 +38,10 @@ import {
   Sun,
   Sunrise,
   Sunset,
+  Swords,
   Thermometer,
   Trees,
+  Triangle,
   Trophy,
   Users,
   Wheat,
@@ -71,6 +75,9 @@ interface HUDProps {
   onDriveBoat: (boatId: string) => void;
   onOpenBoatModal: () => void;
   onRecoverBoat: (boatId: string) => void;
+  onOpenSupplyDrop: () => void;
+  onOpenObelisk: () => void;
+  onRetreatBoss: () => void;
   onCookCampfire: () => void;
   onCollectPoop: () => void;
   onDismantleTrap: () => void;
@@ -110,6 +117,9 @@ export const HUD: React.FC<HUDProps> = ({
   onDriveBoat,
   onOpenBoatModal,
   onRecoverBoat,
+  onOpenSupplyDrop,
+  onOpenObelisk,
+  onRetreatBoss,
   onCookCampfire,
   onCollectPoop,
   onDismantleTrap,
@@ -145,12 +155,17 @@ export const HUD: React.FC<HUDProps> = ({
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
   const activeStationId = useGameStore((s) => s.activeStationId);
   const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
+  const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
+  const activeObeliskId = useGameStore((s) => s.activeObeliskId);
+  const activeBossHud = useGameStore((s) => s.activeBossHud);
   const mpRole = useGameStore((s) => s.mpRole);
   const mpRoomCode = useGameStore((s) => s.mpRoomCode);
   const mpMembers = useGameStore((s) => s.mpMembers);
   const mpHostDisconnected = useGameStore((s) => s.mpHostDisconnected);
   const interactableDino = useGameStore((s) => s.interactableDino);
   const interactablePoop = useGameStore((s) => s.interactablePoop);
+  const interactableSupplyDrop = useGameStore((s) => s.interactableSupplyDrop);
+  const interactableObelisk = useGameStore((s) => s.interactableObelisk);
   const interactableBoat = useGameStore((s) => s.interactableBoat);
   const interactableBuilding = useGameStore((s) => s.interactableBuilding);
   const interactableTrap = useGameStore((s) => s.interactableTrap);
@@ -198,7 +213,9 @@ export const HUD: React.FC<HUDProps> = ({
     isLobbyOpen ||
     Boolean(activeDinoModalId) ||
     Boolean(activeStationId) ||
-    Boolean(activeBoatModalId);
+    Boolean(activeBoatModalId) ||
+    Boolean(activeSupplyDropId) ||
+    Boolean(activeObeliskId);
   const hasCustomMult =
     multipliers.harvestRate !== 1 ||
     multipliers.tamingSpeed !== 1 ||
@@ -821,9 +838,92 @@ export const HUD: React.FC<HUDProps> = ({
             </div>
           )}
 
-          {/* Gợi ý khóa chuột PC: tự ẩn sau 10s hoặc khi đã khóa chuột */}
-          <div className="flex-1 flex justify-center pt-0.5">
-            {!isMobileMode && !isPointerLocked && lockHintVisible && !targetDino && (
+          {/* Gợi ý khóa chuột PC hoặc Thanh Máu Boss Cuối Game (Obelisk Boss Arena) */}
+          <div className="flex-1 flex flex-col items-center gap-1.5 pt-0.5 min-w-0">
+            {activeBossHud && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-md rounded-2xl border-2 border-rose-400/75 bg-slate-950/88 px-3.5 py-2 shadow-2xl shadow-rose-950/70 backdrop-blur-md space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Swords className="w-4 h-4 text-rose-400 shrink-0 animate-pulse" />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-black text-white truncate">
+                        {activeBossHud.name}{' '}
+                        <span className="text-[11px] font-bold text-rose-300">
+                          • {activeBossHud.title}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-amber-200 font-semibold truncate">
+                        {activeBossHud.phaseLabel} • Đồng minh: {activeBossHud.alliedDinosAlive}/
+                        {activeBossHud.alliedDinosTotal} thú
+                        {activeBossHud.minionCount > 0
+                          ? ` • Nhện con: ${activeBossHud.minionCount}`
+                          : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[11px] font-mono font-extrabold text-amber-200 tabular-nums">
+                      {Math.floor(activeBossHud.timeRemainingSec / 60)}:
+                      {String(activeBossHud.timeRemainingSec % 60).padStart(2, '0')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRetreatBoss}
+                      title="Rút lui khỏi trận Boss"
+                      className="min-h-[30px] rounded-lg border border-white/20 bg-white/10 hover:bg-rose-500/30 px-2 py-0.5 text-[10px] font-bold text-slate-200 active:scale-95 transition cursor-pointer"
+                    >
+                      Rút lui
+                    </button>
+                  </div>
+                </div>
+
+                {/* Thanh máu Boss */}
+                <div className="space-y-0.5">
+                  <div className="h-3 w-full overflow-hidden rounded-full bg-slate-800/90 border border-rose-400/40">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-rose-600 via-orange-500 to-amber-400 transition-all duration-150"
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, (activeBossHud.hp / Math.max(1, activeBossHud.maxHp)) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-bold tabular-nums">
+                    <span className="text-rose-200">
+                      HP: {activeBossHud.hp.toLocaleString('vi-VN')} /{' '}
+                      {activeBossHud.maxHp.toLocaleString('vi-VN')}
+                    </span>
+                    <span className="text-amber-300">
+                      {Math.ceil((activeBossHud.hp / Math.max(1, activeBossHud.maxHp)) * 100)}%
+                    </span>
+                  </div>
+                </div>
+
+                {(activeBossHud.abilityWarning || activeBossHud.playerWebSlowSec > 0) && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
+                    {activeBossHud.abilityWarning && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-200 animate-pulse">
+                        <ShieldAlert className="w-3 h-3 text-amber-300 shrink-0" />
+                        {activeBossHud.abilityWarning}
+                      </span>
+                    )}
+                    {activeBossHud.playerWebSlowSec > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-400/70 bg-fuchsia-600/30 px-2.5 py-0.5 text-[10px] font-extrabold text-fuchsia-100">
+                        🕸️ Dính tơ nhện (-50% tốc độ • {Math.ceil(activeBossHud.playerWebSlowSec)}s)
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!activeBossHud && !isMobileMode && !isPointerLocked && lockHintVisible && !targetDino && (
               <button
                 type="button"
                 onClick={onRequestLock}
@@ -1107,6 +1207,85 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
+      {/* Gợi ý Mở Hòm Tiếp Tế (Supply Drop Beacon) */}
+      {!isDead &&
+        !anyModalOpen &&
+        !riddenDino &&
+        !mountedBoatSnapshot &&
+        !interactableDino &&
+        !interactablePoop &&
+        interactableSupplyDrop && (
+          <div
+            style={{
+              bottom: isMobileMode
+                ? 'calc(146px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30"
+          >
+            <button
+              type="button"
+              onClick={onOpenSupplyDrop}
+              className="flex min-h-[46px] items-center gap-2 rounded-2xl border-2 px-4 py-2 text-xs sm:text-sm font-extrabold shadow-xl backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap bg-slate-950/88 text-white hover:bg-slate-900/95"
+              style={{ borderColor: interactableSupplyDrop.colorHex }}
+            >
+              <Package
+                className="w-4 h-4 shrink-0"
+                style={{ color: interactableSupplyDrop.colorHex }}
+              />
+              <span>
+                {!interactableSupplyDrop.landed
+                  ? `⏳ ${interactableSupplyDrop.tierName} đang hạ cánh...`
+                  : level < interactableSupplyDrop.requiredLevel
+                  ? `🔒 ${interactableSupplyDrop.tierName} (Yêu cầu Cấp ${interactableSupplyDrop.requiredLevel})`
+                  : isMobileMode
+                  ? `Mở ${interactableSupplyDrop.tierName} (${interactableSupplyDrop.itemCount} món)`
+                  : `[E] Mở ${interactableSupplyDrop.tierName} (${interactableSupplyDrop.itemCount} món • Lv ${interactableSupplyDrop.requiredLevel}+)`}
+              </span>
+            </button>
+          </div>
+        )}
+
+      {/* Gợi ý Tương tác Tháp Obelisk (Triệu hồi Boss cuối game) */}
+      {!isDead &&
+        !anyModalOpen &&
+        !riddenDino &&
+        !mountedBoatSnapshot &&
+        !interactableDino &&
+        !interactablePoop &&
+        !interactableSupplyDrop &&
+        interactableObelisk && (
+          <div
+            style={{
+              bottom: isMobileMode
+                ? 'calc(146px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30"
+          >
+            <button
+              type="button"
+              onClick={onOpenObelisk}
+              className="flex min-h-[46px] items-center gap-2 rounded-2xl border-2 px-4 py-2 text-xs sm:text-sm font-extrabold shadow-xl backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap bg-slate-950/90 text-white hover:bg-slate-900/95"
+              style={{ borderColor: interactableObelisk.colorHex }}
+            >
+              <Triangle
+                className="w-4 h-4 shrink-0"
+                style={{ color: interactableObelisk.colorHex }}
+              />
+              <span>
+                {isMobileMode
+                  ? `Mở ${interactableObelisk.name} • ${interactableObelisk.nearbyTamedCount} thú sẵn sàng`
+                  : `[E] Mở Bệ ${interactableObelisk.name} • Triệu hồi Boss (${interactableObelisk.nearbyTamedCount}/10 thú sẵn sàng)`}
+              </span>
+            </button>
+          </div>
+        )}
+
       {/* Menu tương tác nhanh 3 nút cho Thuyền (Bè Gỗ / Thuyền Máy) trong tầm 5.5m */}
       {!isDead &&
         !anyModalOpen &&
@@ -1114,6 +1293,8 @@ export const HUD: React.FC<HUDProps> = ({
         !mountedBoatSnapshot &&
         !interactableDino &&
         !interactablePoop &&
+        !interactableSupplyDrop &&
+        !interactableObelisk &&
         interactableBoat && (
           <div
             style={{
@@ -1179,6 +1360,8 @@ export const HUD: React.FC<HUDProps> = ({
         !mountedBoatSnapshot &&
         !interactableDino &&
         !interactablePoop &&
+        !interactableSupplyDrop &&
+        !interactableObelisk &&
         !interactableBoat &&
         interactableBuilding && (
           <div
@@ -1276,6 +1459,8 @@ export const HUD: React.FC<HUDProps> = ({
         !mountedBoatSnapshot &&
         !interactableDino &&
         !interactablePoop &&
+        !interactableSupplyDrop &&
+        !interactableObelisk &&
         !interactableBoat &&
         !interactableBuilding &&
         interactableTrap && (
@@ -1333,6 +1518,8 @@ export const HUD: React.FC<HUDProps> = ({
         !mountedBoatSnapshot &&
         !interactableDino &&
         !interactablePoop &&
+        !interactableSupplyDrop &&
+        !interactableObelisk &&
         !interactableBoat &&
         !interactableBuilding &&
         !interactableTrap &&

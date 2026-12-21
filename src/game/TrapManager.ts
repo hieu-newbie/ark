@@ -78,6 +78,10 @@ function getStructureSpecs(kind: TrapItemKey): {
     case 'storage_box':
     case 'mortar_pestle':
       return { placeDist: 3.6, radius: 0.85, blocksMovement: true, isHeatSource: false };
+    case 'broodmother_trophy':
+    case 'megapithecus_trophy':
+    case 'dragon_trophy':
+      return { placeDist: 3.6, radius: 0.72, blocksMovement: true, isHeatSource: false };
   }
 }
 

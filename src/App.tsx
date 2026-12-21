@@ -7,15 +7,17 @@ import { HUD } from './components/HUD';
 import { InventoryModal } from './components/InventoryModal';
 import { LobbyModal } from './components/LobbyModal';
 import { MobileControls } from './components/MobileControls';
+import { ObeliskModal } from './components/ObeliskModal';
 import { SettingsModal } from './components/SettingsModal';
 import { StartMenu } from './components/StartMenu';
 import { StationModal } from './components/StationModal';
+import { SupplyDropModal } from './components/SupplyDropModal';
 import { TamedDinosModal } from './components/TamedDinosModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { Engine } from './game/Engine';
 import { InputManager } from './game/InputManager';
 import { useGameStore } from './store/gameStore';
-import { TamedBehavior, FollowDistanceMode } from './types/game';
+import { BossId, FollowDistanceMode, TamedBehavior } from './types/game';
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -41,6 +43,8 @@ export const App: React.FC = () => {
   const activeDinoSnapshot = useGameStore((s) => s.activeDinoSnapshot);
   const activeStationSnapshot = useGameStore((s) => s.activeStationSnapshot);
   const activeBoatSnapshot = useGameStore((s) => s.activeBoatSnapshot);
+  const activeSupplyDropSnapshot = useGameStore((s) => s.activeSupplyDropSnapshot);
+  const activeObeliskSnapshot = useGameStore((s) => s.activeObeliskSnapshot);
   const startGame = useGameStore((s) => s.startGame);
   const returnToMenu = useGameStore((s) => s.returnToMenu);
   const setInventoryOpen = useGameStore((s) => s.setInventoryOpen);
@@ -52,6 +56,8 @@ export const App: React.FC = () => {
   const closeDinoModal = useGameStore((s) => s.closeDinoModal);
   const closeStationModal = useGameStore((s) => s.closeStationModal);
   const closeBoatModal = useGameStore((s) => s.closeBoatModal);
+  const closeSupplyDropModal = useGameStore((s) => s.closeSupplyDropModal);
+  const closeObeliskModal = useGameStore((s) => s.closeObeliskModal);
 
   useEffect(() => {
     const onResize = () => setHasTouch(detectTouchDevice());
@@ -252,6 +258,36 @@ export const App: React.FC = () => {
 
   const handleTakeAllFromBoat = (boatId: string) => {
     engineRef.current?.boats.takeAllFromBoat(boatId);
+  };
+
+  const handleOpenSupplyDrop = () => {
+    engineRef.current?.openNearestSupplyDropModal();
+  };
+
+  const handleTakeSupplyDropItem = (dropId: string, itemUid: string) => {
+    engineRef.current?.takeSupplyDropItem(dropId, itemUid);
+  };
+
+  const handleTakeAllSupplyDropItems = (dropId: string) => {
+    engineRef.current?.takeAllSupplyDropItems(dropId);
+  };
+
+  const handleOpenObelisk = () => {
+    engineRef.current?.openNearestObeliskModal();
+  };
+
+  const handleSummonBoss = (
+    obeliskId: string,
+    bossId: BossId
+  ): { ok: true } | { ok: false; error: string } => {
+    if (!engineRef.current) {
+      return { ok: false, error: 'Động cơ game chưa sẵn sàng.' };
+    }
+    return engineRef.current.summonBossAtObelisk(obeliskId, bossId);
+  };
+
+  const handleRetreatBoss = () => {
+    engineRef.current?.retreatBossFight();
   };
 
   const handleToggleStationFire = (buildingId: string) => {
@@ -463,6 +499,9 @@ export const App: React.FC = () => {
             onDriveBoat={handleDriveBoat}
             onOpenBoatModal={handleOpenBoatModal}
             onRecoverBoat={handleRecoverBoat}
+            onOpenSupplyDrop={handleOpenSupplyDrop}
+            onOpenObelisk={handleOpenObelisk}
+            onRetreatBoss={handleRetreatBoss}
             onCookCampfire={handleCookCampfire}
             onCollectPoop={handleCollectPoop}
             onDismantleTrap={handleDismantleTrap}
@@ -490,6 +529,8 @@ export const App: React.FC = () => {
               onOpenBoatModal={handleOpenBoatModal}
               onExitBoat={handleExitBoat}
               onToggleBoatHeadlight={handleToggleBoatHeadlight}
+              onOpenSupplyDrop={handleOpenSupplyDrop}
+              onOpenObelisk={handleOpenObelisk}
               onCookCampfire={handleCookCampfire}
               onCollectPoop={handleCollectPoop}
               onDismantleTrap={handleDismantleTrap}
@@ -539,6 +580,21 @@ export const App: React.FC = () => {
               onTransferToBoat={handleTransferToBoat}
               onTransferFromBoat={handleTransferFromBoat}
               onTakeAllFromBoat={handleTakeAllFromBoat}
+            />
+          )}
+          {activeSupplyDropSnapshot && (
+            <SupplyDropModal
+              drop={activeSupplyDropSnapshot}
+              onClose={closeSupplyDropModal}
+              onTakeItem={handleTakeSupplyDropItem}
+              onTakeAll={handleTakeAllSupplyDropItems}
+            />
+          )}
+          {activeObeliskSnapshot && (
+            <ObeliskModal
+              obelisk={activeObeliskSnapshot}
+              onClose={closeObeliskModal}
+              onSummonBoss={handleSummonBoss}
             />
           )}
           {activeStationSnapshot && (

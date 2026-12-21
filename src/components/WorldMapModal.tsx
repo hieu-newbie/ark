@@ -130,6 +130,8 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
   const tamedMarkers = useGameStore((s) => s.tamedDinoMarkers);
   const bedMarkers = useGameStore((s) => s.bedMarkers);
   const boatMarkers = useGameStore((s) => s.boatMarkers);
+  const supplyDropMarkers = useGameStore((s) => s.supplyDropMarkers);
+  const obeliskMarkers = useGameStore((s) => s.obeliskMarkers);
   const remotePlayers = useGameStore((s) => s.remotePlayerMarkers);
   const currentBiome = useGameStore((s) => s.currentBiome);
   const worldSeed = useGameStore((s) => s.worldSeed);
@@ -258,6 +260,55 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
         ctx.restore();
       }
 
+      // 3 Tháp Obelisk Boss (Xanh lá / Xanh dương / Đỏ — luôn ghim hướng ở viền Minimap nếu ở xa)
+      for (const ob of obeliskMarkers) {
+        const dx = (ob.x - playerPos.x) * scale;
+        const dz = (ob.z - playerPos.z) * scale;
+        const distPx = Math.hypot(dx, dz);
+        let px = half + dx;
+        let py = half + dz;
+        if (distPx > half - 7) {
+          px = half + (dx / distPx) * (half - 7.5);
+          py = half + (dz / distPx) * (half - 7.5);
+        }
+        ctx.beginPath();
+        ctx.moveTo(px, py - 5.5);
+        ctx.lineTo(px + 5, py + 4);
+        ctx.lineTo(px - 5, py + 4);
+        ctx.closePath();
+        ctx.fillStyle = ob.colorHex;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+
+      // Cột sáng Tiếp tế (Supply Drops) có vòng xung sáng nhấp nháy
+      for (const drop of supplyDropMarkers) {
+        const dx = (drop.x - playerPos.x) * scale;
+        const dz = (drop.z - playerPos.z) * scale;
+        const distPx = Math.hypot(dx, dz);
+        let px = half + dx;
+        let py = half + dz;
+        if (distPx > half - 6) {
+          px = half + (dx / distPx) * (half - 6.5);
+          py = half + (dz / distPx) * (half - 6.5);
+        }
+        ctx.beginPath();
+        ctx.arc(px, py, 3.8 + pulsePhase * 5.5, 0, Math.PI * 2);
+        ctx.strokeStyle = drop.colorHex;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = drop.colorHex;
+        ctx.fill();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#0f172a';
+        ctx.stroke();
+      }
+
       // Đồng đội Co-op: chấm xanh dương nổi bật (ghim viền nếu đồng đội ở quần đảo xa)
       for (const mate of remotePlayers) {
         const dx = (mate.x - playerPos.x) * scale;
@@ -321,7 +372,16 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
         pendingDrawTimerRef.current = null;
       }
     };
-  }, [playerPos, tamedMarkers, bedMarkers, boatMarkers, remotePlayers, worldSeed]);
+  }, [
+    playerPos,
+    tamedMarkers,
+    bedMarkers,
+    boatMarkers,
+    supplyDropMarkers,
+    obeliskMarkers,
+    remotePlayers,
+    worldSeed,
+  ]);
 
   return (
     <button
@@ -363,6 +423,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
   const tamedMarkers = useGameStore((s) => s.tamedDinoMarkers);
   const bedMarkers = useGameStore((s) => s.bedMarkers);
   const boatMarkers = useGameStore((s) => s.boatMarkers);
+  const supplyDropMarkers = useGameStore((s) => s.supplyDropMarkers);
+  const obeliskMarkers = useGameStore((s) => s.obeliskMarkers);
   const remotePlayers = useGameStore((s) => s.remotePlayerMarkers);
   const currentBiome = useGameStore((s) => s.currentBiome);
   const temperatureC = useGameStore((s) => s.temperatureC);
@@ -704,6 +766,65 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
       ctx.fillText(`⛵ ${boat.name}`, bx, by - 14);
     }
 
+    // 4c. 3 Tháp Obelisk Boss Khổng Lồ (luôn hiện rõ & ghim cạnh nếu ở đảo ngoài khung)
+    ctx.font = '800 11px Inter, system-ui, sans-serif';
+    for (const ob of obeliskMarkers) {
+      const rawX = toPxX(ob.x);
+      const rawY = toPxY(ob.z);
+      const pt = clampEdge(rawX, rawY, 20);
+
+      // Vòng hào quang Obelisk
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 11 + mapPulse * 5, 0, Math.PI * 2);
+      ctx.strokeStyle = ob.colorHex;
+      ctx.globalAlpha = 0.55 * (1 - mapPulse * 0.5);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Biểu tượng tháp tam giác lớn
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y - 10);
+      ctx.lineTo(pt.x + 8.5, pt.y + 7);
+      ctx.lineTo(pt.x - 8.5, pt.y + 7);
+      ctx.closePath();
+      ctx.fillStyle = ob.colorHex;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(pt.clamped ? `↗ ${ob.name}` : ob.name, pt.x, pt.y - 16);
+    }
+
+    // 4d. Cột sáng Tiếp tế (Supply Drops)
+    ctx.font = '700 10px Inter, system-ui, sans-serif';
+    for (const drop of supplyDropMarkers) {
+      const rawX = toPxX(drop.x);
+      const rawY = toPxY(drop.z);
+      if (rawX < -24 || rawX > size + 24 || rawY < -24 || rawY > size + 24) continue;
+
+      ctx.beginPath();
+      ctx.arc(rawX, rawY, 6 + mapPulse * 11, 0, Math.PI * 2);
+      ctx.strokeStyle = drop.colorHex;
+      ctx.globalAlpha = 1 - mapPulse * 0.7;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.beginPath();
+      ctx.arc(rawX, rawY, 5, 0, Math.PI * 2);
+      ctx.fillStyle = drop.colorHex;
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#0f172a';
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(`📦 Lv${drop.requiredLevel}`, rawX, rawY - 12);
+    }
+
     // 5. Đồng đội Co-op (ghim ở cạnh nếu ở quần đảo ngoài khung)
     ctx.font = '700 11px Inter, system-ui, sans-serif';
     for (const mate of remotePlayers) {
@@ -786,6 +907,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
     tamedMarkers,
     bedMarkers,
     boatMarkers,
+    supplyDropMarkers,
+    obeliskMarkers,
     remotePlayers,
     worldSeed,
   ]);
@@ -926,6 +1049,14 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
                 Thuyền ({boatMarkers.length})
               </span>
               <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-0 w-0 border-l-[6px] border-r-[6px] border-b-[11px] border-l-transparent border-r-transparent border-b-rose-400" />
+                Obelisk ({obeliskMarkers.length})
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-3 w-3 rounded-full bg-amber-300 ring-2 ring-amber-400/50" />
+                Tiếp tế ({supplyDropMarkers.length})
+              </span>
+              <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-3 w-3 rounded-full bg-blue-500 border border-white" />
                 Đồng đội ({remotePlayers.length})
               </span>
@@ -977,6 +1108,58 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
                 </div>
               );
             })}
+
+            {obeliskMarkers.length > 0 && (
+              <div className="rounded-2xl border border-rose-400/35 bg-rose-950/25 p-2.5">
+                <div className="text-xs font-extrabold text-rose-200 mb-1.5">
+                  🔺 3 Tháp Obelisk Boss (Bấm để soi tọa độ)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {obeliskMarkers.map((ob) => (
+                    <button
+                      type="button"
+                      key={ob.id}
+                      onClick={() => handleJumpTo(ob.x, ob.z)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/75 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/15 cursor-pointer"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: ob.colorHex }}
+                      />
+                      <span>
+                        {ob.name} ({Math.round(ob.x)}, {Math.round(ob.z)})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {supplyDropMarkers.length > 0 && (
+              <div className="rounded-2xl border border-amber-400/35 bg-amber-950/25 p-2.5">
+                <div className="text-xs font-extrabold text-amber-200 mb-1.5">
+                  📦 Cột sáng Tiếp tế đang rơi ({supplyDropMarkers.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {supplyDropMarkers.map((drop) => (
+                    <button
+                      type="button"
+                      key={drop.id}
+                      onClick={() => handleJumpTo(drop.x, drop.z)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/75 px-2.5 py-1 text-[11px] font-bold text-amber-100 hover:bg-white/15 cursor-pointer"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: drop.colorHex }}
+                      />
+                      <span>
+                        {drop.tierName} • Lv{drop.requiredLevel} ({Math.round(drop.x)}, {Math.round(drop.z)})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {remotePlayers.length > 0 && (
               <div className="rounded-2xl border border-blue-400/40 bg-blue-950/35 p-2.5">
