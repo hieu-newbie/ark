@@ -649,12 +649,18 @@ export class PlayerController {
     if (this.input.consumeWhistle()) {
       this.dinos.whistleCycleBehavior(this.position, aimedDino ? aimedDino.id : null);
     }
-    const interactDino = this.dinos.findInteractableDino(this.position, aimedDino, 5.4);
+    const interactDino = this.dinos.findInteractableDino(
+      this.position,
+      this.camera.position,
+      this.camLookDir
+    );
     const nearestPoop = this.dinos.findNearestPoop(this.position, 3.5);
     const nearestBuilding = this.buildings.findNearestBuilding(this.position, 4.8);
     const nearestTrap = this.traps.findNearestTrap(this.position, 4.6);
 
-    if (this.elapsed - this.lastDinoHudSync >= 0.08) {
+    const prevInteractId = store.interactableDino?.id ?? null;
+    const nextInteractId = interactDino?.id ?? null;
+    if (prevInteractId !== nextInteractId || this.elapsed - this.lastDinoHudSync >= 0.08) {
       this.lastDinoHudSync = this.elapsed;
       store.setTargetDino(
         aimedDino ? this.dinos.toSnapshot(aimedDino, this.position) : null
@@ -698,23 +704,18 @@ export class PlayerController {
       store.setDismantleProgress(0);
     }
 
-    // Phím E / nút Tương tác: Cryopod -> thú -> Phân -> Công trình (Mở Cửa/Trạm chức năng) -> Bẫy -> Uống nước
+    // Phím E / nút Tương tác: Cryopod -> Mở bảng DinoModal cho thú -> Phân -> Công trình -> Bẫy -> Uống nước
     if (this.input.consumeDrink()) {
       if (this.equippedToolId === 'cryopod' && interactDino && interactDino.tamed) {
         this.dinos.captureDinoInCryopod(interactDino.id);
       } else if (interactDino) {
-        const cfg = DINO_SPECIES[interactDino.species];
-        if (!interactDino.tamed && !interactDino.isUnclaimed && cfg.tameType === 'passive') {
-          this.dinos.feedPassiveDino(interactDino.id);
-        } else {
-          this.input.exitPointerLock();
-          this.input.reset();
-          store.openDinoModal(
-            interactDino.id,
-            this.dinos.toSnapshot(interactDino, this.position)
-          );
-          return;
-        }
+        this.input.exitPointerLock();
+        this.input.reset();
+        store.openDinoModal(
+          interactDino.id,
+          this.dinos.toSnapshot(interactDino, this.position)
+        );
+        return;
       } else if (nearestPoop) {
         this.dinos.collectPoop(nearestPoop.id);
         store.setInteractablePoop(null);

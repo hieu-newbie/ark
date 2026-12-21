@@ -26,6 +26,7 @@ interface DinoModalProps {
   dino: DinoSnapshot;
   onClose: () => void;
   onFeedTame: (dinoId: string) => void;
+  onFeedPassive: (dinoId: string) => void;
   onForceNarco: (dinoId: string) => void;
   onForceNarcotic: (dinoId: string) => void;
   onFeedHeal: (dinoId: string) => void;
@@ -47,6 +48,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
   dino,
   onClose,
   onFeedTame,
+  onFeedPassive,
   onForceNarco,
   onForceNarcotic,
   onFeedHeal,
@@ -100,11 +102,13 @@ export const DinoModal: React.FC<DinoModalProps> = ({
 
   const isUnconscious = dino.aiState === 'unconscious' && !dino.tamed && !dino.isUnclaimed;
   const isUnclaimed = dino.isUnclaimed && !dino.tamed;
+  const isWildPassive =
+    !dino.tamed && !isUnclaimed && !isUnconscious && dino.tameType === 'passive';
   const reductionEntries = Object.entries(cfg.weightReductions) as Array<[ItemId, number]>;
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-2.5 sm:p-4 select-none"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-2.5 sm:p-4 select-none"
       onClick={onClose}
     >
       <div
@@ -119,6 +123,8 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                 <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
               ) : isUnclaimed ? (
                 <Shield className="w-5 h-5 text-amber-400 shrink-0" />
+              ) : isWildPassive ? (
+                <Cat className="w-5 h-5 text-amber-300 shrink-0" />
               ) : (
                 <Moon className="w-5 h-5 text-fuchsia-400 shrink-0" />
               )}
@@ -126,7 +132,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                 className={`text-base sm:text-lg font-extrabold truncate ${
                   dino.tamed
                     ? 'text-emerald-300'
-                    : isUnclaimed
+                    : isUnclaimed || isWildPassive
                     ? 'text-amber-300'
                     : 'text-fuchsia-200'
                 }`}
@@ -140,7 +146,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                   dino.tamed
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                    : isUnclaimed
+                    : isUnclaimed || isWildPassive
                     ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
                     : 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/40'
                 }`}
@@ -149,6 +155,8 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                   ? 'Đã thuần hóa'
                   : isUnclaimed
                   ? 'Vô chủ • Nhận nuôi / Thả tự do'
+                  : isWildPassive
+                  ? 'Thuần thụ động • Cho ăn trực tiếp'
                   : 'Đang bất tỉnh'}
               </span>
             </div>
@@ -291,6 +299,57 @@ export const DinoModal: React.FC<DinoModalProps> = ({
               </>
             )}
           </div>
+
+          {/* BẢNG THUẦN THỤ ĐỘNG (Cat, Moschops, Phiomia, Ovis, Otter, Bulbdog...) */}
+          {isWildPassive && (
+            <div className="space-y-3 rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4">
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="flex items-center gap-1.5 font-semibold text-emerald-300">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Tiến độ thuần hóa thụ động
+                  </span>
+                  <span className="font-bold tabular-nums text-emerald-200">
+                    {dino.tamingProgress}%
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-lime-300 transition-all duration-200"
+                    style={{ width: `${Math.min(100, dino.tamingProgress)}%` }}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={acceptedFoodOwned <= 0}
+                onClick={() => onFeedPassive(dino.id)}
+                className={`flex min-h-[50px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-left transition ${
+                  acceptedFoodOwned > 0
+                    ? 'border-emerald-400/70 bg-emerald-500/25 hover:bg-emerald-500/35 text-white cursor-pointer active:scale-95'
+                    : 'border-white/10 bg-white/5 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ItemIcon itemId={dino.favoriteFood} className="w-5 h-5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold">
+                      Đút ăn {acceptedFoodNames} (+{cfg.tamingPerFeed}%)
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      {acceptedFoodOwned > 0
+                        ? 'Không cần đánh ngất — đút thức ăn yêu thích để thuần hóa ngay'
+                        : `Cần có ${acceptedFoodNames} trong túi đồ để đút ăn`}
+                    </div>
+                  </div>
+                </div>
+                <span className="rounded-lg bg-slate-950/70 px-2.5 py-1 text-xs font-bold tabular-nums shrink-0">
+                  Có: {acceptedFoodOwned}
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* BẢNG THUẦN HÓA (Bất tỉnh) */}
           {isUnconscious && (

@@ -733,9 +733,12 @@ export class Engine {
   public mountDino(dinoId: string): boolean {
     const dino = this.dinos.startRiding(dinoId);
     if (!dino) return false;
+    this.input.reset();
     const snap = this.dinos.toSnapshot(dino, this.player.position);
-    useGameStore.getState().setRidingDino(dino.id, snap);
-    useGameStore.getState().pushNotice(`Đang cưỡi ${dino.name} (Cấp ${dino.level}) • Bấm [E] để xuống`);
+    const store = useGameStore.getState();
+    store.closeDinoModal();
+    store.setRidingDino(dino.id, snap);
+    store.pushNotice(`Đang cưỡi ${dino.displayName} (Cấp ${dino.level}) • Bấm [E] để xuống`);
     return true;
   }
 
@@ -745,12 +748,21 @@ export class Engine {
 
   public openInteractableDinoModal(): void {
     const store = useGameStore.getState();
-    const target = store.interactableDino;
-    if (!target) return;
-    if (!target.tamed && !target.isUnclaimed && target.tameType === 'passive') {
-      this.dinos.feedPassiveDino(target.id);
-      return;
+    let target = store.interactableDino;
+    if (!target) {
+      const lookDir = new THREE.Vector3();
+      this.camera.getWorldDirection(lookDir);
+      const found = this.dinos.findInteractableDino(
+        this.player.position,
+        this.camera.position,
+        lookDir
+      );
+      if (found) {
+        target = this.dinos.toSnapshot(found, this.player.position);
+        store.setInteractableDino(target);
+      }
     }
+    if (!target) return;
     this.input.exitPointerLock();
     this.input.reset();
     store.openDinoModal(target.id, target);

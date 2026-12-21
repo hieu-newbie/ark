@@ -204,6 +204,23 @@ export class DinoManager {
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpSeat = new THREE.Vector3();
+  private readonly raycaster = new THREE.Raycaster();
+
+  private tagDinoMeshes(
+    root: THREE.Object3D,
+    dinoId: string,
+    blobShadow?: THREE.Object3D
+  ): void {
+    root.userData.dinoId = dinoId;
+    root.traverse((obj) => {
+      if (blobShadow && obj === blobShadow) {
+        obj.userData.ignoreDinoRaycast = true;
+        delete obj.userData.dinoId;
+        return;
+      }
+      obj.userData.dinoId = dinoId;
+    });
+  }
 
   constructor(world: World, quality: GraphicsQuality) {
     this.world = world;
@@ -435,6 +452,7 @@ export class DinoManager {
     rig.group.rotation.y = yaw;
 
     this.applyShadowsToObject(rig.group, this.quality === 'high', rig.blobShadow);
+    this.tagDinoMeshes(rig.group, id, rig.blobShadow);
     this.group.add(rig.group);
 
     const startsFlying = cfg.habitat === 'air' && y > this.world.getTerrainHeight(x, z) + 1.5;
@@ -734,6 +752,7 @@ export class DinoManager {
     dino.colliderRadius = newRig.colliderRadius;
     dino.isGlb = true;
 
+    this.tagDinoMeshes(newRig.group, dino.id, newRig.blobShadow);
     this.initGlbMixer(dino, newRig);
   }
 
@@ -864,11 +883,72 @@ export class DinoManager {
     return out.copy(dino.position).add(this.tmpSeat);
   }
 
+  /**
+   * Raycast chính xác lên toàn bộ mesh con của khủng long (hỗ trợ cả Procedural & .glb),
+   * duyệt ngược chuỗi parent `while (obj) { if (obj.userData?.dinoId) break; obj = obj.parent; }`.
+   */
+  public raycastDino(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    maxDist: number,
+    filter?: (d: DinoEntity) => boolean
+  ): { dino: DinoEntity; point: THREE.Vector3; distance: number } | null {
+    const candidates: THREE.Object3D[] = [];
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (d.aiState === 'shoulder' || !d.group.visible) continue;
+      if (filter && !filter(d)) continue;
+      const alphaScale = d.variant === 'alpha' ? 1.25 : 1;
+      const broadMax = maxDist + d.colliderRadius * alphaScale * 2.5 + 8;
+      if (d.position.distanceTo(origin) <= broadMax) {
+        candidates.push(d.group);
+      }
+    }
+    if (candidates.length === 0) return null;
+
+    this.raycaster.set(origin, direction);
+    this.raycaster.near = 0.05;
+    this.raycaster.far = maxDist + 16;
+
+    const hits = this.raycaster.intersectObjects(candidates, true);
+    for (let i = 0; i < hits.length; i++) {
+      const hit = hits[i];
+      if (hit.object.userData?.ignoreDinoRaycast) continue;
+
+      let obj: THREE.Object3D | null = hit.object;
+      let hitDinoId: string | undefined;
+      while (obj) {
+        if (obj.userData?.dinoId) {
+          hitDinoId = obj.userData.dinoId as string;
+          break;
+        }
+        obj = obj.parent;
+      }
+      if (!hitDinoId) continue;
+
+      const dino = this.getDinoById(hitDinoId);
+      if (!dino) continue;
+      if (filter && !filter(dino)) continue;
+      if (hit.distance <= maxDist) {
+        return { dino, point: hit.point, distance: hit.distance };
+      }
+    }
+
+    return null;
+  }
+
   public findTargetDino(
     camPos: THREE.Vector3,
     camDir: THREE.Vector3,
     maxDist = 24
   ): DinoEntity | null {
+    // Lớp 1: Raycast trực tiếp trúng bất kỳ mesh con nào của khủng long dưới tâm ngắm
+    const rayHit = this.raycastDino(camPos, camDir, maxDist);
+    if (rayHit) {
+      return rayHit.dino;
+    }
+
+    // Lớp 2: Dự phòng theo góc nhìn (hỗ trợ thú nhỏ / bay nhanh khi tâm ngắm lướt sát mép)
     let best: DinoEntity | null = null;
     let bestScore = Infinity;
 
@@ -918,50 +998,77 @@ export class DinoManager {
     return best;
   }
 
+  public getInteractRange(d: DinoEntity): number {
+    const alphaScale = d.variant === 'alpha' ? 1.25 : 1;
+    return Math.max(5.5, d.colliderRadius * alphaScale + 3.5);
+  }
+
+  /**
+   * Tìm khủng long hợp lệ để tương tác (mở DinoModal / cho ăn / cưỡi / nhận nuôi) với 2 lớp ưu tiên:
+   * 1. Raycast tâm ngắm trúng bất kỳ mesh con nào của khủng long trong tầm `interactRange + 2`.
+   * 2. Dự phòng: chọn khủng long gần người chơi nhất trong `interactRange`
+   *    (ưu tiên thú đã thuần / đang bất tỉnh / vô chủ trước thú hoang thuần thụ động).
+   */
   public findInteractableDino(
     playerPos: THREE.Vector3,
-    preferredTarget: DinoEntity | null,
-    maxDist = 5.4
+    camPos: THREE.Vector3,
+    camDir: THREE.Vector3
   ): DinoEntity | null {
     const isInteractable = (d: DinoEntity): boolean => {
-      if (d.aiState === 'dead' || d.aiState === 'ridden' || d.aiState === 'shoulder') {
+      if (
+        d.aiState === 'dead' ||
+        d.aiState === 'ridden' ||
+        d.aiState === 'shoulder' ||
+        d.aiState === 'carried'
+      ) {
         return false;
       }
       const cfg = DINO_SPECIES[d.species];
       if (d.tamed || d.isUnclaimed) return true;
       if (d.aiState === 'unconscious' && d.variant !== 'alpha') return true;
-      // Hỗ trợ thuần thụ động (Cat, Moschops, Phiomia, Ovis...) khi còn hoang dã
       if (cfg.tameType === 'passive' && d.variant !== 'alpha') return true;
       return false;
     };
 
-    const getInteractLimit = (d: DinoEntity): number => {
-      const alphaScale = d.variant === 'alpha' ? 1.25 : 1;
-      return maxDist + d.colliderRadius * alphaScale * 1.15;
-    };
-
-    if (
-      preferredTarget &&
-      isInteractable(preferredTarget) &&
-      preferredTarget.position.distanceTo(playerPos) <= getInteractLimit(preferredTarget)
-    ) {
-      return preferredTarget;
-    }
-
-    let closest: DinoEntity | null = null;
-    let closestDist = Infinity;
-
-    for (const dino of this.dinos) {
-      if (!isInteractable(dino)) continue;
-      const allowedDist = getInteractLimit(dino);
-      const dist = dino.position.distanceTo(playerPos);
-      if (dist <= allowedDist && dist < closestDist) {
-        closestDist = dist;
-        closest = dino;
+    // Lớp 1: Raycast tâm ngắm trúng trực tiếp mesh của khủng long trong tầm `interactRange + 2`
+    const camToPlayer = camPos.distanceTo(playerPos);
+    const rayHit = this.raycastDino(camPos, camDir, camToPlayer + 28, isInteractable);
+    if (rayHit) {
+      const limit = this.getInteractRange(rayHit.dino) + 2;
+      const distCenter = rayHit.dino.position.distanceTo(playerPos);
+      const distPoint = rayHit.point.distanceTo(playerPos);
+      if (Math.min(distCenter, distPoint) <= limit) {
+        return rayHit.dino;
       }
     }
 
-    return closest;
+    // Lớp 2: Tự động chọn khủng long gần nhất trong `interactRange` (ưu tiên đã thuần / bất tỉnh / vô chủ)
+    let best: DinoEntity | null = null;
+    let bestTier = Infinity;
+    let bestDist = Infinity;
+
+    for (const dino of this.dinos) {
+      if (!isInteractable(dino)) continue;
+      const allowedDist = this.getInteractRange(dino);
+      const dist3D = dino.position.distanceTo(playerPos);
+      const distHoriz = Math.hypot(
+        dino.position.x - playerPos.x,
+        dino.position.z - playerPos.z
+      );
+      const dy = Math.abs(dino.position.y - playerPos.y);
+      const effectiveDist = Math.min(dist3D, distHoriz + Math.max(0, dy - 2.4));
+      if (effectiveDist > allowedDist) continue;
+
+      const tier =
+        dino.tamed || dino.aiState === 'unconscious' || dino.isUnclaimed ? 0 : 1;
+      if (tier < bestTier || (tier === bestTier && effectiveDist < bestDist)) {
+        bestTier = tier;
+        bestDist = effectiveDist;
+        best = dino;
+      }
+    }
+
+    return best;
   }
 
   public findProjectileHit(point: THREE.Vector3): DinoEntity | null {
@@ -1359,8 +1466,9 @@ export class DinoManager {
 
     const foodToUse = cfg.acceptedFoods.find((f) => store.consumeItemById(f, 1));
     if (!foodToUse) {
+      const names = cfg.acceptedFoods.map((f) => ITEMS[f].name).join(' hoặc ');
       store.pushNotice(
-        `Cần có Thịt cá hoặc Thịt sống trong túi để đút cho ${dino.displayName}!`,
+        `Cần có ${names} trong túi để đút cho ${dino.displayName}!`,
         'warning'
       );
       return false;
@@ -2125,12 +2233,25 @@ export class DinoManager {
 
   public startRiding(dinoId: string): DinoEntity | null {
     const dino = this.getDinoById(dinoId);
-    if (!dino || !dino.tamed) return null;
+    const store = useGameStore.getState();
+    if (!dino || !dino.tamed || dino.aiState === 'dead') return null;
     const cfg = DINO_SPECIES[dino.species];
-    if (!cfg.canMount) return null;
-    if (cfg.saddleItemId && !dino.hasSaddle) return null;
+    if (!cfg.canMount) {
+      store.pushNotice(`${dino.displayName} là thú đồng hành — không thể cưỡi được!`, 'warning');
+      return null;
+    }
+    if (cfg.saddleItemId && !dino.hasSaddle) {
+      store.pushNotice(
+        `Cần lắp ${ITEMS[cfg.saddleItemId].name} trước khi cưỡi ${dino.displayName}!`,
+        'warning'
+      );
+      return null;
+    }
     dino.aiState = 'ridden';
     dino.isCurled = false;
+    dino.combatTargetId = null;
+    dino.forageTargetBushId = null;
+    dino.forageGrazeTimer = 0;
     dino.velocityY = 0;
     return dino;
   }
@@ -3972,6 +4093,7 @@ export class DinoManager {
         if (!DINO_SPECIES[st.species]) continue;
         dino = this.spawnDinoAt(st.species, st.x, st.y, st.z, st.level, st.variant);
         dino.id = st.id;
+        this.tagDinoMeshes(dino.group, dino.id, dino.blobShadow);
       }
       dino.name = st.name;
       dino.displayName = st.displayName;
@@ -4177,6 +4299,7 @@ export class DinoManager {
         sd.variant ?? 'normal'
       );
       spawned.id = sd.id;
+      this.tagDinoMeshes(spawned.group, spawned.id, spawned.blobShadow);
       spawned.name = sd.name;
       spawned.displayName = sd.displayName;
       spawned.tamed = true;
@@ -4212,6 +4335,7 @@ export class DinoManager {
         sd.variant ?? 'normal'
       );
       spawned.id = sd.id || spawned.id;
+      this.tagDinoMeshes(spawned.group, spawned.id, spawned.blobShadow);
       spawned.name = sd.name;
       spawned.displayName = sd.displayName;
       spawned.level = sd.level;

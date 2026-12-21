@@ -859,8 +859,8 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Gợi ý tương tác Khủng long (Thu Cryopod / Thuần thụ động / Thuần bất tỉnh / Quản lý thú) */}
       {!isDead && !anyModalOpen && !riddenDino && interactableDino && (
         <div
-          className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 ${
-            isMobileMode ? 'bottom-24' : 'bottom-28'
+          className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 max-w-[78vw] ${
+            isMobileMode ? 'bottom-[152px]' : 'bottom-28'
           }`}
         >
           <button
@@ -870,37 +870,45 @@ export const HUD: React.FC<HUDProps> = ({
                 ? onCaptureCryopod
                 : onOpenDinoModal
             }
-            className={`flex min-h-[44px] items-center gap-2 rounded-full border px-4 py-2 text-xs sm:text-sm font-bold shadow-lg backdrop-blur-md active:scale-95 transition cursor-pointer ${
+            className={`flex min-h-[46px] items-center gap-2 rounded-full border-2 px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-extrabold shadow-xl backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap ${
               holdingEmptyCryopod && interactableDino.tamed
-                ? 'border-cyan-400/80 bg-cyan-950/85 text-cyan-100 hover:bg-cyan-900/90'
+                ? 'border-cyan-400/90 bg-cyan-950/90 text-cyan-100 hover:bg-cyan-900/90'
                 : interactableDino.tamed
-                ? 'border-emerald-400/70 bg-emerald-950/85 text-emerald-100 hover:bg-emerald-900/90'
+                ? 'border-emerald-400/90 bg-emerald-950/90 text-emerald-100 hover:bg-emerald-900/90'
                 : interactableDino.isUnclaimed || interactableDino.tameType === 'passive'
-                ? 'border-amber-400/75 bg-amber-950/85 text-amber-100 hover:bg-amber-900/90'
-                : 'border-fuchsia-400/70 bg-fuchsia-950/85 text-fuchsia-100 hover:bg-fuchsia-900/90'
+                ? 'border-amber-400/90 bg-amber-950/90 text-amber-100 hover:bg-amber-900/90'
+                : 'border-fuchsia-400/90 bg-fuchsia-950/90 text-fuchsia-100 hover:bg-fuchsia-900/90'
             }`}
           >
             {holdingEmptyCryopod && interactableDino.tamed ? (
-              <Snowflake className="w-4 h-4 text-cyan-300" />
+              <Snowflake className="w-4 h-4 text-cyan-300 shrink-0" />
             ) : interactableDino.tamed ? (
-              <ShieldCheck className="w-4 h-4 text-emerald-300" />
+              <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
             ) : interactableDino.isUnclaimed ? (
-              <Shield className="w-4 h-4 text-amber-300" />
+              <Shield className="w-4 h-4 text-amber-300 shrink-0" />
             ) : interactableDino.tameType === 'passive' ? (
-              <Cat className="w-4 h-4 text-amber-300" />
+              <Cat className="w-4 h-4 text-amber-300 shrink-0" />
             ) : (
-              <Moon className="w-4 h-4 text-fuchsia-300" />
+              <Moon className="w-4 h-4 text-fuchsia-300 shrink-0" />
             )}
-            <span>
+            <span className="truncate">
               {holdingEmptyCryopod && interactableDino.tamed
-                ? `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} để Thu ${interactableDino.displayName} vào Cryopod`
+                ? `${isMobileMode ? 'Chạm' : '[E]'} Thu ${interactableDino.displayName} (Cryopod)`
                 : interactableDino.tamed
-                ? `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} để Quản lý ${interactableDino.displayName}`
+                ? isMobileMode
+                  ? `Tương tác: ${interactableDino.displayName}`
+                  : `[E] Tương tác với ${interactableDino.displayName} (Quản lý / Cưỡi)`
                 : interactableDino.isUnclaimed
-                ? `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} để Nhận nuôi / Thả ${interactableDino.displayName} (Vô chủ)`
+                ? isMobileMode
+                  ? `Nhận nuôi / Thả: ${interactableDino.displayName}`
+                  : `[E] Tương tác với ${interactableDino.displayName} (Nhận nuôi / Thả)`
                 : interactableDino.tameType === 'passive'
-                ? `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} Đút ăn thuần hóa ${interactableDino.displayName} (${interactableDino.tamingProgress}%)`
-                : `${isMobileMode ? 'Chạm' : 'Nhấn [E]'} để Thuần hóa ${interactableDino.displayName}`}
+                ? isMobileMode
+                  ? `Cho ăn: ${interactableDino.displayName} (${interactableDino.tamingProgress}%)`
+                  : `[E] Tương tác với ${interactableDino.displayName} (Cho ăn ${interactableDino.tamingProgress}%)`
+                : isMobileMode
+                ? `Thuần hóa: ${interactableDino.displayName}`
+                : `[E] Tương tác với ${interactableDino.displayName} (Thuần hóa)`}
             </span>
           </button>
         </div>

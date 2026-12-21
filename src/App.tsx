@@ -256,6 +256,10 @@ export const App: React.FC = () => {
     engineRef.current?.dinos.feedUnconsciousDino(dinoId);
   };
 
+  const handleFeedPassive = (dinoId: string) => {
+    engineRef.current?.dinos.feedPassiveDino(dinoId);
+  };
+
   const handleForceNarco = (dinoId: string) => {
     engineRef.current?.dinos.forceFeedNarcoberry(dinoId);
   };
@@ -430,6 +434,7 @@ export const App: React.FC = () => {
               dino={activeDinoSnapshot}
               onClose={closeDinoModal}
               onFeedTame={handleFeedTame}
+              onFeedPassive={handleFeedPassive}
               onForceNarco={handleForceNarco}
               onForceNarcotic={handleForceNarcotic}
               onFeedHeal={handleFeedHeal}

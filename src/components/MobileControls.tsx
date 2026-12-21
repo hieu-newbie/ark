@@ -201,19 +201,20 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   };
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 select-none touch-none">
-      {/* Vùng vuốt xoay camera nửa phải */}
+    <>
+      {/* Vùng vuốt xoay camera nửa phải (z-10: nằm dưới HUD z-20, Hotbar z-20 và cụm nút cảm ứng z-30) */}
       <div
         onPointerDown={handleLookDown}
         onPointerMove={handleLookMove}
         onPointerUp={handleLookEnd}
         onPointerCancel={handleLookEnd}
-        className="pointer-events-auto fixed top-14 right-0 bottom-0 left-1/2 touch-none"
+        className="pointer-events-auto fixed top-14 right-0 bottom-0 left-1/2 z-10 select-none touch-none"
         aria-label="Vùng xoay camera cảm ứng"
       />
 
-      {/* Joystick ảo nửa trái */}
-      <div className="pointer-events-auto fixed bottom-5 left-4 sm:bottom-7 sm:left-7 touch-none">
+      <div className="pointer-events-none fixed inset-0 z-30 select-none touch-none">
+        {/* Joystick ảo nửa trái */}
+        <div className="pointer-events-auto fixed bottom-5 left-4 sm:bottom-7 sm:left-7 z-20 touch-none">
         <div
           onPointerDown={handleJoystickDown}
           onPointerMove={handleJoystickMove}
@@ -237,8 +238,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         </div>
       </div>
 
-      {/* Cụm nút hành động góc dưới phải (>= 48x48px) */}
-      <div className="pointer-events-auto fixed bottom-5 right-4 sm:bottom-7 sm:right-7 flex flex-col items-end gap-2 touch-none">
+      {/* Cụm nút hành động góc dưới phải (>= 48x48px, z-20 nổi trên vùng vuốt & Hotbar) */}
+      <div className="pointer-events-auto fixed bottom-5 right-4 sm:bottom-7 sm:right-7 z-20 flex flex-col items-end gap-2 touch-none">
         {/* Hàng phụ phía trên */}
         <div className="flex items-center gap-2">
           {riddenDino?.skillName && (
@@ -340,6 +341,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               type="button"
               onPointerDown={(e) => {
                 e.stopPropagation();
+                e.preventDefault();
                 if (holdingCryopod && interactableDino.tamed) {
                   onCaptureCryopod();
                 } else {
@@ -347,28 +349,26 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 }
               }}
               aria-label="Tương tác sinh vật"
-              className={`flex min-w-[52px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md active:scale-90 transition ${
+              className={`flex min-w-[58px] min-h-[52px] h-[52px] px-3 flex-col items-center justify-center rounded-2xl border-2 shadow-xl backdrop-blur-md active:scale-90 transition ${
                 holdingCryopod && interactableDino.tamed
-                  ? 'border-cyan-400/85 bg-cyan-500/40 text-cyan-100'
+                  ? 'border-cyan-300 bg-cyan-500/55 text-white shadow-cyan-900/60'
                   : interactableDino.tamed
-                  ? 'border-emerald-400/80 bg-emerald-500/35 text-emerald-100'
-                  : interactableDino.isUnclaimed
-                  ? 'border-amber-400/85 bg-amber-500/40 text-amber-100'
-                  : 'border-fuchsia-400/80 bg-fuchsia-500/35 text-fuchsia-100'
+                  ? 'border-emerald-300 bg-emerald-500/55 text-white shadow-emerald-900/60'
+                  : interactableDino.isUnclaimed || interactableDino.tameType === 'passive'
+                  ? 'border-amber-300 bg-amber-500/55 text-slate-950 shadow-amber-900/60'
+                  : 'border-fuchsia-300 bg-fuchsia-500/55 text-white shadow-fuchsia-900/60'
               }`}
             >
               {holdingCryopod && interactableDino.tamed ? (
-                <Snowflake className="w-4 h-4" />
+                <Snowflake className="w-5 h-5" />
               ) : (
-                <Hand className="w-4 h-4" />
+                <Hand className="w-5 h-5" />
               )}
-              <span className="text-[9px] font-bold leading-none mt-0.5">
+              <span className="text-[10px] font-extrabold leading-none mt-0.5">
                 {holdingCryopod && interactableDino.tamed
                   ? 'Thu Cryo'
                   : interactableDino.isUnclaimed
                   ? 'Nhận nuôi'
-                  : !interactableDino.tamed && interactableDino.tameType === 'passive'
-                  ? 'Đút ăn'
                   : 'Tương tác'}
               </span>
             </button>
@@ -680,6 +680,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 };
