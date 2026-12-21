@@ -263,7 +263,8 @@ export class ProjectileManager {
           ? ARROW_GRAVITY * 0.55
           : ARROW_GRAVITY;
 
-      const subSteps = proj.kind === 'rifle' || proj.kind === 'plasma' ? 3 : 1;
+      const subSteps =
+        proj.kind === 'rifle' || proj.kind === 'plasma' || proj.kind === 'elemental' ? 3 : 1;
       const stepDt = dt / subSteps;
       let hitHandled = false;
 

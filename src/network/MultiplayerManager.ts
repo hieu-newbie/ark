@@ -60,6 +60,7 @@ export interface NetDinoState {
   tamingProgress: number;
   hasSaddle: boolean;
   isFlying: boolean;
+  isAttacking?: boolean;
   isAutoForaging?: boolean;
   isAttackingTarget?: boolean;
   isForageBagFull?: boolean;
@@ -76,6 +77,7 @@ export interface NetDinoHitPayload {
   torporDotDuration?: number;
   toolId: ToolItemKey | null;
   meleeMultiplier: number;
+  attackerMountId?: string;
 }
 
 export interface WorldSnapshotPayload {
@@ -136,6 +138,7 @@ type NetPacket =
   | { type: 'trap_remove'; trapId: string }
   | { type: 'resource_hit'; resourceId: string; damage: number; depleted: boolean }
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
+  | { type: 'dino_mount_attack'; dinoId: string; yaw: number }
   | { type: 'dino_tamed'; dino: SerializedTamedDino; tamerName: string }
   | { type: 'dino_state'; dino: SerializedTamedDino }
   | {
@@ -167,6 +170,7 @@ export interface MultiplayerHandlers {
   applyRemoteTrapRemove: (trapId: string) => void;
   applyRemoteResourceHit: (resourceId: string, damage: number, depleted: boolean) => void;
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
+  applyRemoteMountAttack: (dinoId: string, yaw: number) => void;
   applyRemoteDinoTamed: (dino: SerializedTamedDino, tamerName: string) => void;
   applyRemoteDinoState: (dino: SerializedTamedDino) => void;
   applyRemoteDinoUnclaim: (
@@ -745,6 +749,12 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'dino_mount_attack') {
+      this.handlers.applyRemoteMountAttack(packet.dinoId, packet.yaw);
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
     if (packet.type === 'dino_tamed') {
       this.handlers.applyRemoteDinoTamed(packet.dino, packet.tamerName);
       this.broadcastFromHost(packet, conn.peer);
@@ -877,6 +887,11 @@ export class MultiplayerManager {
 
     if (packet.type === 'resource_hit') {
       this.handlers.applyRemoteResourceHit(packet.resourceId, packet.damage, packet.depleted);
+      return;
+    }
+
+    if (packet.type === 'dino_mount_attack') {
+      this.handlers.applyRemoteMountAttack(packet.dinoId, packet.yaw);
       return;
     }
 
@@ -1056,6 +1071,15 @@ export class MultiplayerManager {
     if (this.role === 'client') {
       this.sendPacket(this.hostConn, { type: 'dino_hit', hit });
     }
+  }
+
+  public emitMountAttack(dinoId: string, yaw: number): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({
+      type: 'dino_mount_attack',
+      dinoId,
+      yaw: Number(yaw.toFixed(3)),
+    });
   }
 
   public emitDinoTamed(dino: SerializedTamedDino): void {

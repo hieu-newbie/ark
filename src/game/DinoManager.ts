@@ -39,6 +39,7 @@ export interface DinoEntity {
   name: string;
   displayName: string;
   level: number;
+  xp: number;
   hp: number;
   maxHp: number;
   torpor: number;
@@ -92,8 +93,11 @@ export interface DinoEntity {
 
   position: THREE.Vector3;
   velocityY: number;
+  knockbackVelX: number;
+  knockbackVelZ: number;
   yaw: number;
   isGrounded: boolean;
+  redFlashActive: boolean;
 
   wanderDirX: number;
   wanderDirZ: number;
@@ -152,6 +156,14 @@ interface DinoParticle {
   maxLife: number;
 }
 
+interface DamagePopup {
+  sprite: THREE.Sprite;
+  texture: THREE.CanvasTexture;
+  velocity: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
 interface PoopEntity {
   id: string;
   mesh: THREE.Group;
@@ -181,6 +193,7 @@ export class DinoManager {
     newOwnerId: string,
     newOwnerName: string
   ) => void;
+  public onMountAttack?: (dinoId: string, yaw: number) => void;
 
   private localOwnerId = 'local-player';
   private localOwnerName = 'Người sống sót';
@@ -189,6 +202,7 @@ export class DinoManager {
   private remoteTargets = new Map<string, { pos: THREE.Vector3; yaw: number }>();
 
   private particles: DinoParticle[] = [];
+  private damagePopups: DamagePopup[] = [];
   private particleGeom = new THREE.BoxGeometry(0.15, 0.15, 0.15);
   private world: World;
   private quality: GraphicsQuality;
@@ -464,6 +478,7 @@ export class DinoManager {
       name: cfg.name,
       displayName,
       level,
+      xp: 0,
       hp: maxHp,
       maxHp,
       torpor: 0,
@@ -514,8 +529,11 @@ export class DinoManager {
 
       position: new THREE.Vector3(x, y, z),
       velocityY: 0,
+      knockbackVelX: 0,
+      knockbackVelZ: 0,
       yaw,
       isGrounded: !startsFlying && cfg.habitat !== 'aquatic',
+      redFlashActive: false,
 
       wanderDirX: Math.sin(yaw),
       wanderDirZ: Math.cos(yaw),
@@ -751,6 +769,7 @@ export class DinoManager {
     dino.actualHeight = newRig.actualHeight;
     dino.colliderRadius = newRig.colliderRadius;
     dino.isGlb = true;
+    dino.redFlashActive = false;
 
     this.tagDinoMeshes(newRig.group, dino.id, newRig.blobShadow);
     this.initGlbMixer(dino, newRig);
@@ -1174,7 +1193,28 @@ export class DinoManager {
       if (cfg.habitat === 'aquatic' && (cfg.rarity === 'rare' || cfg.rarity === 'mythic')) {
         gains.black_pearl = Math.max(1, Math.round(randInt(1, 3) * harvestMult));
       }
-      store.addResources(gains, 8);
+
+      // Nếu đang cưỡi thú ăn thịt (Raptor, Rex, Spino, Argentavis, Megalodon, Rồng...):
+      // tự động thu Thịt + Da vào túi thú (tràn sang túi người chơi nếu đầy) và cộng XP cho cả 2!
+      const mountAttacker = attackerMountId ? this.getDinoById(attackerMountId) : undefined;
+      const mountCfg = mountAttacker ? DINO_SPECIES[mountAttacker.species] : null;
+      if (
+        mountAttacker &&
+        mountCfg &&
+        (mountCfg.diet === 'carnivore' || mountCfg.diet === 'piscivore')
+      ) {
+        const boostedGains: Partial<Record<ResourceItemKey, number>> = {};
+        (Object.keys(gains) as ResourceItemKey[]).forEach((k) => {
+          const v = gains[k] ?? 0;
+          if (v > 0) boostedGains[k] = Math.max(1, Math.round(v * 1.35));
+        });
+        this.depositHarvestToMountOrPlayer(mountAttacker, boostedGains, 10, 18);
+      } else {
+        store.addResources(gains, 8);
+        if (mountAttacker) {
+          this.grantDinoXp(mountAttacker, 10);
+        }
+      }
 
       if (dino.corpseHarvestLeft <= 0) {
         this.removeDinoAndQueueRespawn(dino);
@@ -1197,13 +1237,21 @@ export class DinoManager {
       return false;
     }
 
-    // Ở chế độ Co-op Client: gửi yêu cầu gây sát thương/Torpor lên Host (Authoritative) + hạt phản hồi ngay
+    // Ở chế độ Co-op Client: gửi yêu cầu gây sát thương/Torpor lên Host (Authoritative) + hạt & số sát thương ngay
     if (this.networkClientMode && this.onClientDinoHit) {
       this.spawnHitParticles(
         dino.position,
         torporDot > 0 ? 0x4ade80 : torporDamage >= 12 ? 0xc026d3 : 0xef4444
       );
-      dino.hitTimer = 0.22;
+      if (hpDamage > 0) {
+        this.spawnDamagePopup(
+          dino.position,
+          dino.actualHeight,
+          hpDamage,
+          Boolean(attackerMountId) || hpDamage >= 60
+        );
+      }
+      dino.hitTimer = 0.25;
       this.onClientDinoHit({
         dinoId,
         damage: hpDamage,
@@ -1212,6 +1260,7 @@ export class DinoManager {
         torporDotDuration,
         toolId,
         meleeMultiplier,
+        attackerMountId,
       });
       return true;
     }
@@ -1223,7 +1272,15 @@ export class DinoManager {
     }
 
     dino.hp = Math.max(0, dino.hp - effectiveDamage);
-    dino.hitTimer = 0.25;
+    dino.hitTimer = 0.28;
+    if (effectiveDamage > 0) {
+      this.spawnDamagePopup(
+        dino.position,
+        dino.actualHeight,
+        effectiveDamage,
+        Boolean(attackerMountId) || effectiveDamage >= 60
+      );
+    }
 
     // Ghi nhận mục tiêu hoang dã người chơi vừa đánh trúng trong 10 giây gần nhất cho thú ở chế độ 'tamed_attack'
     if (
@@ -1298,12 +1355,12 @@ export class DinoManager {
         this.playerTargetDinoId = null;
       }
 
-      // Argentavis & Carcharodontosaurus tự hồi máu nhanh khi hạ gục mục tiêu!
-      if (attackerMountId) {
-        const attacker = this.getDinoById(attackerMountId);
+      // Argentavis & Carcharodontosaurus tự hồi máu nhanh, Giga tăng Cuồng nộ, Thú ăn thịt tự thu xác & nhận XP!
+      const attacker = attackerMountId ? this.getDinoById(attackerMountId) : undefined;
+      if (attacker) {
         if (
-          attacker &&
-          (attacker.species === 'argentavis' || attacker.species === 'carcharodontosaurus')
+          attacker.species === 'argentavis' ||
+          attacker.species === 'carcharodontosaurus'
         ) {
           attacker.regenTimer = 6.0;
           store.pushNotice(
@@ -1311,10 +1368,21 @@ export class DinoManager {
             'levelup'
           );
         }
-        if (attacker && DINO_SPECIES[attacker.species].hasRage) {
+        if (DINO_SPECIES[attacker.species].hasRage) {
           attacker.rage = Math.min(100, attacker.rage + 28);
         }
       }
+
+      const xpVal =
+        dino.variant === 'alpha'
+          ? 300
+          : dino.species === 'rex' ||
+            dino.species === 'spinosaurus' ||
+            dino.species === 'giganotosaurus'
+          ? 65
+          : cfg.sizeClass === 'large'
+          ? 38
+          : 22;
 
       if (dino.variant === 'alpha') {
         store.addResources({ alpha_trophy: 1, raw_meat: 12, hide: 15 }, 300);
@@ -1323,11 +1391,32 @@ export class DinoManager {
           'levelup'
         );
       } else {
-        const xpVal = dino.species === 'rex' || dino.species === 'spinosaurus' ? 65 : 22;
         store.gainXp(xpVal);
         store.pushNotice(
-          `Đã hạ gục ${dino.displayName} (Cấp ${dino.level})! Đánh vào xác để thu hoạch (+${xpVal} XP)`
+          `Đã hạ gục ${dino.displayName} (Cấp ${dino.level})! (+${xpVal} XP)`
         );
+      }
+
+      if (attacker) {
+        this.grantDinoXp(attacker, Math.round(xpVal * 1.4));
+        const attCfg = DINO_SPECIES[attacker.species];
+        // Thú ăn thịt tự động gặm thu hoạch 1 phần Thịt sống & Da ngay khi kết liễu con mồi!
+        if (attCfg.diet === 'carnivore' || attCfg.diet === 'piscivore') {
+          const harvestMult = store.settings.multipliers.harvestRate;
+          const sizeMult =
+            cfg.sizeClass === 'large' ? 2.5 : cfg.sizeClass === 'medium' ? 1.6 : 1.0;
+          const meatKey: ResourceItemKey =
+            cfg.habitat === 'aquatic' ? 'raw_fish' : 'raw_meat';
+          const autoGains: Partial<Record<ResourceItemKey, number>> = {
+            [meatKey]: Math.max(2, Math.round((3 + Math.random() * 2) * sizeMult * harvestMult)),
+            hide: Math.max(2, Math.round((2 + Math.random() * 2) * sizeMult * harvestMult)),
+          };
+          if (cfg.habitat === 'aquatic' && (cfg.rarity === 'rare' || cfg.rarity === 'mythic')) {
+            autoGains.black_pearl = Math.max(1, Math.round(2 * harvestMult));
+          }
+          dino.corpseHarvestLeft = Math.max(1, dino.corpseHarvestLeft - 1);
+          this.depositHarvestToMountOrPlayer(attacker, autoGains, 0, 12);
+        }
       }
       return true;
     }
@@ -2380,38 +2469,318 @@ export class DinoManager {
     return true;
   }
 
+  /** Hồi chiêu tấn công khi cưỡi theo kích cỡ loài: 0.6s (nhỏ/nhanh), 0.9s (Trike/Theri/lớn), 1.1s (Rex/Spino/Giga/Apex) */
+  public getMountAttackCooldown(species: DinoSpecies): number {
+    const cfg = DINO_SPECIES[species];
+    if (
+      species === 'rex' ||
+      species === 'spinosaurus' ||
+      species === 'giganotosaurus' ||
+      species === 'carcharodontosaurus' ||
+      species === 'brontosaurus' ||
+      species === 'dreadnoughtus' ||
+      species === 'mosasaurus' ||
+      species === 'tusoteuthis' ||
+      cfg.category === 'dragontopia' ||
+      cfg.archetype === 'dragon' ||
+      cfg.archetype === 'sauropod'
+    ) {
+      return 1.1;
+    }
+    if (cfg.sizeClass === 'large') {
+      return 0.9;
+    }
+    return 0.6;
+  }
+
+  /** Stamina tiêu hao mỗi cú đánh khi cưỡi (5–8 Stamina theo kích cỡ) */
+  public getMountAttackStaminaCost(species: DinoSpecies): number {
+    const cd = this.getMountAttackCooldown(species);
+    if (cd >= 1.1) return 8;
+    if (cd >= 0.9) return 6.5;
+    return 5;
+  }
+
+  private grantDinoXp(dino: DinoEntity, amount: number): void {
+    if (!dino.tamed || amount <= 0 || dino.level >= 150) return;
+    const xpMult = useGameStore.getState().settings.multipliers.xpMultiplier;
+    dino.xp += Math.round(amount * xpMult);
+    let leveledUp = false;
+    while (dino.level < 150) {
+      const needed = Math.floor(35 * Math.pow(dino.level, 1.25));
+      if (dino.xp < needed) break;
+      dino.xp -= needed;
+      dino.level += 1;
+      const cfg = DINO_SPECIES[dino.species];
+      const hpGain = Math.max(12, Math.round(cfg.baseHp * 0.04));
+      dino.maxHp += hpGain;
+      dino.hp = Math.min(dino.maxHp, dino.hp + hpGain);
+      dino.maxStamina += 10;
+      dino.stamina = Math.min(dino.maxStamina, dino.stamina + 10);
+      dino.maxWeight += 15;
+      leveledUp = true;
+    }
+    if (leveledUp) {
+      this.spawnHitParticles(dino.position, 0xfacc15);
+      useGameStore
+        .getState()
+        .pushNotice(`🦖 ${dino.displayName} LÊN CẤP ${dino.level}! (+Máu, +Thể lực, +Sức mang)`, 'levelup');
+      this.onDinoStateChanged?.(this.serializeSingleDino(dino));
+    }
+  }
+
+  private depositHarvestToMountOrPlayer(
+    mount: DinoEntity,
+    gains: Partial<Record<ResourceItemKey, number>>,
+    playerXp: number,
+    mountXp: number
+  ): void {
+    const store = useGameStore.getState();
+    const cfg = DINO_SPECIES[mount.species];
+    const overflow: Partial<Record<ResourceItemKey, number>> = {};
+    const addedToMountSummary: string[] = [];
+
+    let remainingCap = Math.max(0, mount.maxWeight - this.getDinoWeight(mount));
+
+    (Object.keys(gains) as ResourceItemKey[]).forEach((key) => {
+      const qty = gains[key] ?? 0;
+      if (qty <= 0) return;
+      const def = ITEMS[key];
+      const reduction = cfg.weightReductions[key] ?? 0;
+      const effUnitW = Math.max(0.01, def.weight * (1 - reduction));
+      const canFit = Math.min(qty, Math.floor((remainingCap + 0.001) / effUnitW));
+      if (canFit > 0) {
+        this.addItemToDinoInventory(mount, key, canFit);
+        remainingCap = Math.max(0, remainingCap - canFit * effUnitW);
+        addedToMountSummary.push(`+${canFit} ${def.shortName}`);
+      }
+      const rest = qty - canFit;
+      if (rest > 0) {
+        overflow[key] = rest;
+      }
+    });
+
+    mount.forageBagFull = this.isDinoForageBagFull(mount);
+
+    if (Object.keys(overflow).length > 0) {
+      store.addResources(overflow, playerXp);
+    } else if (playerXp > 0) {
+      store.gainXp(playerXp);
+    }
+
+    if (addedToMountSummary.length > 0) {
+      store.pushNotice(`${mount.displayName} thu hoạch: ${addedToMountSummary.join(', ')}`);
+      this.onDinoStateChanged?.(this.serializeSingleDino(mount));
+    }
+
+    if (mountXp > 0) {
+      this.grantDinoXp(mount, mountXp);
+    }
+  }
+
+  private applyKnockback(
+    target: DinoEntity,
+    fromPos: THREE.Vector3,
+    strength: number
+  ): void {
+    if (target.aiState === 'dead' || target.isBolaTrapped || target.bearTrapTimer > 0) return;
+    const dx = target.position.x - fromPos.x;
+    const dz = target.position.z - fromPos.z;
+    const len = Math.hypot(dx, dz);
+    const nx = len > 0.01 ? dx / len : Math.sin(target.yaw + Math.PI);
+    const nz = len > 0.01 ? dz / len : Math.cos(target.yaw + Math.PI);
+    const targetCfg = DINO_SPECIES[target.species];
+    const massResist =
+      targetCfg.sizeClass === 'large' ? 0.52 : targetCfg.sizeClass === 'medium' ? 0.85 : 1.15;
+    target.knockbackVelX += nx * strength * massResist;
+    target.knockbackVelZ += nz * strength * massResist;
+  }
+
+  private spawnDamagePopup(
+    worldPos: THREE.Vector3,
+    targetHeight: number,
+    amount: number,
+    isHeavy = false
+  ): void {
+    const val = Math.max(1, Math.round(amount));
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 72;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = isHeavy ? '900 44px system-ui, sans-serif' : '800 36px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
+    const text = `-${val}`;
+    ctx.strokeText(text, 80, 38);
+    ctx.fillStyle = isHeavy ? '#fbbf24' : '#f87171';
+    ctx.fillText(text, 80, 38);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    const jitterX = (Math.random() - 0.5) * 0.9;
+    const jitterZ = (Math.random() - 0.5) * 0.9;
+    sprite.position.set(
+      worldPos.x + jitterX,
+      worldPos.y + Math.max(1.3, targetHeight * 0.85) + 0.5,
+      worldPos.z + jitterZ
+    );
+    const scale = isHeavy ? 2.4 : 1.85;
+    sprite.scale.set(scale, scale * 0.45, 1);
+    sprite.renderOrder = 50;
+    this.group.add(sprite);
+
+    this.damagePopups.push({
+      sprite,
+      texture,
+      velocity: new THREE.Vector3(jitterX * 0.4, isHeavy ? 2.9 : 2.3, jitterZ * 0.4),
+      life: 0,
+      maxLife: 0.85,
+    });
+  }
+
+  private updateDamagePopups(dt: number): void {
+    for (let i = this.damagePopups.length - 1; i >= 0; i--) {
+      const pop = this.damagePopups[i];
+      pop.life += dt;
+      if (pop.life >= pop.maxLife) {
+        this.group.remove(pop.sprite);
+        pop.sprite.material.dispose();
+        pop.texture.dispose();
+        this.damagePopups.splice(i, 1);
+        continue;
+      }
+      pop.sprite.position.addScaledVector(pop.velocity, dt);
+      pop.velocity.y *= Math.max(0.7, 1 - dt * 2.2);
+      const t = pop.life / pop.maxLife;
+      pop.sprite.material.opacity = t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.4);
+    }
+  }
+
+  private setDinoHitFlash(dino: DinoEntity, active: boolean): void {
+    if (dino.redFlashActive === active) return;
+    dino.redFlashActive = active;
+    dino.bodyPivot.traverse((obj) => {
+      if (obj === dino.blobShadow || !(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial && m.emissive) {
+          if (active) {
+            if (m.userData.origEmissiveHex === undefined) {
+              m.userData.origEmissiveHex = m.emissive.getHex();
+              m.userData.origEmissiveIntensity = m.emissiveIntensity;
+            }
+            m.emissive.setHex(0xb91c1c);
+            m.emissiveIntensity = 0.65;
+          } else if (m.userData.origEmissiveHex !== undefined) {
+            m.emissive.setHex(m.userData.origEmissiveHex as number);
+            m.emissiveIntensity = (m.userData.origEmissiveIntensity as number) ?? 0;
+          }
+        }
+      }
+    });
+  }
+
+  public applyRemoteMountAttack(dinoId: string, yaw: number): void {
+    const dino = this.getDinoById(dinoId);
+    if (!dino) return;
+    dino.yaw = yaw;
+    dino.attackAnimTimer = 0.42;
+    this.spawnHitParticles(
+      new THREE.Vector3(
+        dino.position.x + Math.sin(yaw) * (dino.colliderRadius + 1.2),
+        dino.position.y + dino.actualHeight * 0.55,
+        dino.position.z + Math.cos(yaw) * (dino.colliderRadius + 1.2)
+      ),
+      0xfbbf24
+    );
+  }
+
   public performRiddenAttack(dinoId: string): void {
     const dino = this.getDinoById(dinoId);
     if (!dino || dino.aiState !== 'ridden') return;
 
     const cfg = DINO_SPECIES[dino.species];
-    dino.attackAnimTimer = 0.34;
+    dino.attackAnimTimer = 0.42;
+    this.onMountAttack?.(dino.id, dino.yaw);
 
     const forwardX = Math.sin(dino.yaw);
     const forwardZ = Math.cos(dino.yaw);
 
-    // Buff Nước Spinosaurus, Buff Đàn & Cuồng nộ Giga
+    // Sát thương HP = base riddenDamage * cấp độ * buff nước Spino * buff gầm Yuty * Cuồng nộ Giga (0 Torpor!)
+    const levelMult = 1 + (dino.level - 1) * 0.025;
     const waterMult = dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
     const rallyMult = dino.rallyBuffTimer > 0 ? 1.25 : 1.0;
     const rageMult = cfg.hasRage ? 1 + (dino.rage / 100) * 0.45 : 1.0;
-    const finalDamage = Math.round(cfg.riddenDamage * waterMult * rallyMult * rageMult);
+    const finalDamage = Math.max(
+      8,
+      Math.round(cfg.riddenDamage * levelMult * waterMult * rallyMult * rageMult)
+    );
 
+    const mountAlpha = dino.variant === 'alpha' ? 1.25 : 1;
+    const mountRadius = dino.colliderRadius * mountAlpha;
+    const hasHeavyKnockback =
+      cfg.sizeClass === 'large' ||
+      dino.species === 'trike' ||
+      dino.species === 'rex' ||
+      dino.species === 'spinosaurus' ||
+      dino.species === 'giganotosaurus' ||
+      dino.species === 'ankylosaurus' ||
+      dino.species === 'stegosaurus';
+    const knockbackPower =
+      dino.species === 'giganotosaurus' ||
+      dino.species === 'rex' ||
+      dino.species === 'spinosaurus' ||
+      dino.species === 'brontosaurus' ||
+      dino.species === 'dreadnoughtus'
+        ? 14.5
+        : hasHeavyKnockback
+        ? 10.5
+        : 0;
+
+    // Thuật toán Quét trúng mục tiêu phía trước (Frontal Cleave Hitbox ~150°, hỗ trợ đánh lan nhiều mục tiêu!)
+    const targetsToHit: DinoEntity[] = [];
     for (const other of this.dinos) {
-      if (other.id === dino.id || other.tamed || other.aiState === 'shoulder') continue;
+      if (
+        other.id === dino.id ||
+        other.tamed ||
+        other.isUnclaimed ||
+        other.aiState === 'shoulder' ||
+        other.aiState === 'carried'
+      ) {
+        continue;
+      }
       const dx = other.position.x - dino.position.x;
       const dz = other.position.z - dino.position.z;
+      const dy = Math.abs(other.position.y - dino.position.y);
       const dist = Math.hypot(dx, dz);
-      const mountAlpha = dino.variant === 'alpha' ? 1.25 : 1;
       const otherAlpha = other.variant === 'alpha' ? 1.25 : 1;
-      const hitReach = Math.max(
-        cfg.attackRange,
-        dino.colliderRadius * mountAlpha * 1.65 + 2.4
-      );
-      if (dist > hitReach + other.colliderRadius * otherAlpha + 1.2) continue;
+      const maxHitDist = mountRadius + other.colliderRadius * otherAlpha + 3.2;
+      if (dist > maxHitDist) continue;
+      if (dy > Math.max(4.8, dino.actualHeight + other.actualHeight)) continue;
 
-      const dot = dist > 0.01 ? (dx * forwardX + dz * forwardZ) / dist : 1;
-      if (dot > 0.2) {
-        this.damageDino(other.id, finalDamage, 0, null, 1.2, dino.id);
+      const dotProduct = dist > 0.01 ? (dx * forwardX + dz * forwardZ) / dist : 1;
+      if (dotProduct >= 0.25) {
+        targetsToHit.push(other);
+      }
+    }
+
+    for (const target of targetsToHit) {
+      const wasAlive = target.aiState !== 'dead';
+      this.damageDino(target.id, finalDamage, 0, null, 1.2, dino.id);
+      if (wasAlive && knockbackPower > 0 && target.hp > 0 && target.aiState !== 'dead') {
+        this.applyKnockback(target, dino.position, knockbackPower);
       }
     }
 
@@ -2646,8 +3015,14 @@ export class DinoManager {
       const dashDist = cfg.canFly ? 12 : 8.5;
       const fx = Math.sin(dino.yaw);
       const fz = Math.cos(dino.yaw);
-      const nx = dino.position.x + fx * dashDist;
-      const nz = dino.position.z + fz * dashDist;
+      const startPos = dino.position.clone();
+      const midPos = new THREE.Vector3(
+        startPos.x + fx * (dashDist * 0.45),
+        startPos.y,
+        startPos.z + fz * (dashDist * 0.45)
+      );
+      const nx = startPos.x + fx * dashDist;
+      const nz = startPos.z + fz * dashDist;
       if (Math.hypot(nx, nz) < 530) {
         dino.position.x = nx;
         dino.position.z = nz;
@@ -2658,7 +3033,37 @@ export class DinoManager {
           );
         }
       }
-      this.applyElementalSplash(dino.position, 6.5, skillDamage, 0, skill.colorHex, dino.id);
+      // Quét trúng mọi thú hoang nằm dọc đường húc (cả điểm giữa & điểm cuối, không bị lướt xuyên qua!)
+      const hitIds = new Set<string>();
+      const sweepRadius = Math.max(5.5, dino.colliderRadius + 3.5);
+      for (const other of this.dinos) {
+        if (
+          other.id === dino.id ||
+          other.tamed ||
+          other.isUnclaimed ||
+          other.aiState === 'shoulder' ||
+          other.aiState === 'dead'
+        ) {
+          continue;
+        }
+        const oRad = other.colliderRadius * (other.variant === 'alpha' ? 1.25 : 1);
+        if (
+          other.position.distanceTo(midPos) <= sweepRadius + oRad ||
+          other.position.distanceTo(dino.position) <= sweepRadius + oRad
+        ) {
+          hitIds.add(other.id);
+        }
+      }
+      this.spawnHitParticles(dino.position, skill.colorHex);
+      for (const tid of hitIds) {
+        const target = this.getDinoById(tid);
+        if (target) {
+          this.damageDino(target.id, skillDamage, 0, null, 1.3, dino.id);
+          if (target.hp > 0 && target.aiState !== 'dead') {
+            this.applyKnockback(target, startPos, 13.5);
+          }
+        }
+      }
       if (dino.species === 'desmodus') {
         dino.hp = Math.min(dino.maxHp, dino.hp + 55);
       }
@@ -2702,13 +3107,18 @@ export class DinoManager {
       if (
         other.id === attackerMountId ||
         other.tamed ||
+        other.isUnclaimed ||
         other.aiState === 'shoulder' ||
         other.aiState === 'dead'
       ) {
         continue;
       }
-      if (other.position.distanceTo(center) <= radius + DINO_SPECIES[other.species].radius) {
+      const otherRad = other.colliderRadius * (other.variant === 'alpha' ? 1.25 : 1);
+      if (other.position.distanceTo(center) <= radius + otherRad) {
         this.damageDino(other.id, damage, torpor, null, 1.25, attackerMountId);
+        if (other.hp > 0) {
+          this.applyKnockback(other, center, 9.5);
+        }
       }
     }
   }
@@ -2867,6 +3277,7 @@ export class DinoManager {
         p.mesh.position.addScaledVector(p.velocity, dt);
         p.mesh.scale.setScalar(Math.max(0.01, 1 - p.life / p.maxLife));
       }
+      this.updateDamagePopups(dt);
       return;
     }
 
@@ -3560,6 +3971,23 @@ export class DinoManager {
         dino.yaw = this.lerpAngle(dino.yaw, targetYaw, dt * 6.5);
       }
 
+      // Áp dụng lực đẩy lùi (Knockback) mượt khi bị thú lớn húc / cắn trúng
+      if (Math.hypot(dino.knockbackVelX, dino.knockbackVelZ) > 0.15) {
+        dino.position.x += dino.knockbackVelX * dt;
+        dino.position.z += dino.knockbackVelZ * dt;
+        if (!dino.isFlying && cfg.habitat !== 'aquatic') {
+          this.world.resolveCollisions(dino.position, dino.colliderRadius);
+          traps.resolveDinoCollisions(dino.position, dino.colliderRadius, cfg.sizeClass);
+          buildings.resolveEntityCollisions(dino.position, dino.colliderRadius, cfg.sizeClass);
+        }
+        const damp = Math.exp(-7.5 * dt);
+        dino.knockbackVelX *= damp;
+        dino.knockbackVelZ *= damp;
+      } else {
+        dino.knockbackVelX = 0;
+        dino.knockbackVelZ = 0;
+      }
+
       // Tính độ cao Y theo tầng sinh thái
       const groundY = this.world.getTerrainHeight(dino.position.x, dino.position.z);
       if (cfg.habitat === 'aquatic') {
@@ -3614,9 +4042,11 @@ export class DinoManager {
       p.mesh.position.addScaledVector(p.velocity, dt);
       p.mesh.scale.setScalar(Math.max(0.01, 1 - p.life / p.maxLife));
     }
+    this.updateDamagePopups(dt);
   }
 
   public animateRiddenDino(dino: DinoEntity, dt: number, elapsed: number, moveSpeed: number): void {
+    dino.attackCooldown = Math.max(0, dino.attackCooldown - dt);
     dino.attackAnimTimer = Math.max(0, dino.attackAnimTimer - dt);
     dino.hitTimer = Math.max(0, dino.hitTimer - dt);
     dino.skillCooldown = Math.max(0, dino.skillCooldown - dt);
@@ -3658,6 +4088,9 @@ export class DinoManager {
         0.72
       );
     }
+
+    // Nháy đỏ nhẹ trên thân khi bị đánh trúng (áp dụng cho cả Procedural & .glb)
+    this.setDinoHitFlash(dino, dino.hitTimer > 0 && dino.aiState !== 'dead');
 
     // Nhánh hoạt ảnh xương (THREE.AnimationMixer) dành cho sinh vật nạp từ file `.glb`
     if (dino.isGlb) {
@@ -3762,8 +4195,16 @@ export class DinoManager {
       }
     }
 
+    const attackPulse =
+      dino.attackAnimTimer > 0
+        ? Math.sin(Math.min(1, dino.attackAnimTimer / 0.42) * Math.PI)
+        : 0;
+
     if (dino.hitTimer > 0) {
       dino.bodyPivot.rotation.x = Math.sin(dino.hitTimer * 55) * 0.14;
+    } else if (attackPulse > 0) {
+      // Thân chồm mạnh về trước khi cắn / húc / quất đuôi!
+      dino.bodyPivot.rotation.x = attackPulse * 0.16;
     } else {
       dino.bodyPivot.rotation.x *= 0.8;
     }
@@ -3823,19 +4264,28 @@ export class DinoManager {
     const isAquaticSwimmer =
       cfg.habitat === 'aquatic' ||
       (cfg.habitat === 'semi_aquatic' && dino.position.y <= this.world.waterLevel + 0.35);
+    const isTailAttacker =
+      dino.species === 'ankylosaurus' ||
+      dino.species === 'doedicurus' ||
+      dino.species === 'stegosaurus' ||
+      dino.species === 'brontosaurus' ||
+      dino.species === 'dreadnoughtus' ||
+      dino.species === 'baryonyx';
     if (dino.tailSegments && dino.tailSegments.length > 0) {
       const tailFreq = isAquaticSwimmer ? 5.6 : moveSpeed > 0.2 ? 3.4 : 1.7;
       const tailAmp = isAquaticSwimmer ? 0.34 : moveSpeed > 0.2 ? 0.22 : 0.12;
+      const whipSwing = isTailAttacker && attackPulse > 0 ? Math.sin(attackPulse * Math.PI) * 0.95 : 0;
       for (let s = 0; s < dino.tailSegments.length; s++) {
         const seg = dino.tailSegments[s];
         const phase = elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.32 - s * 0.72;
-        seg.rotation.y = Math.sin(phase) * tailAmp * (1 + s * 0.16);
+        seg.rotation.y = Math.sin(phase) * tailAmp * (1 + s * 0.16) + whipSwing * (0.4 + s * 0.25);
       }
     } else if (dino.tailPivot) {
       const tailFreq = isAquaticSwimmer ? 5.5 : moveSpeed > 0.2 ? 3.2 : 1.7;
       const tailAmp = isAquaticSwimmer ? 0.38 : moveSpeed > 0.2 ? 0.24 : 0.14;
+      const whipSwing = isTailAttacker && attackPulse > 0 ? Math.sin(attackPulse * Math.PI) * 1.15 : 0;
       dino.tailPivot.rotation.y =
-        Math.sin(elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.35) * tailAmp;
+        Math.sin(elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.35) * tailAmp + whipSwing;
     }
 
     // Cổ vươn nhẹ theo nhịp thở khi đứng yên, cúi xuống khi gặm bụi quả & chồm tới khi tấn công
@@ -4072,6 +4522,7 @@ export class DinoManager {
         tamingProgress: Math.round(d.tamingProgress),
         hasSaddle: d.hasSaddle,
         isFlying: d.isFlying,
+        isAttacking: d.attackAnimTimer > 0,
         isAutoForaging: d.tamed ? d.isAutoForaging : false,
         isAttackingTarget: d.tamed && d.aiState === 'tamed_attack' && Boolean(d.combatTargetId),
         isForageBagFull: d.tamed ? this.isDinoForageBagFull(d) : false,
@@ -4098,6 +4549,9 @@ export class DinoManager {
       dino.name = st.name;
       dino.displayName = st.displayName;
       dino.level = st.level;
+      if (st.hp < dino.hp && dino.hp > 0 && st.hp >= 0) {
+        dino.hitTimer = 0.24;
+      }
       dino.hp = st.hp;
       dino.maxHp = st.maxHp;
       dino.torpor = st.torpor;
@@ -4121,6 +4575,9 @@ export class DinoManager {
       dino.combatTargetId = st.isAttackingTarget ? 'remote-target' : null;
       dino.forageBagFull = Boolean(st.isForageBagFull);
       dino.forageGrazeTimer = st.isGrazing ? 0.5 : 0;
+      if (st.isAttacking && dino.attackAnimTimer <= 0.05) {
+        dino.attackAnimTimer = 0.36;
+      }
       if (dino.aiState !== 'ridden' && dino.aiState !== 'shoulder') {
         const rawState = st.aiState as string;
         if (rawState === 'tamed_forage') {
@@ -4168,7 +4625,7 @@ export class DinoManager {
       hit.torpor,
       hit.toolId,
       hit.meleeMultiplier,
-      undefined,
+      hit.attackerMountId,
       hit.torporDot ?? 0,
       hit.torporDotDuration ?? 0
     );
@@ -4419,5 +4876,11 @@ export class DinoManager {
       (p.mesh.material as THREE.Material).dispose();
     }
     this.particles = [];
+    for (const pop of this.damagePopups) {
+      this.group.remove(pop.sprite);
+      pop.sprite.material.dispose();
+      pop.texture.dispose();
+    }
+    this.damagePopups = [];
   }
 }

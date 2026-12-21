@@ -637,12 +637,16 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             }
             className={`flex min-w-[68px] min-h-[68px] h-[68px] w-[68px] flex-col items-center justify-center rounded-full border-2 shadow-xl backdrop-blur-md select-none touch-none transition ${
               harvestHeld
-                ? 'scale-95 ring-4 ring-emerald-300/80 brightness-110'
+                ? riddenDino
+                  ? 'scale-95 ring-4 ring-rose-300/85 brightness-110'
+                  : 'scale-95 ring-4 ring-emerald-300/80 brightness-110'
                 : 'active:scale-90'
             } ${
-              holdingCryopodFilled
+              riddenDino
+                ? 'border-rose-300 bg-gradient-to-br from-rose-500/85 to-orange-500/85 text-white shadow-rose-950/70'
+                : holdingCryopodFilled
                 ? 'border-cyan-300 bg-cyan-500/75 text-slate-950 shadow-cyan-900/60'
-                : riddenDino || hasTarget || holdingPlaceable
+                : hasTarget || holdingPlaceable
                 ? 'border-emerald-300 bg-emerald-500/75 text-slate-950 shadow-emerald-900/60'
                 : holdingBola || holdingSpyglass
                 ? 'border-yellow-300 bg-yellow-500/65 text-slate-950'
@@ -666,7 +670,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             )}
             <span className="text-[10px] font-extrabold leading-none mt-0.5">
               {riddenDino
-                ? 'Đánh'
+                ? 'Tấn công'
                 : holdingCryopodFilled
                 ? 'Thả thú'
                 : holdingSpyglass

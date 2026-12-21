@@ -1315,12 +1315,18 @@ export class PlayerController {
       else mount.stamina = Math.min(mount.maxStamina, mount.stamina + (isMoving ? 8 : 18) * dt);
     }
 
-    // Tấn công & Thu hoạch khi cưỡi (hỗ trợ nhấn giữ để thu hoạch/đánh liên tục)
-    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
-    if ((this.input.consumeAttack() || this.input.isHarvestHeld()) && this.attackCooldown <= 0) {
-      this.attackCooldown = 0.55;
-      mount.stamina = Math.max(0, mount.stamina - 6);
-      this.dinos.performRiddenAttack(mount.id);
+    // Tấn công & Thu hoạch khi cưỡi (hồi chiêu theo kích cỡ 0.6s/0.9s/1.1s, tiêu hao 5–8 Stamina, hỗ trợ nhấn giữ)
+    const manualMountAttack = this.input.consumeAttack();
+    const wantMountAttack = manualMountAttack || this.input.isHarvestHeld();
+    if (wantMountAttack && mount.attackCooldown <= 0) {
+      const stamCost = this.dinos.getMountAttackStaminaCost(mount.species);
+      if (mount.stamina >= stamCost) {
+        mount.stamina = Math.max(0, mount.stamina - stamCost);
+        mount.attackCooldown = this.dinos.getMountAttackCooldown(mount.species);
+        this.dinos.performRiddenAttack(mount.id);
+      } else if (manualMountAttack) {
+        store.pushNotice(`${mount.displayName} không đủ Thể lực để tấn công!`, 'warning');
+      }
     }
 
     // Hoạt ảnh thú cưỡi & đặt người chơi trên yên
