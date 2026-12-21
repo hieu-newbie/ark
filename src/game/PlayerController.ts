@@ -14,9 +14,13 @@ import { DinoEntity, DinoManager } from './DinoManager';
 import { buildDinoMesh, buildGlbDinoModel } from './DinoMeshFactory';
 import { glbModelCache } from './GLBModelCache';
 import { InputManager } from './InputManager';
-import { buildPlayerAvatar } from './ModelBuilder';
+import {
+  buildFirstPersonArms,
+  buildPlayerAvatar,
+  FirstPersonArmsRig,
+  PlayerAvatarRig,
+} from './PlayerModelBuilder';
 import { ProjectileManager } from './ProjectileManager';
-import { getProceduralTextures } from './TextureGenerator';
 import { createToolMesh, disposeObjectGroup, ToolMeshRig } from './ToolMeshFactory';
 import { TrapManager } from './TrapManager';
 import { World } from './World';
@@ -54,21 +58,30 @@ export class PlayerController {
   private pitch = -0.08;
   private isGrounded = true;
 
+  private playerRig: PlayerAvatarRig;
+  private fpsArmsRig: FirstPersonArmsRig;
+  private lastArmorVisualKey = '';
+  private bareHandPunchSide: 1 | -1 = 1;
+
   private upperBodyPivot: THREE.Group;
   private headGroup: THREE.Group;
   private leftLegPivot: THREE.Group;
   private rightLegPivot: THREE.Group;
+  private leftKneePivot: THREE.Group;
+  private rightKneePivot: THREE.Group;
   private leftArmPivot: THREE.Group;
+  private leftForearmPivot: THREE.Group;
   private rightArmPivot: THREE.Group;
   private rightForearmPivot: THREE.Group;
+  private headbandTailL: THREE.Group;
+  private headbandTailR: THREE.Group;
   private blobShadow: THREE.Mesh;
-  private fpsArmPivot!: THREE.Group;
   private shoulderPetMount: THREE.Group;
   private shoulderPetMesh: THREE.Group | null = null;
   private mountedShoulderPetId: string | null = null;
 
   private tpsToolMount: THREE.Group;
-  private fpsToolMount = new THREE.Group();
+  private fpsToolMount: THREE.Group;
   private tpsToolRig: ToolMeshRig | null = null;
   private fpsToolRig: ToolMeshRig | null = null;
   private equippedToolId: ToolItemKey | null = null;
@@ -117,62 +130,41 @@ export class PlayerController {
     this.projectiles = projectiles;
 
     const rig = buildPlayerAvatar();
+    this.playerRig = rig;
     this.avatar = rig.avatar;
     this.upperBodyPivot = rig.upperBodyPivot;
     this.headGroup = rig.headGroup;
     this.leftLegPivot = rig.leftLegPivot;
     this.rightLegPivot = rig.rightLegPivot;
+    this.leftKneePivot = rig.leftKneePivot;
+    this.rightKneePivot = rig.rightKneePivot;
     this.leftArmPivot = rig.leftArmPivot;
+    this.leftForearmPivot = rig.leftForearmPivot;
     this.rightArmPivot = rig.rightArmPivot;
     this.rightForearmPivot = rig.rightForearmPivot;
+    this.headbandTailL = rig.headbandTailL;
+    this.headbandTailR = rig.headbandTailR;
     this.tpsToolMount = rig.tpsToolMount;
     this.shoulderPetMount = rig.shoulderPetMount;
     this.blobShadow = rig.blobShadow;
 
-    this.buildFpsArm();
+    this.fpsArmsRig = buildFirstPersonArms();
+    this.fpsToolMount = this.fpsArmsRig.fpsToolMount;
+    this.fpsRig.add(this.fpsArmsRig.root);
     this.camera.add(this.fpsRig);
 
+    this.syncArmorVisuals();
     this.resetToSpawn();
     this.lastRespawnNonce = useGameStore.getState().respawnNonce;
   }
 
-  private buildFpsArm(): void {
-    const tex = getProceduralTextures();
-    this.fpsArmPivot = new THREE.Group();
-    this.fpsArmPivot.position.set(0.42, -0.36, -0.56);
-
-    const arm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.068, 0.078, 0.42, 7),
-      new THREE.MeshStandardMaterial({
-        color: 0xebb88f,
-        roughness: 0.88,
-        metalness: 0.0,
-        flatShading: true,
-      })
-    );
-    arm.rotation.x = Math.PI / 2;
-    arm.position.set(0, 0, -0.02);
-
-    const bracer = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.076, 0.082, 0.16, 7),
-      new THREE.MeshStandardMaterial({
-        color: 0x6e472b,
-        map: tex.leatherDiffuse,
-        bumpMap: tex.leatherBump,
-        bumpScale: 0.12,
-        roughness: 0.92,
-        metalness: 0.0,
-        flatShading: true,
-      })
-    );
-    bracer.rotation.x = Math.PI / 2;
-    bracer.position.set(0, 0, -0.06);
-
-    this.fpsToolMount.position.set(-0.02, 0.02, -0.24);
-    this.fpsToolMount.rotation.set(0.15, Math.PI, 0);
-
-    this.fpsArmPivot.add(arm, bracer, this.fpsToolMount);
-    this.fpsRig.add(this.fpsArmPivot);
+  private syncArmorVisuals(): void {
+    const equippedArmor = useGameStore.getState().equippedArmor;
+    const key = `${equippedArmor.chest?.itemId ?? ''}|${equippedArmor.legs?.itemId ?? ''}`;
+    if (key === this.lastArmorVisualKey) return;
+    this.lastArmorVisualKey = key;
+    this.playerRig.updateArmorVisuals(equippedArmor);
+    this.fpsArmsRig.updateArmorVisuals(equippedArmor);
   }
 
   private syncShoulderPetMesh(): void {
@@ -464,6 +456,7 @@ export class PlayerController {
 
     this.syncEquippedToolMesh();
     this.syncShoulderPetMesh();
+    this.syncArmorVisuals();
 
     if (store.isDead) {
       this.traps.clearGhost();
@@ -860,6 +853,9 @@ export class PlayerController {
             ? 0.55
             : ATTACK_COOLDOWN;
         this.swingTimer = this.equippedToolId === 'assault_rifle' ? 0.14 : SWING_DURATION;
+        if (!this.equippedToolId) {
+          this.bareHandPunchSide = this.bareHandPunchSide === 1 ? -1 : 1;
+        }
 
         const computeMuzzleOrigin = (offsetForward: number) => {
           this.arrowOrigin
@@ -1332,14 +1328,25 @@ export class PlayerController {
     this.avatar.position.set(this.seatPos.x, this.seatPos.y - 0.65, this.seatPos.z);
     this.avatar.rotation.y = mount.yaw;
 
+    // Tư thế ngồi ôm hông thú chuẩn xác: đùi mở nhẹ kẹp yên, đầu gối co xuống, 2 tay giữ dây cương
     const riderBreath = Math.sin(this.elapsed * 2.5);
-    this.upperBodyPivot.position.y = 0.84 + riderBreath * 0.012;
-    this.upperBodyPivot.scale.set(1, 1 + riderBreath * 0.018, 1);
-    this.leftLegPivot.rotation.x = -1.15;
-    this.rightLegPivot.rotation.x = -1.15;
-    this.leftArmPivot.rotation.x = -0.65;
-    this.rightArmPivot.rotation.x = -0.65;
-    this.rightForearmPivot.rotation.x = -0.35;
+    this.upperBodyPivot.position.y = 0.9 + riderBreath * 0.012;
+    this.upperBodyPivot.rotation.x = 0.1 + Math.min(0.14, actualMoveSpeed * 0.008);
+    this.upperBodyPivot.scale.set(1, 1 + riderBreath * 0.016, 1);
+    this.leftLegPivot.rotation.set(-0.92, 0, 0.26);
+    this.rightLegPivot.rotation.set(-0.92, 0, -0.26);
+    this.leftKneePivot.rotation.x = 1.05;
+    this.rightKneePivot.rotation.x = 1.05;
+    this.leftArmPivot.rotation.set(-0.68, 0, -0.14);
+    this.leftForearmPivot.rotation.x = -0.45;
+    this.rightArmPivot.rotation.set(-0.68, 0, 0.14);
+    this.rightForearmPivot.rotation.x = -0.45;
+
+    const windBoost = 1 + Math.min(2.2, actualMoveSpeed * 0.16);
+    this.headbandTailL.rotation.x = 0.25 + Math.sin(this.elapsed * 4.5 * windBoost) * 0.18;
+    this.headbandTailL.rotation.y = Math.cos(this.elapsed * 3.2 * windBoost) * 0.16;
+    this.headbandTailR.rotation.x = 0.22 + Math.cos(this.elapsed * 4.9 * windBoost + 0.7) * 0.16;
+    this.headbandTailR.rotation.y = Math.sin(this.elapsed * 3.5 * windBoost + 0.5) * 0.15;
 
     // Góc nhìn thứ 3 tự lùi xa theo chiều cao thực của thú cưỡi (cameraDistance = baseDistance + dinoHeight * 1.4)
     const alphaScale = mount.variant === 'alpha' ? 1.25 : 1;
@@ -1461,16 +1468,31 @@ export class PlayerController {
   }
 
   private animateLimbs(dt: number, isMoving: boolean, isSprinting: boolean): void {
-    // Hoạt ảnh thở tự nhiên của thân trên + đầu quay nhìn nhẹ khi đứng yên
+    // Hoạt ảnh thở nâng hạ ngực, nghiêng người về trước khi chạy nhanh & 2 dải băng đô bay nhẹ theo gió
     const breath = Math.sin(this.elapsed * 2.6);
-    this.upperBodyPivot.position.y = 0.84 + breath * 0.014;
+    this.upperBodyPivot.position.y = 0.9 + breath * 0.014;
     this.upperBodyPivot.scale.set(
       1 + breath * 0.014,
       1 + breath * 0.022,
       1 + breath * 0.014
     );
+    const targetTorsoLean = isMoving ? (isSprinting ? 0.17 : 0.06) : 0;
+    this.upperBodyPivot.rotation.x +=
+      (targetTorsoLean - this.upperBodyPivot.rotation.x) * Math.min(1, dt * 8);
+
     const targetHeadYaw = isMoving ? 0 : Math.sin(this.elapsed * 0.85) * 0.14;
     this.headGroup.rotation.y += (targetHeadYaw - this.headGroup.rotation.y) * Math.min(1, dt * 4);
+
+    // 2 dải băng đô phía sau đầu bay nhẹ theo gió & bay mạnh hơn khi chạy nhanh
+    const windFreq = isSprinting ? 9.5 : isMoving ? 5.8 : 2.8;
+    const windAmp = isSprinting ? 0.24 : isMoving ? 0.15 : 0.08;
+    const windLift = isSprinting ? 0.36 : isMoving ? 0.14 : 0.02;
+    this.headbandTailL.rotation.x = windLift + Math.sin(this.elapsed * windFreq) * windAmp;
+    this.headbandTailL.rotation.y = Math.cos(this.elapsed * windFreq * 0.72) * windAmp;
+    this.headbandTailR.rotation.x =
+      windLift * 0.9 + Math.cos(this.elapsed * windFreq * 1.08 + 0.8) * windAmp;
+    this.headbandTailR.rotation.y =
+      Math.sin(this.elapsed * windFreq * 0.78 + 0.4) * windAmp;
 
     // Bóng tròn mềm (Blob Shadow) bám sát mặt đất hoặc mặt Nền nhà kể cả khi nhảy hoặc đồ họa Thấp
     const supportY = this.buildings.getSupportFloorY(
@@ -1493,70 +1515,186 @@ export class PlayerController {
       0.72 - jumpAlt * 0.14
     );
 
+    // Sải chân 2 đốt (hông + gập đầu gối tự nhiên) & đánh tay trái
+    this.leftLegPivot.rotation.z *= 0.8;
+    this.rightLegPivot.rotation.z *= 0.8;
     if (isMoving && this.isGrounded) {
       this.walkPhase += dt * (isSprinting ? 13 : 8.5);
-      const legSwing = Math.sin(this.walkPhase) * (isSprinting ? 0.78 : 0.52);
+      const legSwing = Math.sin(this.walkPhase) * (isSprinting ? 0.8 : 0.54);
       this.leftLegPivot.rotation.x = legSwing;
       this.rightLegPivot.rotation.x = -legSwing;
-      this.leftArmPivot.rotation.x = -legSwing * 0.65;
+      // Đầu gối gập ra sau tự nhiên khi chân đang đưa về trước / co lên
+      this.leftKneePivot.rotation.x = Math.max(0.06, -Math.cos(this.walkPhase) * (isSprinting ? 0.85 : 0.48));
+      this.rightKneePivot.rotation.x = Math.max(0.06, Math.cos(this.walkPhase) * (isSprinting ? 0.85 : 0.48));
+      this.leftArmPivot.rotation.set(-legSwing * 0.68, 0, 0.04);
+      this.leftForearmPivot.rotation.x = -0.22 - Math.max(0, -legSwing) * 0.42;
+    } else if (!this.isGrounded) {
+      this.leftLegPivot.rotation.x += (-0.36 - this.leftLegPivot.rotation.x) * Math.min(1, dt * 8);
+      this.rightLegPivot.rotation.x += (-0.2 - this.rightLegPivot.rotation.x) * Math.min(1, dt * 8);
+      this.leftKneePivot.rotation.x += (0.62 - this.leftKneePivot.rotation.x) * Math.min(1, dt * 8);
+      this.rightKneePivot.rotation.x += (0.45 - this.rightKneePivot.rotation.x) * Math.min(1, dt * 8);
+      this.leftArmPivot.rotation.set(-0.45, 0, 0.16);
+      this.leftForearmPivot.rotation.x = -0.35;
     } else {
       this.leftLegPivot.rotation.x *= 0.82;
       this.rightLegPivot.rotation.x *= 0.82;
+      this.leftKneePivot.rotation.x *= 0.82;
+      this.rightKneePivot.rotation.x *= 0.82;
       this.leftArmPivot.rotation.x *= 0.82;
+      this.leftArmPivot.rotation.z *= 0.82;
+      this.leftForearmPivot.rotation.x += (-0.14 - this.leftForearmPivot.rotation.x) * Math.min(1, dt * 8);
     }
 
-    const isRangedHold =
-      this.equippedToolId === 'torch' ||
-      this.equippedToolId === 'bow' ||
+    const isTwoHandFirearm =
       this.equippedToolId === 'crossbow' ||
       this.equippedToolId === 'longneck_rifle' ||
       this.equippedToolId === 'shotgun' ||
       this.equippedToolId === 'assault_rifle' ||
-      this.equippedToolId === 'tek_rifle' ||
+      this.equippedToolId === 'tek_rifle';
+    const isBow = this.equippedToolId === 'bow';
+    const isSpear = this.equippedToolId === 'spear' || this.equippedToolId === 'pike';
+    const isRangedHold =
+      this.equippedToolId === 'torch' ||
+      isBow ||
+      isTwoHandFirearm ||
       this.equippedToolId === 'spyglass';
-    const holdRaise = isRangedHold ? -0.64 : -0.16;
+    const holdRaise = isRangedHold ? -0.68 : -0.18;
+
+    const fpR = this.fpsArmsRig.rightArmPivot;
+    const fpL = this.fpsArmsRig.leftArmPivot;
+    const idleSwayX = Math.sin(this.elapsed * 1.8) * 0.006;
+    const idleSwayY = breath * 0.008;
+    const walkBobX = isMoving ? Math.cos(this.walkPhase) * (isSprinting ? 0.022 : 0.012) : 0;
+    const walkBobY = isMoving ? Math.abs(Math.sin(this.walkPhase)) * (isSprinting ? 0.026 : 0.014) : 0;
+
+    // Vị trí nghỉ chuẩn của đôi tay 1P tùy theo loại vũ khí/công cụ đang cầm
+    const baseRX = isTwoHandFirearm ? 0.28 : isBow ? 0.34 : 0.36;
+    const baseRY = isTwoHandFirearm ? -0.31 : isBow ? -0.32 : -0.34;
+    const baseRZ = isTwoHandFirearm ? -0.44 : -0.46;
+
+    const baseLX = isTwoHandFirearm
+      ? -0.13
+      : isBow
+      ? -0.2
+      : isSpear
+      ? -0.22
+      : -0.36;
+    const baseLY = isTwoHandFirearm
+      ? -0.34
+      : isBow
+      ? -0.31
+      : isSpear
+      ? -0.34
+      : this.equippedToolId
+      ? -0.42
+      : -0.35;
+    const baseLZ = isTwoHandFirearm
+      ? -0.56
+      : isBow
+      ? -0.54
+      : isSpear
+      ? -0.52
+      : -0.44;
 
     if (this.swingTimer > 0) {
       this.swingTimer = Math.max(0, this.swingTimer - dt);
       const progress = 1 - this.swingTimer / SWING_DURATION;
       const swingCurve = Math.sin(progress * Math.PI);
 
-      if (
-        this.equippedToolId === 'bow' ||
-        this.equippedToolId === 'crossbow' ||
-        this.equippedToolId === 'longneck_rifle' ||
-        this.equippedToolId === 'shotgun' ||
-        this.equippedToolId === 'assault_rifle' ||
-        this.equippedToolId === 'tek_rifle'
-      ) {
-        this.rightArmPivot.rotation.x = holdRaise - swingCurve * 0.22;
-        this.rightForearmPivot.rotation.x = -0.32 - swingCurve * 0.2;
-        this.fpsArmPivot.position.set(0.42, -0.36 + swingCurve * 0.04, -0.56 + swingCurve * 0.14);
-        this.fpsArmPivot.rotation.set(swingCurve * 0.22, 0, 0);
+      if (isBow) {
+        // Hoạt ảnh giương cung & thả dây: tay trái giữ thân cung chắc, tay phải kéo lùi về sau
+        this.leftArmPivot.rotation.set(-0.92, -0.25, 0);
+        this.leftForearmPivot.rotation.x = -0.25;
+        this.rightArmPivot.rotation.set(-0.88 - swingCurve * 0.22, 0.15, 0);
+        this.rightForearmPivot.rotation.x = -0.55 - swingCurve * 0.45;
+        fpL.position.set(baseLX, baseLY + swingCurve * 0.02, baseLZ - 0.04);
+        fpL.rotation.set(0.05, 0.32, -0.08);
+        fpR.position.set(baseRX - swingCurve * 0.08, baseRY + swingCurve * 0.03, baseRZ + swingCurve * 0.18);
+        fpR.rotation.set(swingCurve * 0.12, -swingCurve * 0.14, 0);
+      } else if (isTwoHandFirearm) {
+        // Hoạt ảnh giật nòng súng trường / shotgun / Tek rifle bằng cả 2 tay!
+        this.leftArmPivot.rotation.set(-0.78 - swingCurve * 0.16, -0.32, 0);
+        this.leftForearmPivot.rotation.x = -0.52;
+        this.rightArmPivot.rotation.set(holdRaise - swingCurve * 0.24, 0, 0);
+        this.rightForearmPivot.rotation.x = -0.38 - swingCurve * 0.18;
+        fpR.position.set(baseRX, baseRY + swingCurve * 0.045, baseRZ + swingCurve * 0.14);
+        fpR.rotation.set(swingCurve * 0.26, 0, 0);
+        fpL.position.set(baseLX, baseLY + swingCurve * 0.04, baseLZ + swingCurve * 0.12);
+        fpL.rotation.set(swingCurve * 0.24, 0.42, -0.18);
+      } else if (isSpear) {
+        // Hoạt ảnh đâm giáo tới trước
+        this.rightArmPivot.rotation.set(-0.45 - swingCurve * 0.72, 0, 0);
+        this.rightForearmPivot.rotation.x = -0.22 - swingCurve * 0.22;
+        fpR.position.set(baseRX - swingCurve * 0.06, baseRY + swingCurve * 0.05, baseRZ - swingCurve * 0.28);
+        fpR.rotation.set(-swingCurve * 0.18, swingCurve * 0.12, 0);
+        fpL.position.set(baseLX + swingCurve * 0.05, baseLY + swingCurve * 0.03, baseLZ - swingCurve * 0.16);
+        fpL.rotation.set(0.04, 0.36, -0.12);
+      } else if (!this.equippedToolId) {
+        // Tay không: đấm luân phiên tay trái / tay phải sinh động!
+        const useRight = this.bareHandPunchSide === 1;
+        if (useRight) {
+          this.rightArmPivot.rotation.set(-0.35 - swingCurve * 1.15, 0, -swingCurve * 0.18);
+          this.rightForearmPivot.rotation.x = -0.25 - swingCurve * 0.45;
+          fpR.position.set(baseRX - swingCurve * 0.16, baseRY + swingCurve * 0.1, baseRZ - swingCurve * 0.26);
+          fpR.rotation.set(-swingCurve * 0.35, swingCurve * 0.35, swingCurve * 0.25);
+          fpL.position.set(baseLX, baseLY - swingCurve * 0.03, baseLZ + swingCurve * 0.04);
+          fpL.rotation.set(0.06, -0.1, 0);
+        } else {
+          this.leftArmPivot.rotation.set(-0.35 - swingCurve * 1.15, 0, swingCurve * 0.18);
+          this.leftForearmPivot.rotation.x = -0.25 - swingCurve * 0.45;
+          fpL.position.set(baseLX + swingCurve * 0.16, baseLY + swingCurve * 0.1, baseLZ - swingCurve * 0.26);
+          fpL.rotation.set(-swingCurve * 0.35, -swingCurve * 0.35, -swingCurve * 0.25);
+          fpR.position.set(baseRX, baseRY - swingCurve * 0.03, baseRZ + swingCurve * 0.04);
+          fpR.rotation.set(0.06, 0.1, 0);
+        }
       } else {
-        this.rightArmPivot.rotation.x = -0.3 - swingCurve * 1.3;
-        this.rightArmPivot.rotation.z = -swingCurve * 0.25;
+        // Rìu, Cuốc, Chùy, Liềm, Đuốc: vung chém vòng cung mạnh mẽ
+        this.rightArmPivot.rotation.set(-0.3 - swingCurve * 1.32, 0, -swingCurve * 0.25);
         this.rightForearmPivot.rotation.x = -0.28 - swingCurve * 0.55;
-        this.fpsArmPivot.position.set(
-          0.42 - swingCurve * 0.14,
-          -0.36 + swingCurve * 0.08,
-          -0.56 - swingCurve * 0.22
+        fpR.position.set(
+          baseRX - swingCurve * 0.16,
+          baseRY + swingCurve * 0.1,
+          baseRZ - swingCurve * 0.22
         );
-        this.fpsArmPivot.rotation.set(-swingCurve * 0.9, swingCurve * 0.35, 0);
+        fpR.rotation.set(-swingCurve * 0.92, swingCurve * 0.38, swingCurve * 0.18);
+        fpL.position.set(baseLX - swingCurve * 0.03, baseLY - swingCurve * 0.02, baseLZ + swingCurve * 0.04);
+        fpL.rotation.set(0.08, -0.1, 0);
       }
     } else {
       const idleWalkArm = isMoving ? Math.sin(this.walkPhase) * 0.38 : 0;
+      if (isTwoHandFirearm) {
+        this.leftArmPivot.rotation.set(-0.74, -0.32, 0);
+        this.leftForearmPivot.rotation.x = -0.52;
+      } else if (isBow) {
+        this.leftArmPivot.rotation.set(-0.84, -0.22, 0);
+        this.leftForearmPivot.rotation.x = -0.24;
+      }
       this.rightArmPivot.rotation.x = this.equippedToolId
-        ? holdRaise + idleWalkArm * 0.35
+        ? holdRaise + idleWalkArm * 0.32
         : idleWalkArm;
+      this.rightArmPivot.rotation.y = 0;
       this.rightArmPivot.rotation.z = 0;
       this.rightForearmPivot.rotation.x = this.equippedToolId
         ? -0.38
-        : -0.14 - (isMoving ? Math.max(0, Math.sin(this.walkPhase)) * 0.28 : 0);
+        : -0.16 - (isMoving ? Math.max(0, Math.sin(this.walkPhase)) * 0.28 : 0);
 
-      const bob = isMoving ? Math.sin(this.walkPhase * 2) * 0.015 : 0;
-      this.fpsArmPivot.position.set(0.42, -0.36 + bob, -0.56);
-      this.fpsArmPivot.rotation.set(0, 0, 0);
+      fpR.position.set(
+        baseRX + walkBobX + idleSwayX,
+        baseRY - walkBobY + idleSwayY,
+        baseRZ
+      );
+      fpR.rotation.set(isSprinting ? -0.14 : 0, isTwoHandFirearm ? -0.06 : 0, 0);
+
+      fpL.position.set(
+        baseLX - walkBobX * 0.7 - idleSwayX,
+        baseLY - walkBobY * 0.8 + idleSwayY,
+        baseLZ
+      );
+      fpL.rotation.set(
+        isSprinting && !isTwoHandFirearm ? -0.12 : 0.04,
+        isTwoHandFirearm ? 0.42 : isBow ? 0.32 : isSpear ? 0.35 : -0.06,
+        isTwoHandFirearm ? -0.18 : 0
+      );
     }
   }
 

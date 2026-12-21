@@ -1115,15 +1115,24 @@ export class MultiplayerManager {
       );
       const isMoving = horizontalSpeed > 0.04;
 
-      // Hoạt ảnh bước đi / chạy / ngồi cưỡi / vung tay đánh
+      // Hoạt ảnh bước đi 2 đốt / chạy nghiêng người / ngồi cưỡi / băng đô bay / vung tay đánh
       const breath = Math.sin(elapsed * 2.5);
-      entry.rig.upperBodyPivot.position.y = 0.84 + breath * 0.012;
+      entry.rig.upperBodyPivot.position.y = 0.9 + breath * 0.012;
+      entry.rig.headbandTailL.rotation.x =
+        (entry.isRunning ? 0.32 : 0.06) + Math.sin(elapsed * (entry.isRunning ? 8 : 3)) * 0.14;
+      entry.rig.headbandTailR.rotation.x =
+        (entry.isRunning ? 0.28 : 0.05) + Math.cos(elapsed * (entry.isRunning ? 8.5 : 3.2)) * 0.14;
 
       if (entry.mountedDinoId) {
-        entry.rig.leftLegPivot.rotation.x = -1.1;
-        entry.rig.rightLegPivot.rotation.x = -1.1;
-        entry.rig.leftArmPivot.rotation.x = -0.6;
-        entry.rig.rightArmPivot.rotation.x = -0.6;
+        entry.rig.upperBodyPivot.rotation.x = 0.1;
+        entry.rig.leftLegPivot.rotation.set(-0.92, 0, 0.24);
+        entry.rig.rightLegPivot.rotation.set(-0.92, 0, -0.24);
+        entry.rig.leftKneePivot.rotation.x = 1.05;
+        entry.rig.rightKneePivot.rotation.x = 1.05;
+        entry.rig.leftArmPivot.rotation.set(-0.65, 0, -0.12);
+        entry.rig.leftForearmPivot.rotation.x = -0.42;
+        entry.rig.rightArmPivot.rotation.set(-0.65, 0, 0.12);
+        entry.rig.rightForearmPivot.rotation.x = -0.42;
         entry.rig.blobShadow.visible = false;
       } else {
         entry.rig.blobShadow.visible = true;
@@ -1132,27 +1141,36 @@ export class MultiplayerManager {
           this.world.waterLevel - 0.55
         );
         entry.rig.blobShadow.position.y = -Math.max(0, entry.currentPos.y - groundY) + 0.06;
+        entry.rig.leftLegPivot.rotation.z = 0;
+        entry.rig.rightLegPivot.rotation.z = 0;
+        entry.rig.upperBodyPivot.rotation.x = isMoving ? (entry.isRunning ? 0.16 : 0.05) : 0;
 
         if (isMoving) {
           entry.walkPhase += dt * (entry.isRunning ? 13 : 8.5);
           const legSwing = Math.sin(entry.walkPhase) * (entry.isRunning ? 0.78 : 0.52);
           entry.rig.leftLegPivot.rotation.x = legSwing;
           entry.rig.rightLegPivot.rotation.x = -legSwing;
-          entry.rig.leftArmPivot.rotation.x = -legSwing * 0.65;
+          entry.rig.leftKneePivot.rotation.x = Math.max(0.06, -Math.cos(entry.walkPhase) * 0.65);
+          entry.rig.rightKneePivot.rotation.x = Math.max(0.06, Math.cos(entry.walkPhase) * 0.65);
+          entry.rig.leftArmPivot.rotation.set(-legSwing * 0.65, 0, 0);
+          entry.rig.leftForearmPivot.rotation.x = -0.22;
         } else {
           entry.rig.leftLegPivot.rotation.x *= 0.82;
           entry.rig.rightLegPivot.rotation.x *= 0.82;
+          entry.rig.leftKneePivot.rotation.x *= 0.82;
+          entry.rig.rightKneePivot.rotation.x *= 0.82;
           entry.rig.leftArmPivot.rotation.x *= 0.82;
+          entry.rig.leftForearmPivot.rotation.x = -0.14;
         }
 
         if (entry.isAttacking) {
           entry.swingPhase += dt * 15;
           const swing = Math.abs(Math.sin(entry.swingPhase));
-          entry.rig.rightArmPivot.rotation.x = -0.35 - swing * 1.25;
+          entry.rig.rightArmPivot.rotation.set(-0.35 - swing * 1.25, 0, 0);
           entry.rig.rightForearmPivot.rotation.x = -0.3 - swing * 0.5;
         } else {
           entry.swingPhase = 0;
-          entry.rig.rightArmPivot.rotation.x = entry.heldItemId ? -0.35 : 0;
+          entry.rig.rightArmPivot.rotation.set(entry.heldItemId ? -0.35 : 0, 0, 0);
           entry.rig.rightForearmPivot.rotation.x = entry.heldItemId ? -0.35 : -0.14;
         }
       }

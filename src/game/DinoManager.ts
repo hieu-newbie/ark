@@ -101,7 +101,12 @@ export interface DinoEntity {
   wings?: [THREE.Group, THREE.Group];
   outerWings?: [THREE.Group, THREE.Group];
   tailPivot?: THREE.Group;
+  tailSegments?: THREE.Group[];
   headPivot?: THREE.Group;
+  neckPivot?: THREE.Group;
+  jawPivot?: THREE.Group;
+  extraJawPivots?: THREE.Group[];
+  foreArms?: [THREE.Group, THREE.Group];
   saddleMesh?: THREE.Group;
   blobShadow: THREE.Mesh;
   animSeed: number;
@@ -471,7 +476,12 @@ export class DinoManager {
       wings: rig.wings,
       outerWings: rig.outerWings,
       tailPivot: rig.tailPivot,
+      tailSegments: rig.tailSegments,
       headPivot: rig.headPivot,
+      neckPivot: rig.neckPivot,
+      jawPivot: rig.jawPivot,
+      extraJawPivots: rig.extraJawPivots,
+      foreArms: rig.foreArms,
       saddleMesh: rig.saddleMesh,
       blobShadow: rig.blobShadow,
       animSeed: Math.random() * Math.PI * 2,
@@ -666,7 +676,12 @@ export class DinoManager {
     dino.wings = newRig.wings;
     dino.outerWings = newRig.outerWings;
     dino.tailPivot = newRig.tailPivot;
+    dino.tailSegments = newRig.tailSegments;
     dino.headPivot = newRig.headPivot;
+    dino.neckPivot = newRig.neckPivot;
+    dino.jawPivot = newRig.jawPivot;
+    dino.extraJawPivots = newRig.extraJawPivots;
+    dino.foreArms = newRig.foreArms;
     dino.saddleMesh = newRig.saddleMesh;
     dino.blobShadow = newRig.blobShadow;
     dino.riderSeatLocal = newRig.riderSeatLocal;
@@ -2798,19 +2813,40 @@ export class DinoManager {
       }
     }
 
-    // Đuôi vẫy nhẹ khi đứng yên & quẫy mạnh hơn khi di chuyển / bơi (Megalodon!)
-    if (dino.tailPivot) {
-      const tailFreq = dino.species === 'megalodon' ? 5.5 : moveSpeed > 0.2 ? 3.2 : 1.7;
-      const tailAmp = dino.species === 'megalodon' ? 0.38 : moveSpeed > 0.2 ? 0.24 : 0.14;
+    // Đuôi uốn lượn mềm mại hình chữ S đa đốt khi đi / bơi / đứng yên!
+    const isAquaticSwimmer =
+      cfg.habitat === 'aquatic' ||
+      (cfg.habitat === 'semi_aquatic' && dino.position.y <= this.world.waterLevel + 0.35);
+    if (dino.tailSegments && dino.tailSegments.length > 0) {
+      const tailFreq = isAquaticSwimmer ? 5.6 : moveSpeed > 0.2 ? 3.4 : 1.7;
+      const tailAmp = isAquaticSwimmer ? 0.34 : moveSpeed > 0.2 ? 0.22 : 0.12;
+      for (let s = 0; s < dino.tailSegments.length; s++) {
+        const seg = dino.tailSegments[s];
+        const phase = elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.32 - s * 0.72;
+        seg.rotation.y = Math.sin(phase) * tailAmp * (1 + s * 0.16);
+      }
+    } else if (dino.tailPivot) {
+      const tailFreq = isAquaticSwimmer ? 5.5 : moveSpeed > 0.2 ? 3.2 : 1.7;
+      const tailAmp = isAquaticSwimmer ? 0.38 : moveSpeed > 0.2 ? 0.24 : 0.14;
       dino.tailPivot.rotation.y =
         Math.sin(elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.35) * tailAmp;
+    }
+
+    // Cổ vươn nhẹ theo nhịp thở khi đứng yên & chồm tới khi tấn công
+    if (dino.neckPivot) {
+      const neckBreath = Math.sin(elapsed * 2.55 + dino.animSeed) * 0.055;
+      const lungePitch =
+        dino.attackAnimTimer > 0
+          ? Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI) * 0.26
+          : 0;
+      dino.neckPivot.rotation.x = neckBreath + lungePitch;
     }
 
     // Đầu quay nhìn xung quanh tự nhiên khi đứng yên & cúi mạnh khi cắn/húc
     if (dino.headPivot) {
       if (dino.attackAnimTimer > 0) {
-        const p = Math.sin((dino.attackAnimTimer / 0.34) * Math.PI);
-        dino.headPivot.rotation.x = p * 0.55;
+        const p = Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI);
+        dino.headPivot.rotation.x = p * 0.42;
         dino.headPivot.rotation.y *= 0.8;
       } else {
         dino.headPivot.rotation.x = Math.sin(elapsed * 2.1 + dino.animSeed) * 0.06;
@@ -2820,6 +2856,38 @@ export class DinoManager {
               Math.sin(elapsed * 0.38 + dino.animSeed * 2.1) * 0.12
             : 0;
         dino.headPivot.rotation.y += (lookYaw - dino.headPivot.rotation.y) * Math.min(1, dt * 3.5);
+      }
+    }
+
+    // Hàm dưới há rộng khi cắn / gầm / phun nguyên tố & hơi hé gầm gừ khi đuổi đánh!
+    const animateJaw = (jaw: THREE.Group, phaseOffset: number) => {
+      let targetOpen = 0.02 + Math.max(0, Math.sin(elapsed * 2.55 + dino.animSeed + phaseOffset)) * 0.04;
+      if (dino.attackAnimTimer > 0) {
+        const p = Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI);
+        targetOpen = 0.08 + p * 0.56;
+      } else if (dino.aiState === 'chase' || dino.aiState === 'warning') {
+        targetOpen = 0.16 + Math.sin(elapsed * 7.5 + phaseOffset) * 0.08;
+      }
+      jaw.rotation.x += (targetOpen - jaw.rotation.x) * Math.min(1, dt * 16);
+    };
+    if (dino.jawPivot) {
+      animateJaw(dino.jawPivot, 0);
+    }
+    if (dino.extraJawPivots) {
+      dino.extraJawPivots.forEach((j, idx) => animateJaw(j, (idx + 1) * 0.65));
+    }
+
+    // Hoạt ảnh cào tay trước (đặc biệt ấn tượng cho Therizinosaurus & thú 2 chân)
+    if (dino.foreArms) {
+      const [armL, armR] = dino.foreArms;
+      if (dino.attackAnimTimer > 0) {
+        const slash = Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI);
+        armL.rotation.x = -slash * 0.95;
+        armR.rotation.x = -slash * 0.85;
+      } else {
+        const idleSwing = Math.sin(elapsed * 2.4 + dino.animSeed) * 0.08;
+        armL.rotation.x += (idleSwing - armL.rotation.x) * Math.min(1, dt * 8);
+        armR.rotation.x += (-idleSwing - armR.rotation.x) * Math.min(1, dt * 8);
       }
     }
   }

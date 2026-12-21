@@ -25,6 +25,12 @@ export interface ProceduralTextureSet {
   dinoArmorBump: THREE.CanvasTexture;
   dinoFeathersDiffuse: THREE.CanvasTexture;
   dinoFeathersBump: THREE.CanvasTexture;
+  skinDiffuse: THREE.CanvasTexture;
+  skinBump: THREE.CanvasTexture;
+  furDiffuse: THREE.CanvasTexture;
+  furBump: THREE.CanvasTexture;
+  metalBrushedDiffuse: THREE.CanvasTexture;
+  metalBrushedBump: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -395,6 +401,28 @@ function generateLeatherPair(): {
   };
 }
 
+function finalizeCounterShadedTexture(
+  canvas: HTMLCanvasElement,
+  repeatX: number,
+  isColor: boolean
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(repeatX, 1);
+  if (isColor) {
+    tex.colorSpace = THREE.SRGBColorSpace;
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Tạo vân da sinh vật 2 tông màu Counter-shading chuyên nghiệp:
+ * - Nửa trên (v gần 1, lưng/sống lưng): màu đậm giàu hoa văn vảy/sọc/đốm/giáp/lông vũ rõ nét.
+ * - Vùng hông (v giữa): chuyển sắc hữu cơ tự nhiên có đốm loang.
+ * - Nửa dưới (v gần 0, bụng): màu sáng dịu với các nếp da bụng mềm mại.
+ */
 function generateDinoSkinPair(
   pattern: 'scales' | 'stripes' | 'armor' | 'feathers',
   seed: number
@@ -403,110 +431,327 @@ function generateDinoSkinPair(
   const [cBump, ctxBump] = createCanvas();
   const rand = makeRand(seed);
 
-  // Giữ nền sáng trung tính để màu loài nhân lên giữ đúng sắc thái tự nhiên nhưng giàu chi tiết da
-  ctxCol.fillStyle = '#e8e8e6';
+  // Nền Counter-shading dọc (Canvas y=0 là đỉnh lưng v=1, y=TEX_SIZE là bụng v=0)
+  const csGrad = ctxCol.createLinearGradient(0, 0, 0, TEX_SIZE);
+  csGrad.addColorStop(0.0, '#b8b6b0');
+  csGrad.addColorStop(0.28, '#cfcdc6');
+  csGrad.addColorStop(0.55, '#e2dfd7');
+  csGrad.addColorStop(0.76, '#f4efe2');
+  csGrad.addColorStop(1.0, '#fff9ec');
+  ctxCol.fillStyle = csGrad;
   ctxCol.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
   ctxBump.fillStyle = '#808080';
   ctxBump.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
+  // Vẽ đường ngang nhẹ chỉ lặp theo X (seamless wrapS)
+  const drawWrapXEllipse = (
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    rot: number,
+    fillStyle: string
+  ) => {
+    ctx.fillStyle = fillStyle;
+    for (const ox of [-TEX_SIZE, 0, TEX_SIZE]) {
+      const px = x + ox;
+      if (px + rx < -4 || px - rx > TEX_SIZE + 4) continue;
+      ctx.beginPath();
+      ctx.ellipse(px, y, rx, ry, rot, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+
   if (pattern === 'scales') {
-    // Vảy bò sát đậm nhạt (Rex, Spino, Megalodon)
-    const step = 18;
+    // Vảy bò sát lục giác/kim cương dày sắc nét trên lưng -> vảy nhỏ & nếp bụng phía dưới
+    const step = 12;
     for (let row = 0; row < TEX_SIZE / step + 1; row++) {
+      const y = row * step;
+      const ventralFactor = y / TEX_SIZE;
       for (let col = 0; col < TEX_SIZE / step + 1; col++) {
         const x = col * step + (row % 2) * (step * 0.5);
-        const y = row * step;
         const shade = rand();
-        drawWrappedEllipse(
-          ctxCol,
-          x,
-          y,
-          step * 0.46,
-          step * 0.4,
-          0,
-          shade < 0.35 ? 'rgba(60,60,55,0.22)' : 'rgba(255,255,245,0.16)'
-        );
-        drawWrappedEllipse(ctxBump, x, y, step * 0.44, step * 0.38, 0, 'rgba(225,225,225,0.5)');
-        drawWrappedEllipse(ctxBump, x, y + 3, step * 0.42, step * 0.16, 0, 'rgba(30,30,30,0.45)');
+        if (ventralFactor < 0.72) {
+          const darkAlpha = (1 - ventralFactor * 0.85) * (shade < 0.4 ? 0.34 : 0.16);
+          drawWrapXEllipse(
+            ctxCol,
+            x,
+            y,
+            step * 0.46,
+            step * 0.38,
+            0,
+            shade < 0.42
+              ? `rgba(42,38,34,${darkAlpha.toFixed(3)})`
+              : `rgba(255,250,240,${(0.14 + ventralFactor * 0.08).toFixed(3)})`
+          );
+          drawWrapXEllipse(ctxBump, x, y, step * 0.44, step * 0.36, 0, 'rgba(235,235,235,0.62)');
+          drawWrapXEllipse(ctxBump, x, y + 2.4, step * 0.44, step * 0.15, 0, 'rgba(22,22,22,0.58)');
+        } else {
+          // Nếp da bụng mềm chạy ngang ở phần dưới
+          drawWrapXEllipse(ctxBump, x, y, step * 0.72, step * 0.24, 0, 'rgba(205,205,205,0.36)');
+          drawWrapXEllipse(ctxBump, x, y + 2.2, step * 0.72, step * 0.12, 0, 'rgba(55,55,55,0.32)');
+        }
       }
     }
-    // Đốm loang lớn tự nhiên
-    for (let i = 0; i < 32; i++) {
-      drawWrappedEllipse(
+    // Đốm loang đậm ở vùng lưng & chuyển tiếp hông
+    for (let i = 0; i < 48; i++) {
+      const y = rand() * TEX_SIZE * 0.62;
+      const rx = 10 + rand() * 20;
+      const ry = 6 + rand() * 12;
+      drawWrapXEllipse(
         ctxCol,
         rand() * TEX_SIZE,
-        rand() * TEX_SIZE,
-        12 + rand() * 22,
-        8 + rand() * 14,
-        rand() * Math.PI,
-        'rgba(40,40,38,0.22)'
+        y,
+        rx,
+        ry,
+        (rand() - 0.5) * 0.9,
+        `rgba(32,28,24,${(0.32 * (1 - y / (TEX_SIZE * 0.72))).toFixed(3)})`
       );
     }
   } else if (pattern === 'stripes') {
-    // Sọc vằn lưng + đốm (Raptor, Parasaur, Cat)
-    for (let i = 0; i < 10; i++) {
-      const y = (i / 10) * TEX_SIZE + rand() * 10;
-      const h = 8 + rand() * 12;
-      ctxCol.fillStyle = 'rgba(42,36,32,0.34)';
-      ctxBump.fillStyle = 'rgba(55,55,55,0.4)';
-      ctxCol.beginPath();
-      ctxCol.moveTo(0, y);
-      for (let x = 0; x <= TEX_SIZE; x += 32) {
-        ctxCol.lineTo(x, y + Math.sin(x * 0.05 + i) * 9);
+    // Sọc vằn lưng kiểu Raptor / Hổ răng kiếm / Spino kéo từ sống lưng xuống giữa hông
+    const stripeCount = 12;
+    for (let i = 0; i < stripeCount; i++) {
+      const cx = (i / stripeCount) * TEX_SIZE + rand() * 8;
+      const w = 7 + rand() * 10;
+      const reachY = TEX_SIZE * (0.48 + rand() * 0.22);
+      for (const ox of [-TEX_SIZE, 0, TEX_SIZE]) {
+        const sx = cx + ox;
+        if (sx + w * 2 < 0 || sx - w * 2 > TEX_SIZE) continue;
+        const grad = ctxCol.createLinearGradient(sx, 0, sx, reachY);
+        grad.addColorStop(0.0, 'rgba(28,24,20,0.52)');
+        grad.addColorStop(0.65, 'rgba(38,32,26,0.38)');
+        grad.addColorStop(1.0, 'rgba(38,32,26,0.0)');
+        ctxCol.fillStyle = grad;
+        ctxCol.beginPath();
+        ctxCol.moveTo(sx - w * 0.55, 0);
+        for (let y = 0; y <= reachY; y += 18) {
+          const wave = Math.sin(y * 0.045 + i * 1.4) * 6;
+          const taper = 1 - (y / reachY) * 0.68;
+          ctxCol.lineTo(sx + wave + w * 0.5 * taper, y);
+        }
+        for (let y = reachY; y >= 0; y -= 18) {
+          const wave = Math.sin(y * 0.045 + i * 1.4) * 6;
+          const taper = 1 - (y / reachY) * 0.68;
+          ctxCol.lineTo(sx + wave - w * 0.5 * taper, y);
+        }
+        ctxCol.closePath();
+        ctxCol.fill();
       }
-      ctxCol.lineTo(TEX_SIZE, y + h);
-      for (let x = TEX_SIZE; x >= 0; x -= 32) {
-        ctxCol.lineTo(x, y + h + Math.sin(x * 0.05 + i) * 9);
-      }
-      ctxCol.closePath();
-      ctxCol.fill();
     }
-    for (let i = 0; i < 180; i++) {
+    // Hạt vảy mịn & lỗ chân lông sần trên toàn bề mặt
+    for (let i = 0; i < 360; i++) {
       const x = rand() * TEX_SIZE;
       const y = rand() * TEX_SIZE;
-      drawWrappedEllipse(ctxCol, x, y, 2 + rand() * 5, 2 + rand() * 4, rand() * Math.PI, 'rgba(255,255,245,0.18)');
-      drawWrappedEllipse(ctxBump, x, y, 3 + rand() * 5, 3 + rand() * 4, rand() * Math.PI, 'rgba(210,210,210,0.38)');
+      const r = 2 + rand() * 3.5;
+      drawWrapXEllipse(
+        ctxCol,
+        x,
+        y,
+        r * 1.2,
+        r * 0.85,
+        rand() * Math.PI,
+        y < TEX_SIZE * 0.65 ? 'rgba(255,248,235,0.16)' : 'rgba(180,165,145,0.12)'
+      );
+      drawWrapXEllipse(
+        ctxBump,
+        x,
+        y,
+        r * 1.25,
+        r * 0.9,
+        rand() * Math.PI,
+        rand() > 0.45 ? 'rgba(220,220,220,0.45)' : 'rgba(42,42,42,0.4)'
+      );
     }
   } else if (pattern === 'armor') {
-    // Vân giáp xương & vết nứt cổ (Trike, Anky, Doed)
-    for (let i = 0; i < 95; i++) {
+    // Vân giáp xương (osteoderms) dày nổi khối ở phần lưng + da nhăn sáng ở bụng
+    for (let i = 0; i < 120; i++) {
       const x = rand() * TEX_SIZE;
-      const y = rand() * TEX_SIZE;
-      const rx = 10 + rand() * 16;
-      const ry = 8 + rand() * 14;
-      const rot = rand() * Math.PI;
-      drawWrappedEllipse(ctxCol, x, y, rx, ry, rot, 'rgba(85,78,68,0.24)');
-      drawWrappedEllipse(ctxCol, x - 2, y - 2, rx * 0.72, ry * 0.72, rot, 'rgba(255,250,240,0.2)');
-      drawWrappedEllipse(ctxBump, x, y, rx, ry, rot, 'rgba(235,235,235,0.58)');
-      drawWrappedEllipse(ctxBump, x, y, rx * 0.45, ry * 0.45, rot, 'rgba(255,255,255,0.65)');
+      const y = rand() * TEX_SIZE * 0.74;
+      const rx = 8 + rand() * 14;
+      const ry = 6 + rand() * 11;
+      const rot = (rand() - 0.5) * 0.8;
+      drawWrapXEllipse(ctxCol, x, y, rx, ry, rot, 'rgba(62,54,46,0.32)');
+      drawWrapXEllipse(ctxCol, x - 1.5, y - 1.5, rx * 0.74, ry * 0.7, rot, 'rgba(255,248,236,0.22)');
+      drawWrapXEllipse(ctxBump, x, y, rx, ry, rot, 'rgba(240,240,240,0.65)');
+      drawWrapXEllipse(ctxBump, x, y, rx * 0.45, ry * 0.42, rot, 'rgba(255,255,255,0.78)');
+      drawWrapXEllipse(ctxBump, x, y + ry * 0.65, rx * 0.9, ry * 0.25, rot, 'rgba(25,25,25,0.52)');
+    }
+    // Nếp gấp da dày ở bụng
+    for (let y = TEX_SIZE * 0.74; y < TEX_SIZE; y += 11) {
+      ctxBump.fillStyle = 'rgba(45,45,45,0.34)';
+      ctxBump.fillRect(0, y, TEX_SIZE, 2.5);
+      ctxBump.fillStyle = 'rgba(215,215,215,0.34)';
+      ctxBump.fillRect(0, y + 2.5, TEX_SIZE, 3);
     }
   } else {
-    // Vân lông vũ xếp lớp (Dodo, Theri, Pteranodon, Argentavis)
-    for (let i = 0; i < 240; i++) {
+    // Lông vũ / lông thú mịn xếp lớp theo chiều thân + bụng lông tơ sáng
+    for (let i = 0; i < 420; i++) {
       const x = rand() * TEX_SIZE;
       const y = rand() * TEX_SIZE;
-      const rx = 4 + rand() * 6;
-      const ry = 10 + rand() * 14;
-      const bright = rand() > 0.45;
-      drawWrappedEllipse(
+      const rx = 3 + rand() * 4.5;
+      const ry = 9 + rand() * 13;
+      const tilt = (rand() - 0.5) * 0.3;
+      const isBelly = y > TEX_SIZE * 0.66;
+      const bright = isBelly ? rand() > 0.22 : rand() > 0.55;
+      drawWrapXEllipse(
         ctxCol,
         x,
         y,
         rx,
         ry,
-        (rand() - 0.5) * 0.35,
-        bright ? 'rgba(255,252,245,0.26)' : 'rgba(65,58,52,0.24)'
+        tilt,
+        bright ? 'rgba(255,252,244,0.28)' : 'rgba(52,44,36,0.28)'
       );
-      drawWrappedEllipse(
+      drawWrapXEllipse(
         ctxBump,
         x,
         y,
         rx,
         ry,
-        (rand() - 0.5) * 0.35,
-        bright ? 'rgba(225,225,225,0.48)' : 'rgba(45,45,45,0.42)'
+        tilt,
+        bright ? 'rgba(232,232,232,0.52)' : 'rgba(38,38,38,0.46)'
       );
     }
+  }
+
+  // Dải nhấn sống lưng tối đậm tạo khối cơ bắp nổi bật từ góc nhìn trên
+  const spineGrad = ctxCol.createLinearGradient(0, 0, 0, TEX_SIZE * 0.24);
+  spineGrad.addColorStop(0.0, 'rgba(24,20,16,0.26)');
+  spineGrad.addColorStop(1.0, 'rgba(24,20,16,0.0)');
+  ctxCol.fillStyle = spineGrad;
+  ctxCol.fillRect(0, 0, TEX_SIZE, TEX_SIZE * 0.24);
+
+  return {
+    diffuse: finalizeCounterShadedTexture(cCol, 2, true),
+    bump: finalizeCounterShadedTexture(cBump, 2, false),
+  };
+}
+
+function generateHumanSkinPair(): {
+  diffuse: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const [cCol, ctxCol] = createCanvas();
+  const [cBump, ctxBump] = createCanvas();
+  const rand = makeRand(901);
+
+  ctxCol.fillStyle = '#f2e6dc';
+  ctxCol.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+  ctxBump.fillStyle = '#808080';
+  ctxBump.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+  // Sắc da tự nhiên có độ ấm nhẹ & lỗ chân lông siêu mịn (xóa cảm giác nhựa trơn)
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * TEX_SIZE;
+    const y = rand() * TEX_SIZE;
+    const r = 3 + rand() * 8;
+    drawWrappedEllipse(
+      ctxCol,
+      x,
+      y,
+      r,
+      r * 0.85,
+      rand() * Math.PI,
+      rand() > 0.5 ? 'rgba(255,232,216,0.14)' : 'rgba(205,152,126,0.1)'
+    );
+    drawWrappedEllipse(
+      ctxBump,
+      x,
+      y,
+      1.8 + rand() * 2.2,
+      1.8 + rand() * 2.2,
+      0,
+      rand() > 0.5 ? 'rgba(175,175,175,0.26)' : 'rgba(95,95,95,0.24)'
+    );
+  }
+
+  return {
+    diffuse: finalizeTexture(cCol, 2, 2, true),
+    bump: finalizeTexture(cBump, 2, 2, false),
+  };
+}
+
+function generateFurArmorPair(): {
+  diffuse: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const [cCol, ctxCol] = createCanvas();
+  const [cBump, ctxBump] = createCanvas();
+  const rand = makeRand(902);
+
+  ctxCol.fillStyle = '#d8cec2';
+  ctxCol.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+  ctxBump.fillStyle = '#787878';
+  ctxBump.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+  for (let i = 0; i < 650; i++) {
+    const x = rand() * TEX_SIZE;
+    const y = rand() * TEX_SIZE;
+    const w = 1.6 + rand() * 2.6;
+    const h = 10 + rand() * 14;
+    const rot = (rand() - 0.5) * 0.45;
+    const light = rand() > 0.46;
+    drawWrappedEllipse(
+      ctxCol,
+      x,
+      y,
+      w,
+      h,
+      rot,
+      light ? 'rgba(255,250,242,0.34)' : 'rgba(82,64,48,0.32)'
+    );
+    drawWrappedEllipse(
+      ctxBump,
+      x,
+      y,
+      w,
+      h,
+      rot,
+      light ? 'rgba(235,235,235,0.58)' : 'rgba(30,30,30,0.52)'
+    );
+  }
+
+  return {
+    diffuse: finalizeTexture(cCol, 2, 2, true),
+    bump: finalizeTexture(cBump, 2, 2, false),
+  };
+}
+
+function generateBrushedMetalPair(): {
+  diffuse: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const [cCol, ctxCol] = createCanvas();
+  const [cBump, ctxBump] = createCanvas();
+  const rand = makeRand(903);
+
+  ctxCol.fillStyle = '#dce2ea';
+  ctxCol.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+  ctxBump.fillStyle = '#808080';
+  ctxBump.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+  // Vệt xước phay kim loại ngang + vết búa rèn nhẹ
+  for (let i = 0; i < 320; i++) {
+    const y = rand() * TEX_SIZE;
+    const bright = rand() > 0.5;
+    ctxCol.fillStyle = bright ? 'rgba(255,255,255,0.2)' : 'rgba(80,92,108,0.18)';
+    ctxCol.fillRect(0, y, TEX_SIZE, 1 + rand() * 1.5);
+    ctxBump.fillStyle = bright ? 'rgba(215,215,215,0.32)' : 'rgba(45,45,45,0.32)';
+    ctxBump.fillRect(0, y, TEX_SIZE, 1 + rand() * 1.5);
+  }
+  for (let i = 0; i < 40; i++) {
+    drawWrappedEllipse(
+      ctxBump,
+      rand() * TEX_SIZE,
+      rand() * TEX_SIZE,
+      6 + rand() * 10,
+      5 + rand() * 8,
+      rand() * Math.PI,
+      'rgba(60,60,60,0.28)'
+    );
   }
 
   return {
@@ -600,6 +845,9 @@ export function getProceduralTextures(): ProceduralTextureSet {
   const stripes = generateDinoSkinPair('stripes', 602);
   const armor = generateDinoSkinPair('armor', 603);
   const feathers = generateDinoSkinPair('feathers', 604);
+  const skin = generateHumanSkinPair();
+  const fur = generateFurArmorPair();
+  const metalBrushed = generateBrushedMetalPair();
 
   const sandDiffuse = generateSingleBiomeTexture(
     111,
@@ -652,6 +900,12 @@ export function getProceduralTextures(): ProceduralTextureSet {
     armor.bump,
     feathers.diffuse,
     feathers.bump,
+    skin.diffuse,
+    skin.bump,
+    fur.diffuse,
+    fur.bump,
+    metalBrushed.diffuse,
+    metalBrushed.bump,
   ];
 
   cachedSet = {
@@ -679,6 +933,12 @@ export function getProceduralTextures(): ProceduralTextureSet {
     dinoArmorBump: armor.bump,
     dinoFeathersDiffuse: feathers.diffuse,
     dinoFeathersBump: feathers.bump,
+    skinDiffuse: skin.diffuse,
+    skinBump: skin.bump,
+    furDiffuse: fur.diffuse,
+    furBump: fur.bump,
+    metalBrushedDiffuse: metalBrushed.diffuse,
+    metalBrushedBump: metalBrushed.bump,
     dispose: () => {
       allTextures.forEach((t) => t.dispose());
       cachedSet = null;
