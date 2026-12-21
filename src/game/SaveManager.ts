@@ -15,6 +15,7 @@ import {
   TrapItemKey,
 } from '../types/game';
 import { SerializedBuilding } from './BuildingManager';
+import { DEFAULT_WORLD_SEED } from './WorldGenerator';
 
 export const SAVE_STORAGE_KEY = 'ark_pocket_3d_save_v1';
 export const CAMERA_SENSITIVITY_STORAGE_KEY = 'ark_pocket_3d_camera_sensitivity';
@@ -114,6 +115,7 @@ export interface SerializedTrap {
 export interface ArkSaveData {
   version: 1;
   savedAt: number;
+  worldSeed?: number;
   dayCount: number;
   timeOfDay: number;
   settings: GameSettings;
@@ -245,6 +247,10 @@ export function validateSaveData(
   const data: ArkSaveData = {
     version: 1,
     savedAt: typeof obj.savedAt === 'number' ? obj.savedAt : Date.now(),
+    worldSeed:
+      typeof obj.worldSeed === 'number' && Number.isFinite(obj.worldSeed) && obj.worldSeed > 0
+        ? Math.floor(obj.worldSeed)
+        : DEFAULT_WORLD_SEED,
     dayCount: typeof obj.dayCount === 'number' && obj.dayCount >= 1 ? Math.floor(obj.dayCount) : 1,
     timeOfDay:
       typeof obj.timeOfDay === 'number' && Number.isFinite(obj.timeOfDay)

@@ -190,8 +190,8 @@ const POOP_LIFETIME = 180;
 const MAX_POOPS = 26;
 const TARGET_WILD_MIN = 22;
 const TARGET_WILD_MAX = 28;
-const ACTIVE_SPAWN_RADIUS = 152;
-const DESPAWN_RADIUS = 210;
+const ACTIVE_SPAWN_RADIUS = 180;
+const DESPAWN_RADIUS = 260;
 
 export class DinoManager {
   public readonly group = new THREE.Group();
@@ -307,9 +307,9 @@ export class DinoManager {
       }
     }
 
-    // Bổ sung đủ mật độ ban đầu (22–28 con hoang dã) trong bán kính 152 quanh người chơi theo đúng Biome & Rarity
+    // Bổ sung đủ mật độ ban đầu (22–28 con hoang dã) trong bán kính 40–180 quanh người chơi theo đúng Biome & Rarity
     for (let i = 0; i < 19; i++) {
-      this.spawnOneAroundPlayer(spawn, 28, ACTIVE_SPAWN_RADIUS);
+      this.spawnOneAroundPlayer(spawn, 40, ACTIVE_SPAWN_RADIUS);
     }
   }
 
@@ -345,7 +345,7 @@ export class DinoManager {
    */
   private spawnOneAroundPlayer(
     playerPos: THREE.Vector3,
-    minDist = 42,
+    minDist = 40,
     maxDist = ACTIVE_SPAWN_RADIUS
   ): boolean {
     const safeSpawn = this.world.getSafeSpawnPoint();
@@ -355,9 +355,6 @@ export class DinoManager {
       const dist = minDist + Math.random() * (maxDist - minDist);
       const cx = playerPos.x + Math.cos(angle) * dist;
       const cz = playerPos.z + Math.sin(angle) * dist;
-
-      // Giữ trong phạm vi bản đồ 1040x1040 (bao gồm đại dương quanh đảo 800x800)
-      if (Math.hypot(cx, cz) > 480) continue;
 
       const biome = getBiomeAt(cx, cz);
       const cy = this.world.getTerrainHeight(cx, cz);
@@ -443,11 +440,11 @@ export class DinoManager {
       }
     }
 
-    // Luôn duy trì 20–24 sinh vật hoang dã quanh người chơi đúng Biome hiện tại
+    // Luôn duy trì 22–28 sinh vật hoang dã quanh người chơi đúng Biome hiện tại (40–180 đơn vị)
     if (wildNear < TARGET_WILD_MIN) {
       const batch = Math.min(3, TARGET_WILD_MAX - wildNear);
       for (let k = 0; k < batch; k++) {
-        this.spawnOneAroundPlayer(playerPos, 46, ACTIVE_SPAWN_RADIUS);
+        this.spawnOneAroundPlayer(playerPos, 40, ACTIVE_SPAWN_RADIUS);
       }
     }
   }
@@ -3470,15 +3467,13 @@ export class DinoManager {
       );
       const nx = startPos.x + fx * dashDist;
       const nz = startPos.z + fz * dashDist;
-      if (Math.hypot(nx, nz) < 530) {
-        dino.position.x = nx;
-        dino.position.z = nz;
-        if (!dino.isFlying && cfg.habitat !== 'aquatic') {
-          dino.position.y = Math.max(
-            this.world.getTerrainHeight(nx, nz),
-            this.world.waterLevel - 0.3
-          );
-        }
+      dino.position.x = nx;
+      dino.position.z = nz;
+      if (!dino.isFlying && cfg.habitat !== 'aquatic') {
+        dino.position.y = Math.max(
+          this.world.getTerrainHeight(nx, nz),
+          this.world.waterLevel - 0.3
+        );
       }
       // Quét trúng mọi thú hoang nằm dọc đường húc (cả điểm giữa & điểm cuối, không bị lướt xuyên qua!)
       const hitIds = new Set<string>();
@@ -4703,43 +4698,52 @@ export class DinoManager {
         const probeX = dino.position.x + moveX * 3.8;
         const probeZ = dino.position.z + moveZ * 3.8;
         const probeH = this.world.getTerrainHeight(probeX, probeZ);
-        const distFromCenter = Math.hypot(probeX, probeZ);
 
         if (cfg.habitat === 'aquatic') {
-          // Megalodon chỉ bơi dưới biển (trong đại dương 1200x1200, không lao lên cạn)
-          if (probeH > -0.6 || distFromCenter > 510) {
-            const outAngle =
-              Math.atan2(dino.position.z, dino.position.x) + (probeH > -0.6 ? 0 : Math.PI);
-            const tangent = outAngle + Math.PI * 0.38;
-            moveX = Math.cos(tangent);
-            moveZ = Math.sin(tangent);
+          // Thú biển bơi tự do trong đại dương vô hạn, tự quay đầu tránh lao lên cạn ở mọi quần đảo
+          if (probeH > -0.6) {
+            const baseAng = Math.atan2(moveZ, moveX);
+            let bestAng = baseAng + Math.PI;
+            let deepest = Infinity;
+            const testOffsets = [Math.PI * 0.65, -Math.PI * 0.65, Math.PI, Math.PI * 0.38, -Math.PI * 0.38];
+            for (let k = 0; k < testOffsets.length; k++) {
+              const a = baseAng + testOffsets[k];
+              const hTest = this.world.getTerrainHeight(
+                dino.position.x + Math.cos(a) * 6.5,
+                dino.position.z + Math.sin(a) * 6.5
+              );
+              if (hTest < deepest) {
+                deepest = hTest;
+                bestAng = a;
+              }
+            }
+            moveX = Math.cos(bestAng);
+            moveZ = Math.sin(bestAng);
             dino.wanderDirX = moveX;
             dino.wanderDirZ = moveZ;
           }
-        } else if (cfg.habitat === 'air') {
-          // Thú bay lượn vòng trong bán kính 365 quanh hòn đảo 800x800
-          if (distFromCenter > 365) {
-            const len = Math.max(0.01, Math.hypot(dino.position.x, dino.position.z));
-            moveX = -dino.position.x / len;
-            moveZ = -dino.position.z / len;
-            dino.wanderDirX = moveX;
-            dino.wanderDirZ = moveZ;
-          }
-        } else if (cfg.habitat === 'semi_aquatic') {
-          // Lưỡng cư (Spino, Castoroides) bơi thoải mái ven bờ trong bán kính 375
-          if (distFromCenter > 375) {
-            const len = Math.max(0.01, Math.hypot(dino.position.x, dino.position.z));
-            moveX = -dino.position.x / len;
-            moveZ = -dino.position.z / len;
-            dino.wanderDirX = moveX;
-            dino.wanderDirZ = moveZ;
-          }
+        } else if (cfg.habitat === 'air' || cfg.habitat === 'semi_aquatic') {
+          // Thú bay & lưỡng cư di chuyển tự do không giới hạn trên thế giới quần đảo vô hạn
         } else {
-          // Thú cạn tự quay đầu khi tới gần mép nước biển
+          // Thú cạn tự xoay về hướng đất cao hơn trên chính hòn đảo đang đứng (không quay về gốc 0,0)
           if (probeH < 0.9) {
-            const len = Math.max(0.01, Math.hypot(dino.position.x, dino.position.z));
-            moveX = -dino.position.x / len;
-            moveZ = -dino.position.z / len;
+            const baseAng = Math.atan2(moveZ, moveX);
+            let bestAng = baseAng + Math.PI;
+            let highest = -Infinity;
+            const testOffsets = [Math.PI * 0.72, -Math.PI * 0.72, Math.PI, Math.PI * 0.45, -Math.PI * 0.45];
+            for (let k = 0; k < testOffsets.length; k++) {
+              const a = baseAng + testOffsets[k];
+              const hTest = this.world.getTerrainHeight(
+                dino.position.x + Math.cos(a) * 6.0,
+                dino.position.z + Math.sin(a) * 6.0
+              );
+              if (hTest > highest) {
+                highest = hTest;
+                bestAng = a;
+              }
+            }
+            moveX = Math.cos(bestAng);
+            moveZ = Math.sin(bestAng);
             dino.wanderDirX = moveX;
             dino.wanderDirZ = moveZ;
           }

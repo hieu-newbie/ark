@@ -404,6 +404,7 @@ export class PlayerController {
     this.velocity.set(0, 0, 0);
     this.isGrounded = true;
     this.lastRespawnNonce = useGameStore.getState().respawnNonce;
+    this.world.ensureChunksAround(this.position.x, this.position.z);
     this.syncAvatarAndCamera();
   }
 
@@ -456,6 +457,7 @@ export class PlayerController {
     this.swingTimer = 0;
     this.camera.fov = 68;
     this.camera.updateProjectionMatrix();
+    this.world.ensureChunksAround(this.position.x, this.position.z);
     this.syncAvatarAndCamera();
   }
 
@@ -1219,12 +1221,6 @@ export class PlayerController {
         if (isMoving) {
           mount.position.x += this.moveVec.x * speed * dt;
           mount.position.z += this.moveVec.z * speed * dt;
-          // Giữ trong biên bản đồ 1200x1200 khi bay
-          const dist = Math.hypot(mount.position.x, mount.position.z);
-          if (dist > 540) {
-            mount.position.x *= 540 / dist;
-            mount.position.z *= 540 / dist;
-          }
           actualMoveSpeed = speed;
 
           const targetYaw = Math.atan2(this.moveVec.x, this.moveVec.z);
@@ -1286,10 +1282,9 @@ export class PlayerController {
         const nextX = mount.position.x + this.moveVec.x * speed * dt;
         const nextZ = mount.position.z + this.moveVec.z * speed * dt;
         const nextTerrain = this.world.getTerrainHeight(nextX, nextZ);
-        const dist = Math.hypot(nextX, nextZ);
 
-        // Giữ Megalodon trong vùng nước biển 1200x1200 (không lao lên cạn)
-        if (nextTerrain < -0.45 && dist < 550) {
+        // Giữ thú biển bơi tự do trong đại dương vô hạn (không lao lên cạn)
+        if (nextTerrain < -0.45) {
           mount.position.x = nextX;
           mount.position.z = nextZ;
           actualMoveSpeed = speed;
@@ -1328,9 +1323,8 @@ export class PlayerController {
         const nextX = mount.position.x + this.moveVec.x * speed * dt;
         const nextZ = mount.position.z + this.moveVec.z * speed * dt;
         const minAllowHeight = cfg.canSwim ? -4.0 : -0.35;
-        const dist = Math.hypot(nextX, nextZ);
 
-        if (this.world.getTerrainHeight(nextX, nextZ) > minAllowHeight && dist < 540) {
+        if (this.world.getTerrainHeight(nextX, nextZ) > minAllowHeight) {
           mount.position.x = nextX;
           mount.position.z = nextZ;
           this.world.resolveCollisions(mount.position, mount.colliderRadius);

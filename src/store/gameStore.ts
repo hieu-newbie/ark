@@ -56,6 +56,7 @@ import {
   saveCameraSensitivity,
 } from '../game/SaveManager';
 import { getSavedPlayerName } from '../network/MultiplayerManager';
+import { DEFAULT_WORLD_SEED } from '../game/WorldGenerator';
 
 const INITIAL_STATS: PlayerStats = {
   hp: 100,
@@ -270,6 +271,7 @@ interface GameStoreState {
   chatMessages: ChatMessage[];
 
   // Trạng thái thế giới & điều khiển
+  worldSeed: number;
   cameraMode: CameraMode;
   timeOfDay: number;
   dayCount: number;
@@ -309,6 +311,7 @@ interface GameStoreState {
       remotePlayerMarkers: RemotePlayerMarker[];
     }>
   ) => void;
+  setWorldSeed: (seed: number) => void;
   setRemotePlayerMarkers: (markers: RemotePlayerMarker[]) => void;
   pushChatMessage: (msg: ChatMessage) => void;
   clearChatMessages: () => void;
@@ -471,6 +474,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   isChatOpen: false,
   chatMessages: [],
 
+  worldSeed: DEFAULT_WORLD_SEED,
   cameraMode: 'third',
   timeOfDay: 8.5,
   dayCount: 1,
@@ -538,6 +542,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setChatOpen: (open) => set({ isChatOpen: open }),
 
   setMultiplayerState: (partial) => set(partial),
+
+  setWorldSeed: (seed) => set({ worldSeed: seed }),
 
   setRemotePlayerMarkers: (markers) => set({ remotePlayerMarkers: markers }),
 
@@ -789,6 +795,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       statPoints: save.player.statPoints,
       engramPoints: save.player.engramPoints,
       unlockedEngrams: mergedEngrams,
+      worldSeed: save.worldSeed ?? DEFAULT_WORLD_SEED,
       cameraMode: save.player.cameraMode,
       timeOfDay: save.timeOfDay,
       dayCount: save.dayCount,
@@ -854,6 +861,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       unlockedEngrams: [...DEFAULT_UNLOCKED_ENGRAMS],
       tamedDinoMarkers: [],
       bedMarkers: [],
+      worldSeed: DEFAULT_WORLD_SEED,
       cameraMode: 'third',
       timeOfDay: 8.5,
       dayCount: 1,

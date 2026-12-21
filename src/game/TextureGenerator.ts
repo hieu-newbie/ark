@@ -152,8 +152,9 @@ function generateTerrainPair(): {
   }
 
   return {
-    diffuse: finalizeTexture(cCol, 68, 68, true),
-    bump: finalizeTexture(cBump, 68, 68, false),
+    // Repeat = (1, 1) vì mỗi chunk địa hình 128x128 tính trực tiếp UV theo tọa độ thế giới (wx / 12, wz / 12) để nối liền mạch tuyệt đối
+    diffuse: finalizeTexture(cCol, 1, 1, true),
+    bump: finalizeTexture(cBump, 1, 1, false),
   };
 }
 

@@ -20,6 +20,11 @@ import {
 import { getProceduralTextures } from './TextureGenerator';
 import { TrapManager } from './TrapManager';
 import { World } from './World';
+import {
+  DEFAULT_WORLD_SEED,
+  generateRandomWorldSeed,
+  getWorldSeed,
+} from './WorldGenerator';
 import { DINO_SPECIES } from '../data/dinos';
 import {
   MultiplayerManager,
@@ -304,6 +309,7 @@ export class Engine {
         return {
           roomCode,
           hostPeerId,
+          worldSeed: getWorldSeed(),
           members,
           dayCount: this.dayCount,
           timeOfDay: this.gameHours,
@@ -316,6 +322,10 @@ export class Engine {
         };
       },
       applyWorldSnapshot: (snapshot: WorldSnapshotPayload) => {
+        if (typeof snapshot.worldSeed === 'number' && Number.isFinite(snapshot.worldSeed)) {
+          const appliedSeed = this.world.setWorldSeed(snapshot.worldSeed, this.player.position);
+          useGameStore.getState().setWorldSeed(appliedSeed);
+        }
         this.dayCount = snapshot.dayCount;
         this.gameHours = snapshot.timeOfDay;
         useGameStore.getState().updateMultipliers(snapshot.multipliers);
@@ -642,6 +652,7 @@ export class Engine {
     return {
       version: 1,
       savedAt: Date.now(),
+      worldSeed: getWorldSeed(),
       dayCount: this.dayCount,
       timeOfDay: this.gameHours,
       settings: {
@@ -705,6 +716,11 @@ export class Engine {
       this.player.dismountCurrentDino();
     }
     store.hydrateFromSave(data);
+    const appliedSeed = this.world.setWorldSeed(
+      data.worldSeed ?? DEFAULT_WORLD_SEED,
+      data.player.position
+    );
+    store.setWorldSeed(appliedSeed);
     this.dayCount = data.dayCount;
     this.gameHours = data.timeOfDay;
     this.applyQuality(data.settings.quality);
@@ -731,6 +747,10 @@ export class Engine {
     clearLocalStorageSave();
     const store = useGameStore.getState();
     store.resetForNewGame();
+    const freshSeed = generateRandomWorldSeed();
+    const spawn = this.world.getSafeSpawnPoint();
+    const appliedSeed = this.world.setWorldSeed(freshSeed, spawn);
+    store.setWorldSeed(appliedSeed);
     this.dayCount = 1;
     this.gameHours = 8.5;
     this.buildings.clearAllBuildings();

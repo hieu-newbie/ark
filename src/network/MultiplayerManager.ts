@@ -89,6 +89,7 @@ export interface NetDinoHitPayload {
 export interface WorldSnapshotPayload {
   roomCode: string;
   hostPeerId: string;
+  worldSeed: number;
   members: LobbyMember[];
   dayCount: number;
   timeOfDay: number;

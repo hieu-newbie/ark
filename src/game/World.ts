@@ -13,14 +13,14 @@ import {
   getBiomeAt,
   getCoastRadius,
   getSafeSpawnCoords,
-  getTerrainColorRGB,
   getTerrainHeight as sampleTerrainHeight,
   OCEAN_SIZE,
   WATER_LEVEL,
-  WORLD_SIZE,
 } from './BiomeSystem';
+import { ChunkManager, ChunkTrunkCollider, WorldChunk } from './ChunkManager';
 import { FoliageSystem } from './FoliageSystem';
 import { getProceduralTextures } from './TextureGenerator';
+import { getWorldSeed, setWorldSeed as setGeneratorWorldSeed } from './WorldGenerator';
 
 export interface WorldResourceNode extends ResourceNodeData {
   biome: BiomeId;
@@ -38,9 +38,21 @@ interface HitParticle {
   maxLife: number;
 }
 
+interface CloudBankEntry {
+  group: THREE.Group;
+  baseX: number;
+  baseZ: number;
+  baseY: number;
+  driftSpeedX: number;
+  driftSpeedZ: number;
+}
+
 const RESPAWN_SECONDS = 45;
 const GRID_CELL_SIZE = 32;
-const WORLD_BOUND_RADIUS = 560; // Bên trong mặt biển 1200x1200
+const WATER_SEGMENTS = 64;
+const WATER_GRID_STEP = OCEAN_SIZE / WATER_SEGMENTS; // 1280 / 64 = 20.0 đơn vị chính xác
+const WATER_BUMP_REPEAT = 34;
+const CLOUD_WRAP_SPAN = 920; // Lặp vô hạn mây trên diện tích 920x920 bám quanh người chơi
 
 function createSeededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -52,6 +64,12 @@ function createSeededRandom(seed: number): () => number {
 
 function cellKey(cx: number, cz: number): string {
   return `${cx},${cz}`;
+}
+
+function wrapAround(value: number, center: number, span: number): number {
+  const half = span * 0.5;
+  const rel = (((value - center + half) % span) + span) % span;
+  return center - half + rel;
 }
 
 /** Tạo khối mây mềm mại (đỉnh trắng ấm nắng, đáy xanh xám dịu) bằng Vertex Colors */
@@ -68,7 +86,6 @@ function createSoftCloudGeometry(): THREE.BufferGeometry {
     const x = pos.getX(i);
     let y = pos.getY(i);
     const z = pos.getZ(i);
-    // Làm phẳng nhẹ mặt đáy đám mây giống mây tích tự nhiên
     if (y < 0) y *= 0.45;
     pos.setXYZ(i, x, y, z);
 
@@ -87,17 +104,11 @@ function createSoftCloudGeometry(): THREE.BufferGeometry {
 /** Tạo tán lá rộng dạng vòm cong cho bụi quả mọng (dùng tái sử dụng để dựng 7–8 tán lá xòe tự nhiên) */
 function createBroadLeafFrondGeometry(): THREE.BufferGeometry {
   const positions = [
-    // Gốc -> giữa trái -> đỉnh giữa
     0, 0, 0,   -0.26, 0.14, 0.34,   0, 0.22, 0.42,
-    // Gốc -> đỉnh giữa -> giữa phải
     0, 0, 0,   0, 0.22, 0.42,   0.26, 0.14, 0.34,
-    // Giữa trái -> mép ngoài trái -> ngọn cong rủ
     -0.26, 0.14, 0.34,   -0.18, 0.12, 0.68,   0, 0.04, 0.92,
-    // Giữa trái -> ngọn -> đỉnh giữa
     -0.26, 0.14, 0.34,   0, 0.04, 0.92,   0, 0.22, 0.42,
-    // Đỉnh giữa -> ngọn -> mép ngoài phải
     0, 0.22, 0.42,   0, 0.04, 0.92,   0.18, 0.12, 0.68,
-    // Đỉnh giữa -> mép ngoài phải -> giữa phải
     0, 0.22, 0.42,   0.18, 0.12, 0.68,   0.26, 0.14, 0.34,
   ];
   const uvs = [
@@ -120,54 +131,208 @@ export class World {
   public readonly waterLevel = WATER_LEVEL;
   public onResourceHit?: (resourceId: string, damage: number, depleted: boolean) => void;
 
-  private terrainMesh!: THREE.Mesh;
+  private terrainMaterial!: THREE.MeshStandardMaterial;
+  private chunkManager!: ChunkManager;
+
   private waterMesh!: THREE.Mesh;
   private shoreFoamMesh!: THREE.Mesh;
   private waterBaseY!: Float32Array;
+  private waterDriftX = 0;
+  private waterDriftY = 0;
+
   private cloudLayerLow = new THREE.Group();
   private cloudLayerHigh = new THREE.Group();
+  private cloudBanks: CloudBankEntry[] = [];
+  private cloudPuffGeom!: THREE.BufferGeometry;
+  private cloudMats: THREE.MeshStandardMaterial[] = [];
+
   private resources: WorldResourceNode[] = [];
+  private resourceById = new Map<string, WorldResourceNode>();
+  private depletedTimers = new Map<string, number>();
   private spatialGrid = new Map<string, WorldResourceNode[]>();
-  private bgTrunkGrid = new Map<string, Array<{ x: number; z: number; radius: number }>>();
-  private bgForestMeshes: THREE.InstancedMesh[] = [];
+  private bgTrunkGrid = new Map<string, ChunkTrunkCollider[]>();
   private particles: HitParticle[] = [];
 
   private foliage!: FoliageSystem;
   private sharedLeafFrondGeom = createBroadLeafFrondGeometry();
   private sharedBerryGeom = new THREE.IcosahedronGeometry(0.072, 0);
+  private sharedGeoms: Set<THREE.BufferGeometry>;
 
   private particleGeometry = new THREE.BoxGeometry(0.16, 0.16, 0.16);
   private quality: GraphicsQuality;
+  private readonly isMobileDevice: boolean;
   private cullRadius = 175;
 
   // Chia sẻ Material dùng chung theo Biome để giảm số lượng GPU state switches (tối ưu FPS Mobile)
   private sharedMats: Record<string, THREE.MeshStandardMaterial> = {};
+  private readonly tmpVec = new THREE.Vector3();
 
   constructor(quality: GraphicsQuality) {
     this.quality = quality;
-    this.cullRadius = quality === 'high' ? 175 : 105;
+    this.isMobileDevice =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+    this.cullRadius = quality === 'high' ? (this.isMobileDevice ? 135 : 175) : this.isMobileDevice ? 92 : 105;
+    this.sharedGeoms = new Set<THREE.BufferGeometry>([
+      this.sharedLeafFrondGeom,
+      this.sharedBerryGeom,
+    ]);
+
     this.initSharedMaterials();
-    this.buildTerrain();
+    this.initTerrainMaterial();
+
+    // Hệ thống Streaming Chunk Vô hạn (128x128 mỗi chunk: 7x7 PC / 5x5 Mobile)
+    this.chunkManager = new ChunkManager(quality, this.isMobileDevice, {
+      terrainMaterial: this.terrainMaterial,
+      sharedMats: this.sharedMats,
+      sharedGeoms: this.sharedGeoms,
+      createResourceNode: (id, kind, x, y, z, biome, rand) =>
+        this.createResourceNode(id, kind, x, y, z, biome, rand),
+      onChunkLoaded: (chunk) => this.handleChunkLoaded(chunk),
+      onChunkUnloaded: (chunk) => this.handleChunkUnloaded(chunk),
+    });
+    this.group.add(this.chunkManager.group);
+
     this.buildWater();
     this.buildShoreFoam();
-    this.buildDistantSeaRocks();
     this.buildClouds();
 
     // Hệ thống thảm thực vật dày (Cỏ rậm, Dương xỉ tiền sử, Hoa dại, Đá cuội, Vỏ sò, Cành khô) có gió thổi
     this.foliage = new FoliageSystem(quality);
     this.group.add(this.foliage.group);
 
-    this.spawnResources();
-    this.buildBackgroundForest();
-    this.applyQuality(quality);
-
     const spawn = this.getSafeSpawnPoint();
+    this.chunkManager.forceLoadAround(spawn.x, spawn.z);
+    this.applyQuality(quality);
     this.foliage.rebuildAround(spawn.x, spawn.z);
+  }
+
+  public getSeed(): number {
+    return getWorldSeed();
+  }
+
+  public getLoadedChunkCount(): number {
+    return this.chunkManager.getLoadedChunkCount();
+  }
+
+  /**
+   * Đổi World Seed (khi Chơi mới, Tải Save hoặc tham gia phòng Co-op) và tải lại toàn bộ chunk liền mạch.
+   */
+  public setWorldSeed(seed: number, focusPos?: { x: number; z: number }): number {
+    const prevSeed = getWorldSeed();
+    const nextSeed = setGeneratorWorldSeed(seed);
+    const target = focusPos ?? this.getSafeSpawnPoint();
+
+    if (prevSeed !== nextSeed || this.chunkManager.getLoadedChunkCount() === 0) {
+      this.depletedTimers.clear();
+      this.chunkManager.clearAllChunks();
+      this.resources = [];
+      this.resourceById.clear();
+      this.spatialGrid.clear();
+      this.bgTrunkGrid.clear();
+      this.chunkManager.forceLoadAround(target.x, target.z);
+      this.foliage.rebuildAround(target.x, target.z);
+    } else {
+      this.chunkManager.forceLoadAround(target.x, target.z);
+      this.foliage.rebuildAround(target.x, target.z);
+    }
+
+    return nextSeed;
+  }
+
+  /**
+   * Đảm bảo toàn bộ chunk quanh tọa độ mới đã được tải ngay (hữu ích khi dịch chuyển tức thời / hồi sinh giường ở đảo xa).
+   */
+  public ensureChunksAround(x: number, z: number): void {
+    this.chunkManager.forceLoadAround(x, z);
+    this.foliage.rebuildAround(x, z);
+  }
+
+  private handleChunkLoaded(chunk: WorldChunk): void {
+    for (let i = 0; i < chunk.resources.length; i++) {
+      const node = chunk.resources[i];
+      const rem = this.depletedTimers.get(node.id);
+      if (rem !== undefined && rem > 0) {
+        node.hp = 0;
+        node.depleted = true;
+        node.respawnTimer = rem;
+        node.group.visible = false;
+      }
+      this.resources.push(node);
+      this.resourceById.set(node.id, node);
+      this.indexResourceInGrid(node);
+    }
+
+    for (let i = 0; i < chunk.trunks.length; i++) {
+      const t = chunk.trunks[i];
+      const key = cellKey(Math.floor(t.x / GRID_CELL_SIZE), Math.floor(t.z / GRID_CELL_SIZE));
+      let arr = this.bgTrunkGrid.get(key);
+      if (!arr) {
+        arr = [];
+        this.bgTrunkGrid.set(key, arr);
+      }
+      arr.push(t);
+    }
+  }
+
+  private handleChunkUnloaded(chunk: WorldChunk): void {
+    if (chunk.resources.length > 0) {
+      const removedIds = new Set<string>();
+      for (let i = 0; i < chunk.resources.length; i++) {
+        const node = chunk.resources[i];
+        removedIds.add(node.id);
+        this.resourceById.delete(node.id);
+        if (node.depleted && node.respawnTimer > 0) {
+          this.depletedTimers.set(node.id, node.respawnTimer);
+        }
+
+        const key = cellKey(Math.floor(node.x / GRID_CELL_SIZE), Math.floor(node.z / GRID_CELL_SIZE));
+        const bucket = this.spatialGrid.get(key);
+        if (bucket) {
+          const idx = bucket.indexOf(node);
+          if (idx !== -1) {
+            bucket.splice(idx, 1);
+            if (bucket.length === 0) this.spatialGrid.delete(key);
+          }
+        }
+      }
+
+      if (removedIds.size > 0) {
+        this.resources = this.resources.filter((r) => !removedIds.has(r.id));
+      }
+    }
+
+    if (chunk.trunks.length > 0) {
+      for (let i = 0; i < chunk.trunks.length; i++) {
+        const t = chunk.trunks[i];
+        const key = cellKey(Math.floor(t.x / GRID_CELL_SIZE), Math.floor(t.z / GRID_CELL_SIZE));
+        const arr = this.bgTrunkGrid.get(key);
+        if (arr) {
+          const idx = arr.indexOf(t);
+          if (idx !== -1) {
+            arr.splice(idx, 1);
+            if (arr.length === 0) this.bgTrunkGrid.delete(key);
+          }
+        }
+      }
+    }
+  }
+
+  private initTerrainMaterial(): void {
+    const tex = getProceduralTextures();
+    this.terrainMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: tex.terrainDiffuse,
+      bumpMap: tex.terrainBump,
+      bumpScale: 0.36,
+      roughness: 0.94,
+      metalness: 0.0,
+      flatShading: true,
+    });
   }
 
   private initSharedMaterials(): void {
     const tex = getProceduralTextures();
-    // Quy tắc Stylized Matte: roughness 0.85–0.95, metalness 0.0, flatShading: true cho toàn bộ thiên nhiên
     this.sharedMats = {
       palmTrunk: new THREE.MeshStandardMaterial({
         color: 0x9b7049,
@@ -243,7 +408,6 @@ export class World {
         metalness: 0.0,
         flatShading: true,
       }),
-      // Material nền trắng (0xffffff) chuyên dùng cho InstancedMesh tán cây có instanceColor (không bị nhân tối màu!)
       jungleLeafInstanced: new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: tex.foliageDiffuse,
@@ -358,6 +522,15 @@ export class World {
         metalness: 0.0,
         flatShading: true,
       }),
+      seaRock: new THREE.MeshStandardMaterial({
+        color: 0x64707d,
+        map: tex.rockDiffuse,
+        bumpMap: tex.rockBump,
+        bumpScale: 0.3,
+        roughness: 0.94,
+        metalness: 0.0,
+        flatShading: true,
+      }),
       metalBase: new THREE.MeshStandardMaterial({
         color: 0x626b76,
         map: tex.rockDiffuse,
@@ -453,50 +626,10 @@ export class World {
     return new THREE.Vector3(s.x, s.y, s.z);
   }
 
-  private buildTerrain(): void {
-    // Bản đồ 800x800 với 160x160 phân đoạn mượt & nhẹ cho cả Mobile
-    const segments = 160;
-    const geom = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segments, segments);
-    geom.rotateX(-Math.PI / 2);
-
-    const pos = geom.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const y = sampleTerrainHeight(x, z);
-      pos.setY(i, y);
-
-      const [r, g, b] = getTerrainColorRGB(x, z, y);
-      colors[i * 3] = r;
-      colors[i * 3 + 1] = g;
-      colors[i * 3 + 2] = b;
-    }
-
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geom.computeVertexNormals();
-
-    const tex = getProceduralTextures();
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      map: tex.terrainDiffuse,
-      bumpMap: tex.terrainBump,
-      bumpScale: 0.36,
-      roughness: 0.94,
-      metalness: 0.0,
-      flatShading: true,
-    });
-
-    this.terrainMesh = new THREE.Mesh(geom, mat);
-    this.terrainMesh.receiveShadow = true;
-    this.group.add(this.terrainMesh);
-  }
-
   private buildWater(): void {
     const tex = getProceduralTextures();
-    // Mặt biển mở rộng 1200x1200 bao quanh hòn đảo 800x800, có gợn sóng lăn tăn & độ trong nhẹ
-    const geom = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, 64, 64);
+    // Mặt đại dương vô hạn (1280x1280 luôn bám theo người chơi, gợn sóng & UV khóa theo tọa độ thế giới)
+    const geom = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, WATER_SEGMENTS, WATER_SEGMENTS);
     geom.rotateX(-Math.PI / 2);
 
     const pos = geom.attributes.position as THREE.BufferAttribute;
@@ -524,7 +657,7 @@ export class World {
     this.group.add(this.waterMesh);
   }
 
-  /** Dải bọt sóng trắng ven bờ cát bám sát đường bờ thực tế của hòn đảo 800x800 */
+  /** Dải bọt sóng trắng ven bờ cát bám sát đường bờ Đảo Khởi Đầu (tự ẩn khi đi sang quần đảo xa) */
   private buildShoreFoam(): void {
     const tex = getProceduralTextures();
     const segments = 180;
@@ -600,39 +733,10 @@ export class World {
     this.group.add(this.shoreFoamMesh);
   }
 
-  private buildDistantSeaRocks(): void {
-    const rand = createSeededRandom(9001);
-    const tex = getProceduralTextures();
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0x64707d,
-      map: tex.rockDiffuse,
-      bumpMap: tex.rockBump,
-      bumpScale: 0.3,
-      roughness: 0.94,
-      metalness: 0.0,
-      flatShading: true,
-    });
-
-    for (let i = 0; i < 16; i++) {
-      const angle = (i / 16) * Math.PI * 2 + rand() * 0.25;
-      const dist = 375 + rand() * 95;
-      const radius = 6 + rand() * 9;
-      const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 0), mat);
-      mesh.position.set(
-        Math.cos(angle) * dist,
-        radius * 0.3 - 1.5,
-        Math.sin(angle) * dist
-      );
-      mesh.scale.set(1.2, 0.8 + rand() * 1.1, 1.0);
-      mesh.rotation.set(rand(), rand() * Math.PI, rand());
-      this.group.add(mesh);
-    }
-  }
-
-  /** Cụm mây mềm 2 tầng bồng bềnh (đỉnh sáng nắng - đáy dịu mắt, không lộ đường viền ghép) trôi chậm */
+  /** Cụm mây mềm 2 tầng bồng bềnh lặp tuần hoàn vô hạn quanh vị trí người chơi */
   private buildClouds(): void {
     const rand = createSeededRandom(4242);
-    const puffGeom = createSoftCloudGeometry();
+    this.cloudPuffGeom = createSoftCloudGeometry();
     const lowCloudMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       emissive: 0xdbeeff,
@@ -649,6 +753,7 @@ export class World {
       metalness: 0.0,
       flatShading: false,
     });
+    this.cloudMats = [lowCloudMat, highCloudMat];
 
     const spawnLayer = (
       targetGroup: THREE.Group,
@@ -656,7 +761,8 @@ export class World {
       minY: number,
       maxY: number,
       scaleMult: number,
-      mat: THREE.MeshStandardMaterial
+      mat: THREE.MeshStandardMaterial,
+      driftSpeed: number
     ) => {
       for (let i = 0; i < count; i++) {
         const bank = new THREE.Group();
@@ -664,7 +770,7 @@ export class World {
         for (let p = 0; p < puffs; p++) {
           const isCore = p < 2;
           const r = (isCore ? 11 + rand() * 7 : 6.5 + rand() * 6.5) * scaleMult;
-          const puff = new THREE.Mesh(puffGeom, mat);
+          const puff = new THREE.Mesh(this.cloudPuffGeom, mat);
           const a = (p / puffs) * Math.PI * 2 + rand() * 0.5;
           const spread = isCore ? rand() * 6 * scaleMult : (8 + rand() * 14) * scaleMult;
           puff.position.set(
@@ -676,291 +782,26 @@ export class World {
           bank.add(puff);
         }
 
-        const angle = (i / count) * Math.PI * 2 + rand() * 0.4;
-        const dist = 50 + rand() * 380;
-        bank.position.set(
-          Math.cos(angle) * dist,
-          minY + rand() * (maxY - minY),
-          Math.sin(angle) * dist
-        );
+        const baseX = (rand() - 0.5) * CLOUD_WRAP_SPAN;
+        const baseZ = (rand() - 0.5) * CLOUD_WRAP_SPAN;
+        const baseY = minY + rand() * (maxY - minY);
+        bank.position.set(baseX, baseY, baseZ);
         bank.rotation.y = rand() * Math.PI * 2;
         targetGroup.add(bank);
+        this.cloudBanks.push({
+          group: bank,
+          baseX,
+          baseZ,
+          baseY,
+          driftSpeedX: driftSpeed * (0.85 + rand() * 0.3),
+          driftSpeedZ: driftSpeed * 0.35 * (0.7 + rand() * 0.6),
+        });
       }
     };
 
-    spawnLayer(this.cloudLayerLow, 22, 68, 86, 1.0, lowCloudMat);
-    spawnLayer(this.cloudLayerHigh, 16, 102, 128, 1.35, highCloudMat);
+    spawnLayer(this.cloudLayerLow, 22, 68, 86, 1.0, lowCloudMat, 1.85);
+    spawnLayer(this.cloudLayerHigh, 16, 102, 128, 1.35, highCloudMat, 1.1);
     this.group.add(this.cloudLayerLow, this.cloudLayerHigh);
-  }
-
-  /**
-   * Phủ rậm rừng rậm, đồi núi phía sau, đầm lầy và rừng thông tuyết gấp 3 lần bằng InstancedMesh
-   * (~950 cây lớn + vách đá cảnh quan chỉ tốn vài draw call nên giữ 60 FPS cực mượt!).
-   */
-  private buildBackgroundForest(): void {
-    const rand = createSeededRandom(884422);
-    const spawnPoint = this.getSafeSpawnPoint();
-
-    type TreePlacement = { x: number; y: number; z: number; scale: number; yaw: number; tint: number };
-    const jungleTrees: TreePlacement[] = [];
-    const snowTrees: TreePlacement[] = [];
-    const swampTrees: TreePlacement[] = [];
-
-    const registerBgTrunk = (x: number, z: number, radius: number) => {
-      const key = cellKey(Math.floor(x / GRID_CELL_SIZE), Math.floor(z / GRID_CELL_SIZE));
-      let arr = this.bgTrunkGrid.get(key);
-      if (!arr) {
-        arr = [];
-        this.bgTrunkGrid.set(key, arr);
-      }
-      arr.push({ x, z, radius });
-    };
-
-    const hasNearbyBgTrunk = (x: number, z: number, minGap: number): boolean => {
-      const minCx = Math.floor((x - minGap) / GRID_CELL_SIZE);
-      const maxCx = Math.floor((x + minGap) / GRID_CELL_SIZE);
-      const minCz = Math.floor((z - minGap) / GRID_CELL_SIZE);
-      const maxCz = Math.floor((z + minGap) / GRID_CELL_SIZE);
-      const gSq = minGap * minGap;
-      for (let cx = minCx; cx <= maxCx; cx++) {
-        for (let cz = minCz; cz <= maxCz; cz++) {
-          const arr = this.bgTrunkGrid.get(cellKey(cx, cz));
-          if (!arr) continue;
-          for (let i = 0; i < arr.length; i++) {
-            const dx = arr[i].x - x;
-            const dz = arr[i].z - z;
-            if (dx * dx + dz * dz < gSq) return true;
-          }
-        }
-      }
-      return false;
-    };
-
-    let attempts = 0;
-    const targetTotal = 1080;
-
-    while (
-      jungleTrees.length + snowTrees.length + swampTrees.length < targetTotal &&
-      attempts < 19000
-    ) {
-      attempts += 1;
-      const angle = rand() * Math.PI * 2;
-      const dist = 12 + Math.sqrt(rand()) * 326;
-      const x = Math.cos(angle) * dist;
-      const z = Math.sin(angle) * dist;
-
-      const y = sampleTerrainHeight(x, z);
-      if (y < 1.2) continue;
-      const biome = getBiomeAt(x, z);
-      if (biome === 'ocean' || biome === 'desert') continue;
-
-      // Bãi biển Nam mọc rừng rậm trên sườn đồi xanh ngay phía sau (y >= 2.35) để đồi sau không trống!
-      if (biome === 'beach' && y < 2.35) continue;
-      if (Math.hypot(x - spawnPoint.x, z - spawnPoint.z) < 16) continue;
-
-      const minGap = biome === 'jungle' ? 5.2 : 6.0;
-      const nearRes = this.queryNearbyResources(x, z, minGap);
-      if (nearRes.some((r) => Math.hypot(r.x - x, r.z - z) < minGap)) continue;
-      if (hasNearbyBgTrunk(x, z, minGap)) continue;
-
-      const scale = 0.88 + rand() * 0.72;
-      const placement: TreePlacement = {
-        x,
-        y: y - 0.18,
-        z,
-        scale,
-        yaw: rand() * Math.PI * 2,
-        tint: 0.88 + rand() * 0.24,
-      };
-
-      if (biome === 'snow') {
-        if (snowTrees.length < 280) {
-          snowTrees.push(placement);
-          registerBgTrunk(x, z, 0.52 * scale);
-        }
-      } else if (biome === 'swamp') {
-        if (swampTrees.length < 200) {
-          swampTrees.push(placement);
-          registerBgTrunk(x, z, 0.54 * scale);
-        }
-      } else {
-        if (jungleTrees.length < 620) {
-          jungleTrees.push(placement);
-          registerBgTrunk(x, z, 0.62 * scale);
-        }
-      }
-    }
-
-    const dummy = new THREE.Object3D();
-    const col = new THREE.Color();
-
-    // 1. Rừng Cổ thụ Instanced (thân + 3 tầng tán lá xanh tươi bắt nắng che phủ toàn bộ đồi rừng)
-    if (jungleTrees.length > 0) {
-      const trunkGeom = new THREE.CylinderGeometry(0.32, 0.6, 5.8, 7);
-      trunkGeom.translate(0, 2.9, 0);
-      const jTrunks = new THREE.InstancedMesh(
-        trunkGeom,
-        this.sharedMats.jungleTrunk,
-        jungleTrees.length
-      );
-
-      const canopyGeom = new THREE.DodecahedronGeometry(2.6, 0);
-      canopyGeom.scale(1.28, 0.72, 1.24);
-      const jCanopies = new THREE.InstancedMesh(
-        canopyGeom,
-        this.sharedMats.jungleLeafInstanced,
-        jungleTrees.length * 3
-      );
-
-      const canopyTints = [0x3b8f42, 0x4fa84b, 0x6ec255];
-      let cIdx = 0;
-
-      for (let i = 0; i < jungleTrees.length; i++) {
-        const t = jungleTrees[i];
-        dummy.position.set(t.x, t.y, t.z);
-        dummy.rotation.set(0, t.yaw, 0);
-        dummy.scale.set(t.scale, t.scale * 1.08, t.scale);
-        dummy.updateMatrix();
-        jTrunks.setMatrixAt(i, dummy.matrix);
-
-        // 3 tầng tán lá phân cấp lệch nhau tạo dáng cổ thụ tự nhiên
-        const tiers: Array<[number, number, number, number]> = [
-          [0, 5.85, 0, 1.08],
-          [0.75 * Math.cos(t.yaw), 7.05, 0.75 * Math.sin(t.yaw), 0.84],
-          [-0.55 * Math.sin(t.yaw), 8.05, 0.55 * Math.cos(t.yaw), 0.62],
-        ];
-        for (let k = 0; k < tiers.length; k++) {
-          const [ox, oy, oz, s] = tiers[k];
-          dummy.position.set(t.x + ox * t.scale, t.y + oy * t.scale, t.z + oz * t.scale);
-          dummy.rotation.set(0, t.yaw + k * 1.1, 0);
-          dummy.scale.setScalar(t.scale * s);
-          dummy.updateMatrix();
-          jCanopies.setMatrixAt(cIdx, dummy.matrix);
-          col.setHex(canopyTints[k]).multiplyScalar(t.tint);
-          jCanopies.setColorAt(cIdx, col);
-          cIdx += 1;
-        }
-      }
-
-      jTrunks.instanceMatrix.needsUpdate = true;
-      jCanopies.instanceMatrix.needsUpdate = true;
-      if (jCanopies.instanceColor) jCanopies.instanceColor.needsUpdate = true;
-      this.bgForestMeshes.push(jTrunks, jCanopies);
-      this.group.add(jTrunks, jCanopies);
-    }
-
-    // 2. Rừng Thông Tuyết Instanced (thân + 3 tầng thông + mũ tuyết trắng)
-    if (snowTrees.length > 0) {
-      const pTrunkGeom = new THREE.CylinderGeometry(0.24, 0.46, 3.2, 6);
-      pTrunkGeom.translate(0, 1.6, 0);
-      const sTrunks = new THREE.InstancedMesh(
-        pTrunkGeom,
-        this.sharedMats.snowTrunk,
-        snowTrees.length
-      );
-
-      const coneGeom = new THREE.ConeGeometry(2.25, 2.5, 7);
-      const sCones = new THREE.InstancedMesh(
-        coneGeom,
-        this.sharedMats.snowPine,
-        snowTrees.length * 3
-      );
-
-      const capGeom = new THREE.ConeGeometry(1.75, 1.35, 7);
-      const sCaps = new THREE.InstancedMesh(
-        capGeom,
-        this.sharedMats.snowCap,
-        snowTrees.length * 2
-      );
-
-      let cIdx = 0;
-      let capIdx = 0;
-      for (let i = 0; i < snowTrees.length; i++) {
-        const t = snowTrees[i];
-        dummy.position.set(t.x, t.y, t.z);
-        dummy.rotation.set(0, t.yaw, 0);
-        dummy.scale.setScalar(t.scale);
-        dummy.updateMatrix();
-        sTrunks.setMatrixAt(i, dummy.matrix);
-
-        const layers: Array<[number, number]> = [
-          [3.6, 1.02],
-          [5.1, 0.78],
-          [6.45, 0.52],
-        ];
-        for (let k = 0; k < layers.length; k++) {
-          const [oy, s] = layers[k];
-          dummy.position.set(t.x, t.y + oy * t.scale, t.z);
-          dummy.rotation.set(0, t.yaw + k * 0.5, 0);
-          dummy.scale.setScalar(t.scale * s);
-          dummy.updateMatrix();
-          sCones.setMatrixAt(cIdx, dummy.matrix);
-          cIdx += 1;
-
-          if (k > 0) {
-            dummy.position.set(t.x, t.y + (oy + 0.52 * s) * t.scale, t.z);
-            dummy.scale.setScalar(t.scale * s * 0.98);
-            dummy.updateMatrix();
-            sCaps.setMatrixAt(capIdx, dummy.matrix);
-            capIdx += 1;
-          }
-        }
-      }
-
-      sTrunks.instanceMatrix.needsUpdate = true;
-      sCones.instanceMatrix.needsUpdate = true;
-      sCaps.instanceMatrix.needsUpdate = true;
-      this.bgForestMeshes.push(sTrunks, sCones, sCaps);
-      this.group.add(sTrunks, sCones, sCaps);
-    }
-
-    // 3. Rừng Đước Đầm lầy Instanced
-    if (swampTrees.length > 0) {
-      const swTrunkGeom = new THREE.CylinderGeometry(0.28, 0.52, 4.4, 6);
-      swTrunkGeom.translate(0, 2.2, 0);
-      const swTrunks = new THREE.InstancedMesh(
-        swTrunkGeom,
-        this.sharedMats.swampTrunk,
-        swampTrees.length
-      );
-
-      const swCanopyGeom = new THREE.DodecahedronGeometry(2.3, 0);
-      swCanopyGeom.scale(1.42, 0.62, 1.3);
-      const swCanopies = new THREE.InstancedMesh(
-        swCanopyGeom,
-        this.sharedMats.swampLeaf,
-        swampTrees.length * 2
-      );
-
-      let cIdx = 0;
-      for (let i = 0; i < swampTrees.length; i++) {
-        const t = swampTrees[i];
-        dummy.position.set(t.x, t.y, t.z);
-        dummy.rotation.set(0, t.yaw, 0);
-        dummy.scale.setScalar(t.scale);
-        dummy.updateMatrix();
-        swTrunks.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(t.x, t.y + 4.45 * t.scale, t.z);
-        dummy.scale.setScalar(t.scale);
-        dummy.updateMatrix();
-        swCanopies.setMatrixAt(cIdx++, dummy.matrix);
-
-        dummy.position.set(
-          t.x - 0.65 * Math.cos(t.yaw) * t.scale,
-          t.y + 5.25 * t.scale,
-          t.z + 0.65 * Math.sin(t.yaw) * t.scale
-        );
-        dummy.scale.setScalar(t.scale * 0.72);
-        dummy.updateMatrix();
-        swCanopies.setMatrixAt(cIdx++, dummy.matrix);
-      }
-
-      swTrunks.instanceMatrix.needsUpdate = true;
-      swCanopies.instanceMatrix.needsUpdate = true;
-      this.bgForestMeshes.push(swTrunks, swCanopies);
-      this.group.add(swTrunks, swCanopies);
-    }
   }
 
   private indexResourceInGrid(node: WorldResourceNode): void {
@@ -995,108 +836,15 @@ export class World {
     return out;
   }
 
-  private spawnResources(): void {
-    const rand = createSeededRandom(202637);
-    const spawnPoint = this.getSafeSpawnPoint();
-
-    // Đặt vài tài nguyên khởi đầu ngay gần điểm xuất phát Bãi biển Nam (0, 250)
-    const starterPlacements: Array<{ kind: ResourceNodeKind; x: number; z: number }> = [
-      { kind: 'tree', x: -7.5, z: 240 },
-      { kind: 'tree', x: 8.5, z: 238 },
-      { kind: 'rock', x: 5.5, z: 245 },
-      { kind: 'bush', x: -4.2, z: 244 },
-      { kind: 'bush', x: 2.5, z: 241 },
-      { kind: 'metal_rock', x: -13.5, z: 233 },
-    ];
-
-    for (const item of starterPlacements) {
-      const y = sampleTerrainHeight(item.x, item.z);
-      if (y > 0.5) {
-        this.createResourceNode(item.kind, item.x, y, item.z, getBiomeAt(item.x, item.z), rand);
-      }
-    }
-
-    // Tổng ~520 tài nguyên phân bố theo đặc trưng 6 quần xã (Cây cọ, Cổ thụ, Thông tuyết, Xương rồng, Đước, Mỏ kim loại, Đàn cá)
-    const targets: Array<{ kind: ResourceNodeKind; count: number }> = [
-      { kind: 'tree', count: 230 },
-      { kind: 'rock', count: 105 },
-      { kind: 'metal_rock', count: 55 },
-      { kind: 'bush', count: 105 },
-      { kind: 'fish', count: 28 },
-    ];
-
-    for (const spec of targets) {
-      let placed = this.resources.filter((r) => r.kind === spec.kind).length;
-      let attempts = 0;
-
-      while (placed < spec.count && attempts < 7500) {
-        attempts += 1;
-
-        let x: number;
-        let z: number;
-
-        if (spec.kind === 'fish') {
-          const angle = rand() * Math.PI * 2;
-          const coastR = getCoastRadius(Math.cos(angle) * 300, Math.sin(angle) * 300);
-          const dist = coastR + 10 + rand() * 34;
-          x = Math.cos(angle) * dist;
-          z = Math.sin(angle) * dist;
-        } else {
-          const angle = rand() * Math.PI * 2;
-          const dist = 10 + Math.sqrt(rand()) * 328;
-          x = Math.cos(angle) * dist;
-          z = Math.sin(angle) * dist;
-        }
-
-        const y = sampleTerrainHeight(x, z);
-        const biome = getBiomeAt(x, z);
-
-        if (spec.kind === 'fish') {
-          if (y > -0.35 || y < -9.5) continue;
-        } else {
-          if (biome === 'ocean' || y < 0.35) continue;
-          if (spec.kind === 'metal_rock') {
-            // Mỏ kim loại tập trung dày ở Sa mạc/Núi lửa và núi cao Vùng Tuyết
-            const goodMetalSpot =
-              (biome === 'desert' && y > 6.5) ||
-              (biome === 'snow' && y > 13.5) ||
-              y > 14.0;
-            if (!goodMetalSpot) continue;
-          } else if (spec.kind === 'bush' && biome === 'snow' && y > 18) {
-            continue;
-          }
-        }
-
-        if (Math.hypot(x - spawnPoint.x, z - spawnPoint.z) < 7.5) continue;
-
-        const minGap =
-          spec.kind === 'tree'
-            ? 8.5
-            : spec.kind === 'metal_rock'
-            ? 9.0
-            : spec.kind === 'fish'
-            ? 18.0
-            : 6.5;
-
-        const nearby = this.queryNearbyResources(x, z, minGap + 2);
-        const tooClose = nearby.some((r) => Math.hypot(r.x - x, r.z - z) < minGap);
-        if (tooClose) continue;
-
-        this.createResourceNode(spec.kind, x, y, z, biome, rand);
-        placed += 1;
-      }
-    }
-  }
-
   private createResourceNode(
+    id: string,
     kind: ResourceNodeKind,
     x: number,
     y: number,
     z: number,
     biome: BiomeId,
     rand: () => number
-  ): void {
-    const id = `${kind}-${this.resources.length + 1}`;
+  ): WorldResourceNode {
     const group = new THREE.Group();
     const baseScale = 0.9 + rand() * 0.45;
 
@@ -1152,8 +900,7 @@ export class World {
     group.rotation.y = rand() * Math.PI * 2;
     group.scale.setScalar(kind === 'fish' ? 1 : baseScale);
 
-    this.group.add(group);
-    const node: WorldResourceNode = {
+    return {
       id,
       kind,
       biome,
@@ -1172,20 +919,15 @@ export class World {
       respawnAnim: 1,
       forageCooldown: 0,
     };
-
-    this.resources.push(node);
-    this.indexResourceInGrid(node);
   }
 
   private populatePalmTree(group: THREE.Group, rand: () => number): void {
-    // Cây cọ bãi biển: thân cong mượt 6 đốt có ngấn rõ + gốc loe + chùm dừa + 9 tàu lá cong rủ mềm mại
     const totalH = 5.0 + rand() * 1.6;
     const segments = 6;
     const segH = totalH / segments;
     let curX = 0;
     let curY = 0;
 
-    // Gốc cọ loe bám cát
     const rootBase = new THREE.Mesh(
       new THREE.CylinderGeometry(0.36, 0.54, 0.58, 8),
       this.sharedMats.palmRing
@@ -1208,7 +950,6 @@ export class World {
       seg.rotation.z = lean;
       group.add(seg);
 
-      // Ngấn đốt thân cọ rõ ràng tạo cảm giác tự nhiên
       const ring = new THREE.Mesh(
         new THREE.CylinderGeometry(rTop * 1.12, rTop * 1.02, 0.12, 8),
         this.sharedMats.palmRing
@@ -1221,7 +962,6 @@ export class World {
       curY += Math.cos(lean) * segH;
     }
 
-    // Chùm 4 quả dừa dưới ngọn
     for (let c = 0; c < 4; c++) {
       const ca = (c / 4) * Math.PI * 2 + rand();
       const coco = new THREE.Mesh(
@@ -1232,7 +972,6 @@ export class World {
       group.add(coco);
     }
 
-    // 9 tàu lá cọ cong rủ 3 đốt (vươn lên -> uốn cong ngang -> rủ mềm xuống)
     const addArchedFrondRing = (
       count: number,
       yOff: number,
@@ -1247,7 +986,6 @@ export class World {
         frondGroup.position.set(curX, curY + yOff, 0);
         frondGroup.rotation.y = a;
 
-        // Đốt 1: Cuống lá vươn lên cong nhẹ
         const seg1 = new THREE.Mesh(
           new THREE.CylinderGeometry(0.32 * lengthScale, 0.12 * lengthScale, 1.15 * lengthScale, 4),
           mat
@@ -1256,7 +994,6 @@ export class World {
         seg1.rotation.x = Math.PI / 2 - 0.34;
         seg1.position.set(0, 0.28 * lengthScale, 0.52 * lengthScale);
 
-        // Đốt 2: Giữa lá xòe rộng bắt đầu uốn rủ
         const seg2 = new THREE.Mesh(
           new THREE.CylinderGeometry(0.36 * lengthScale, 0.34 * lengthScale, 1.2 * lengthScale, 4),
           mat
@@ -1265,7 +1002,6 @@ export class World {
         seg2.rotation.x = Math.PI / 2 + 0.22 + droopBoost * 0.2;
         seg2.position.set(0, 0.26 * lengthScale, 1.56 * lengthScale);
 
-        // Đốt 3: Ngọn lá thuôn nhọn rủ cong mềm xuống
         const seg3 = new THREE.Mesh(
           new THREE.ConeGeometry(0.38 * lengthScale, 1.45 * lengthScale, 4),
           mat
@@ -1284,7 +1020,6 @@ export class World {
   }
 
   private populateJungleTree(group: THREE.Group, rand: () => number): void {
-    // Cây cổ thụ rừng rậm: thân to + 5 rễ bạnh bám đất + cành lớn + tán lá 4 tầng rộng che bóng mát
     const trunkH = 5.4 + rand() * 2.1;
     const trunk = new THREE.Mesh(
       new THREE.CylinderGeometry(0.36, 0.68, trunkH, 8),
@@ -1293,7 +1028,6 @@ export class World {
     trunk.position.y = trunkH * 0.5;
     group.add(trunk);
 
-    // 5 rễ bạnh bám chặt xuống mặt đất
     for (let r = 0; r < 5; r++) {
       const ra = (r / 5) * Math.PI * 2 + rand() * 0.35;
       const buttress = new THREE.Mesh(
@@ -1306,7 +1040,6 @@ export class World {
       group.add(buttress);
     }
 
-    // 2 cành nhánh vươn rộng đỡ tán
     for (let b = 0; b < 2; b++) {
       const ba = b * Math.PI + rand() * 1.2;
       const branch = new THREE.Mesh(
@@ -1319,38 +1052,25 @@ export class World {
       group.add(branch);
     }
 
-    // Tán 4 tầng rộng che bóng mát
-    const tier1 = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(2.85, 0),
-      this.sharedMats.jungleLeaf
-    );
+    const tier1 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.85, 0), this.sharedMats.jungleLeaf);
     tier1.position.set(0, trunkH + 0.15, 0);
     tier1.scale.set(1.36, 0.66, 1.32);
     tier1.rotation.y = rand() * Math.PI;
     group.add(tier1);
 
-    const tier2 = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(2.15, 0),
-      this.sharedMats.jungleLeafLight
-    );
+    const tier2 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.15, 0), this.sharedMats.jungleLeafLight);
     tier2.position.set(0.95, trunkH + 1.15, 0.55);
     tier2.scale.set(1.25, 0.68, 1.22);
     tier2.rotation.y = rand() * Math.PI;
     group.add(tier2);
 
-    const tier3 = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(1.9, 0),
-      this.sharedMats.jungleLeaf
-    );
+    const tier3 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.9, 0), this.sharedMats.jungleLeaf);
     tier3.position.set(-0.85, trunkH + 1.55, -0.55);
     tier3.scale.set(1.22, 0.66, 1.18);
     tier3.rotation.y = rand() * Math.PI;
     group.add(tier3);
 
-    const tier4 = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(1.42, 0),
-      this.sharedMats.jungleLeafLight
-    );
+    const tier4 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.42, 0), this.sharedMats.jungleLeafLight);
     tier4.position.set(0.1, trunkH + 2.55, -0.1);
     tier4.scale.set(1.18, 0.72, 1.14);
     tier4.rotation.y = rand() * Math.PI;
@@ -1453,7 +1173,6 @@ export class World {
     trunk.rotation.z = (rand() - 0.5) * 0.14;
     group.add(trunk);
 
-    // Bộ rễ chống 5 nhánh đặc trưng của cây đước đầm lầy
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2 + rand() * 0.2;
       const root = new THREE.Mesh(
@@ -1466,18 +1185,12 @@ export class World {
       group.add(root);
     }
 
-    const crown1 = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(2.2, 0),
-      this.sharedMats.swampLeaf
-    );
+    const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.2, 0), this.sharedMats.swampLeaf);
     crown1.position.y = h + 0.55;
     crown1.scale.set(1.38, 0.64, 1.28);
     group.add(crown1);
 
-    const crown2 = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(1.5, 0),
-      this.sharedMats.mossCap
-    );
+    const crown2 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.5, 0), this.sharedMats.mossCap);
     crown2.position.set(-0.6, h + 1.2, 0.45);
     crown2.scale.set(1.22, 0.6, 1.15);
     group.add(crown2);
@@ -1493,7 +1206,6 @@ export class World {
         ? this.sharedMats.rockSwamp
         : this.sharedMats.rockNormal;
 
-    // Cụm mỏm đá: 1 tảng lớn chính + 3 tảng đá phụ xếp tự nhiên + rêu/tuyết + bụi dương xỉ ở chân đá
     const mainScaleY = 0.85 + rand() * 0.38;
     const mainRock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.28, 0), mat);
     mainRock.position.y = 0.68;
@@ -1516,26 +1228,18 @@ export class World {
       group.add(sub);
     }
 
-    // Lớp tuyết phủ (Vùng Tuyết) hoặc rêu xanh (Rừng/Đầm lầy/Bãi biển)
     if (biome === 'snow') {
-      const snowCap = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(1.0, 0),
-        this.sharedMats.snowCap
-      );
+      const snowCap = new THREE.Mesh(new THREE.DodecahedronGeometry(1.0, 0), this.sharedMats.snowCap);
       snowCap.position.set(0, 0.68 + mainScaleY * 0.6, 0);
       snowCap.scale.set(1.14, 0.34, 0.98);
       group.add(snowCap);
     } else if (biome === 'jungle' || biome === 'swamp' || (biome === 'beach' && rand() > 0.3)) {
-      const moss = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.92, 0),
-        this.sharedMats.mossCap
-      );
+      const moss = new THREE.Mesh(new THREE.DodecahedronGeometry(0.92, 0), this.sharedMats.mossCap);
       moss.position.set(0.05, 0.66 + mainScaleY * 0.58, -0.04);
       moss.scale.set(1.1, 0.3, 0.95);
       group.add(moss);
     }
 
-    // 2–3 bụi dương xỉ mọc sát chân mỏm đá (Rừng, Đầm lầy, Bãi biển)
     if (biome === 'jungle' || biome === 'swamp' || biome === 'beach') {
       const fernSpots = 3;
       for (let f = 0; f < fernSpots; f++) {
@@ -1602,12 +1306,7 @@ export class World {
     }
   }
 
-  /**
-   * Dựng lại Bụi quả mọng hoàn toàn: thay khối cầu cứng bằng 8 tán lá bản rộng xếp chồng xòe tự nhiên
-   * + gốc cành gỗ + 11 chùm quả mọng đỏ/tím/vàng nổi bật trên mặt lá.
-   */
   private populateBushMesh(group: THREE.Group, rand: () => number): void {
-    // Gốc cành nhỏ ở giữa giữ các tán lá
     const stem = new THREE.Mesh(
       new THREE.CylinderGeometry(0.08, 0.14, 0.36, 5),
       this.sharedMats.jungleTrunk
@@ -1615,7 +1314,6 @@ export class World {
     stem.position.y = 0.18;
     group.add(stem);
 
-    // Tầng dưới: 5 tán lá rộng xòe thấp xung quanh
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2 + (rand() - 0.5) * 0.25;
       const leaf = new THREE.Mesh(
@@ -1629,7 +1327,6 @@ export class World {
       group.add(leaf);
     }
 
-    // Tầng trên: 3 tán lá vươn cao xếp xen kẽ tạo độ phồng tự nhiên
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2 + 0.45 + rand() * 0.25;
       const leaf = new THREE.Mesh(
@@ -1643,13 +1340,12 @@ export class World {
       group.add(leaf);
     }
 
-    // 11 quả mọng đỏ / tím / vàng phân bố thành cụm nhỏ nổi trên mặt lá
     const berryMats = [
       this.sharedMats.berryRed,
       this.sharedMats.berryPurple,
       this.sharedMats.berryYellow,
     ];
-    const primaryIdx = Math.floor(rand() * 2); // Đỏ hoặc tím chủ đạo + xen vài quả vàng
+    const primaryIdx = Math.floor(rand() * 2);
     for (let i = 0; i < 11; i++) {
       const a = (i / 11) * Math.PI * 2 + rand() * 0.35;
       const r = 0.28 + rand() * 0.48;
@@ -1672,41 +1368,19 @@ export class World {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    const isMobile =
-      typeof window !== 'undefined' &&
-      ('ontouchstart' in window || navigator.maxTouchPoints > 0);
-    this.cullRadius = quality === 'high' ? (isMobile ? 135 : 175) : isMobile ? 92 : 105;
+    this.cullRadius =
+      quality === 'high' ? (this.isMobileDevice ? 135 : 175) : this.isMobileDevice ? 92 : 105;
     const enableShadows = quality === 'high';
 
-    this.terrainMesh.receiveShadow = enableShadows;
     this.waterMesh.receiveShadow = enableShadows;
+    this.chunkManager.applyQuality(quality);
     this.foliage.applyQuality(quality);
-
-    for (const bgMesh of this.bgForestMeshes) {
-      bgMesh.castShadow = enableShadows;
-      bgMesh.receiveShadow = enableShadows;
-    }
-
-    for (const node of this.resources) {
-      node.group.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = enableShadows && node.kind !== 'fish';
-          obj.receiveShadow = enableShadows;
-        }
-      });
-    }
   }
 
+  /**
+   * Xử lý va chạm với cây/đá & thân cây rừng nền trong các chunk đang tải — KHÔNG còn giới hạn biên bản đồ!
+   */
   public resolveCollisions(position: THREE.Vector3, playerRadius: number): void {
-    // Giữ thực thể trong biên đại dương 1200x1200
-    const dist = Math.hypot(position.x, position.z);
-    if (dist > WORLD_BOUND_RADIUS) {
-      const ratio = WORLD_BOUND_RADIUS / dist;
-      position.x *= ratio;
-      position.z *= ratio;
-    }
-
-    // Chỉ kiểm tra va chạm với các tài nguyên ở ô không gian lân cận (O(1))
     const nearby = this.queryNearbyResources(position.x, position.z, 6);
     for (let i = 0; i < nearby.length; i++) {
       const node = nearby[i];
@@ -1724,7 +1398,6 @@ export class World {
       }
     }
 
-    // Kiểm tra va chạm với thân cây rừng Instanced gần đó để nhân vật không xuyên qua cây
     const minCx = Math.floor((position.x - 4) / GRID_CELL_SIZE);
     const maxCx = Math.floor((position.x + 4) / GRID_CELL_SIZE);
     const minCz = Math.floor((position.z - 4) / GRID_CELL_SIZE);
@@ -1759,7 +1432,7 @@ export class World {
     let bestNode: WorldResourceNode | null = null;
     let bestScore = Infinity;
 
-    const toCenter = new THREE.Vector3();
+    const toCenter = this.tmpVec;
     const nearby = this.queryNearbyResources(playerPos.x, playerPos.z, maxReach + 4);
 
     for (let i = 0; i < nearby.length; i++) {
@@ -1853,7 +1526,6 @@ export class World {
         boosted[key] = v * mult;
       });
 
-      // Boaratos & Magmasaur tạo thêm Than củi khi húc phá cây/đá!
       if ((mountSpecies === 'boaratos' || mountSpecies === 'magmasaur') && (node.kind === 'tree' || node.kind === 'rock')) {
         boosted.charcoal = (boosted.charcoal ?? 0) + 4;
       }
@@ -1902,8 +1574,7 @@ export class World {
 
     if (node.kind === 'tree') {
       if (node.biome === 'desert') {
-        const mult =
-          toolId === 'metal_hatchet' || toolId === 'metal_pick' ? 2.2 : 1;
+        const mult = toolId === 'metal_hatchet' || toolId === 'metal_pick' ? 2.2 : 1;
         gains = {
           fiber: scaleYield(Math.round(randInt(3, 5) * mult)),
           thatch: scaleYield(Math.round(randInt(3, 6) * mult)),
@@ -1974,7 +1645,6 @@ export class World {
       const narcoDrop =
         Math.random() < 0.4 ? Math.max(1, Math.round(randInt(1, 2) * harvestMult)) : 0;
       if (toolId === 'metal_sickle') {
-        // Liềm kim loại cắt Sợi thực vật x5!
         gains = {
           fiber: scaleYield(randInt(3, 5) * 5),
           berry: scaleYield(randInt(2, 4)),
@@ -1993,6 +1663,7 @@ export class World {
       node.depleted = true;
       node.respawnTimer = RESPAWN_SECONDS;
       node.group.visible = false;
+      this.depletedTimers.set(node.id, RESPAWN_SECONDS);
     }
 
     this.onResourceHit?.(node.id, damage, node.depleted);
@@ -2000,13 +1671,9 @@ export class World {
   }
 
   public getResourceById(id: string): WorldResourceNode | undefined {
-    return this.resources.find((r) => r.id === id);
+    return this.resourceById.get(id);
   }
 
-  /**
-   * Tìm bụi quả (`bush`) gần nhất nằm trong bán kính `maxAnchorRadius` (35m) quanh điểm neo `anchor`
-   * mà chưa bị phá và đã hết thời gian hồi 15 giây cho chế độ Gia súc Tự tìm hoa quả.
-   */
   public findNearestForageableBush(
     anchorX: number,
     anchorZ: number,
@@ -2049,9 +1716,8 @@ export class World {
     return best;
   }
 
-  /** Rung nhẹ bụi quả khi gia súc ăn & đặt cooldown (15s) mà KHÔNG phá hủy bụi quả của người chơi */
   public triggerBushForageShake(bushId: string, cooldownSec = 15): boolean {
-    const node = this.resources.find((r) => r.id === bushId);
+    const node = this.resourceById.get(bushId);
     if (!node || node.kind !== 'bush' || node.depleted) return false;
     node.shakeTimer = Math.max(node.shakeTimer, 0.36);
     if (cooldownSec > 0) {
@@ -2064,17 +1730,15 @@ export class World {
   }
 
   public getDepletedResourceIds(): string[] {
-    const out: string[] = [];
-    for (const node of this.resources) {
-      if (node.depleted) out.push(node.id);
-    }
-    return out;
+    return Array.from(this.depletedTimers.keys());
   }
 
   public applyDepletedResourceIds(ids: string[]): void {
-    const set = new Set(ids);
-    for (const node of this.resources) {
-      if (set.has(node.id)) {
+    this.depletedTimers.clear();
+    for (const id of ids) {
+      this.depletedTimers.set(id, RESPAWN_SECONDS);
+      const node = this.resourceById.get(id);
+      if (node) {
         node.hp = 0;
         node.depleted = true;
         node.respawnTimer = RESPAWN_SECONDS;
@@ -2084,7 +1748,10 @@ export class World {
   }
 
   public applyRemoteResourceHit(resourceId: string, damage: number, depleted: boolean): void {
-    const node = this.resources.find((r) => r.id === resourceId);
+    if (depleted) {
+      this.depletedTimers.set(resourceId, RESPAWN_SECONDS);
+    }
+    const node = this.resourceById.get(resourceId);
     if (!node) return;
     node.hp = Math.max(0, node.hp - damage);
     node.shakeTimer = 0.25;
@@ -2096,6 +1763,7 @@ export class World {
       node.depleted = true;
       node.respawnTimer = RESPAWN_SECONDS;
       node.group.visible = false;
+      this.depletedTimers.set(resourceId, RESPAWN_SECONDS);
     }
   }
 
@@ -2138,37 +1806,68 @@ export class World {
   }
 
   public update(dt: number, elapsed: number, focusPos: THREE.Vector3): void {
+    const fx = focusPos.x;
+    const fz = focusPos.z;
+
+    // 1. Streaming Chunk Động quanh người chơi (tự giải phóng chunk cũ, không rò rỉ bộ nhớ)
+    this.chunkManager.update(fx, fz);
+
+    // 2. Mặt đại dương vô hạn bám theo người chơi theo bội số bước lưới 20m + bù UV theo tọa độ thế giới
+    const waterSnapX = Math.round(fx / WATER_GRID_STEP) * WATER_GRID_STEP;
+    const waterSnapZ = Math.round(fz / WATER_GRID_STEP) * WATER_GRID_STEP;
+    this.waterMesh.position.set(waterSnapX, this.waterLevel, waterSnapZ);
+
     const tex = getProceduralTextures();
-    // Gợn sóng lăn tăn liên tục trên bề mặt nước biển & dải bọt trắng ven bờ
-    tex.waterBump.offset.x = (tex.waterBump.offset.x + dt * 0.042) % 1;
-    tex.waterBump.offset.y = (tex.waterBump.offset.y + dt * 0.026) % 1;
-    tex.shoreFoamAlpha.offset.x = (tex.shoreFoamAlpha.offset.x + dt * 0.015) % 1;
+    this.waterDriftX = (this.waterDriftX + dt * 0.042) % 1;
+    this.waterDriftY = (this.waterDriftY + dt * 0.026) % 1;
+    const uvPerWorld = WATER_BUMP_REPEAT / OCEAN_SIZE;
+    tex.waterBump.offset.x = (((waterSnapX * uvPerWorld + this.waterDriftX) % 1) + 1) % 1;
+    tex.waterBump.offset.y = (((-waterSnapZ * uvPerWorld + this.waterDriftY) % 1) + 1) % 1;
 
-    const foamMat = this.shoreFoamMesh.material as THREE.MeshStandardMaterial;
-    foamMat.opacity = 0.58 + Math.sin(elapsed * 1.8) * 0.2;
-    this.shoreFoamMesh.position.y = Math.sin(elapsed * 1.6) * 0.04;
-
-    // Sóng nhẹ trên mặt biển 1200x1200
+    // Tính sóng biển trực tiếp theo tọa độ thế giới (wx, wz) để sóng KHÔNG trượt theo người chơi
     const waterPos = this.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < waterPos.count; i++) {
-      const vx = waterPos.getX(i);
-      const vz = waterPos.getZ(i);
+      const wx = waterPos.getX(i) + waterSnapX;
+      const wz = waterPos.getZ(i) + waterSnapZ;
       const wave =
-        Math.sin(vx * 0.05 + elapsed * 1.35) * 0.2 +
-        Math.cos(vz * 0.045 + elapsed * 1.1) * 0.16;
+        Math.sin(wx * 0.05 + elapsed * 1.35) * 0.2 +
+        Math.cos(wz * 0.045 + elapsed * 1.1) * 0.16;
       waterPos.setY(i, this.waterBaseY[i] + wave);
     }
     waterPos.needsUpdate = true;
 
-    this.cloudLayerLow.rotation.y += dt * 0.0036;
-    this.cloudLayerHigh.rotation.y += dt * 0.0021;
+    // 3. Bọt sóng ven bờ Đảo Khởi Đầu (tự ẩn khi người chơi đã đi sang quần đảo ngoài khơi)
+    const nearStarterIsland = fx * fx + fz * fz < 640 * 640;
+    this.shoreFoamMesh.visible = nearStarterIsland;
+    if (nearStarterIsland) {
+      tex.shoreFoamAlpha.offset.x = (tex.shoreFoamAlpha.offset.x + dt * 0.015) % 1;
+      const foamMat = this.shoreFoamMesh.material as THREE.MeshStandardMaterial;
+      foamMat.opacity = 0.58 + Math.sin(elapsed * 1.8) * 0.2;
+      this.shoreFoamMesh.position.y = Math.sin(elapsed * 1.6) * 0.04;
+    }
 
-    // Cập nhật thảm cỏ, dương xỉ tiền sử & hiệu ứng gió thổi mượt trên GPU
-    const fx = focusPos.x;
-    const fz = focusPos.z;
+    // 4. Mây bầu trời trôi chậm và lặp tuần hoàn vô hạn quanh người chơi
+    for (let i = 0; i < this.cloudBanks.length; i++) {
+      const cb = this.cloudBanks[i];
+      const wx = wrapAround(cb.baseX + elapsed * cb.driftSpeedX, fx, CLOUD_WRAP_SPAN);
+      const wz = wrapAround(cb.baseZ + elapsed * cb.driftSpeedZ, fz, CLOUD_WRAP_SPAN);
+      cb.group.position.set(wx, cb.baseY, wz);
+    }
+
+    // 5. Thảm cỏ & dương xỉ tiền sử InstancedMesh tự tái tạo vô hạn quanh người chơi
     this.foliage.update(elapsed, focusPos);
 
-    // Distance Culling (140 đơn vị Cao / 90 đơn vị Thấp) + hồi sinh & hiệu ứng cho node trong tầm nhìn
+    // 6. Đếm ngược hồi sinh tài nguyên cho cả các chunk đã unload
+    for (const [id, rem] of this.depletedTimers.entries()) {
+      const next = rem - dt;
+      if (next <= 0) {
+        this.depletedTimers.delete(id);
+      } else {
+        this.depletedTimers.set(id, next);
+      }
+    }
+
+    // 7. Distance Culling, hồi sinh & hoạt ảnh cho các tài nguyên đang tải
     const cullSq = this.cullRadius * this.cullRadius;
 
     for (let i = 0; i < this.resources.length; i++) {
@@ -2185,6 +1884,7 @@ export class World {
           node.hp = node.maxHp;
           node.respawnAnim = 0.05;
           node.group.scale.setScalar(node.baseScale * 0.05);
+          this.depletedTimers.delete(node.id);
         }
         continue;
       }
@@ -2218,7 +1918,7 @@ export class World {
       }
     }
 
-    // Hạt gỗ / đá / tuyết / kim loại
+    // 8. Hạt gỗ / đá / tuyết / kim loại
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;
@@ -2238,26 +1938,24 @@ export class World {
   }
 
   public dispose(): void {
+    this.chunkManager.dispose();
     this.foliage.dispose();
+    this.terrainMaterial.dispose();
+    this.waterMesh.geometry.dispose();
+    (this.waterMesh.material as THREE.Material).dispose();
+    this.shoreFoamMesh.geometry.dispose();
+    (this.shoreFoamMesh.material as THREE.Material).dispose();
+    this.cloudPuffGeom.dispose();
+    this.cloudMats.forEach((m) => m.dispose());
     this.sharedLeafFrondGeom.dispose();
     this.sharedBerryGeom.dispose();
     this.particleGeometry.dispose();
     Object.values(this.sharedMats).forEach((m) => m.dispose());
-    this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        if (
-          obj.geometry !== this.sharedLeafFrondGeom &&
-          obj.geometry !== this.sharedBerryGeom &&
-          obj.geometry !== this.particleGeometry
-        ) {
-          obj.geometry.dispose();
-        }
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else if (!Object.values(this.sharedMats).includes(obj.material as THREE.MeshStandardMaterial)) {
-          obj.material.dispose();
-        }
-      }
-    });
+
+    for (const p of this.particles) {
+      this.group.remove(p.mesh);
+      (p.mesh.material as THREE.Material).dispose();
+    }
+    this.particles = [];
   }
 }
