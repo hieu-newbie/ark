@@ -566,6 +566,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
+                  title="Chủ động đánh quái bạn nhắm tâm, bạn đánh hoặc kẻ tấn công bạn"
                   onClick={() => onSetBehavior(dino.id, 'tamed_attack')}
                   className={`flex min-h-[46px] items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
                     dino.tamedBehavior === 'tamed_attack'
@@ -578,6 +579,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
 
                 <button
                   type="button"
+                  title="Đứng yên tại chỗ, không đi theo và không rời vị trí đánh"
                   onClick={() => onSetBehavior(dino.id, 'tamed_stay')}
                   className={`flex min-h-[46px] items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
                     dino.tamedBehavior === 'tamed_stay'
@@ -590,20 +592,36 @@ export const DinoModal: React.FC<DinoModalProps> = ({
 
                 <button
                   type="button"
+                  title="Đi theo & đánh phụ khi bạn tấn công"
                   onClick={() => onSetBehavior(dino.id, 'tamed_follow')}
-                  className={`flex min-h-[46px] items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
+                  className={`flex min-h-[46px] flex-col items-center justify-center rounded-2xl border px-2 py-1.5 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
                     dino.tamedBehavior === 'tamed_follow'
                       ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.25)]'
                       : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
                   <span>👣 Đi theo</span>
+                  <span className="text-[9px] font-medium opacity-80 leading-tight hidden sm:inline">
+                    Đánh phụ khi bạn đánh
+                  </span>
                 </button>
               </div>
 
               {dino.tamedBehavior === 'tamed_attack' && (
                 <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
-                  Hộ vệ quanh bạn (~4–5m) • Chỉ truy đuổi thú hoang bạn nhắm tâm (&le;25m) hoặc vừa đánh trúng (10s), tự ngừng khi mục tiêu ngất/chết/quá 40m.
+                  Hộ vệ chủ động — tự tấn công quái hoang bạn nhắm tâm (&le;25m), bạn vừa đánh hoặc kẻ tấn công bạn; tự ngừng khi mục tiêu ngất/chết/quá 45m.
+                </div>
+              )}
+
+              {dino.tamedBehavior === 'tamed_follow' && (
+                <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] text-emerald-200">
+                  Đi theo &amp; đánh phụ khi bạn tấn công • Giữ khoảng cách an toàn né camera, tự ngừng khi mục tiêu ngất/chết/quá 50m.
+                </div>
+              )}
+
+              {dino.tamedBehavior === 'tamed_stay' && !dino.isAutoForaging && (
+                <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                  Đứng yên tại chỗ — không đi theo và không rời vị trí để tấn công.
                 </div>
               )}
 

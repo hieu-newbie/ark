@@ -77,6 +77,8 @@ export const TargetHUD: React.FC = () => {
         : 'Đã thuần • 🌾 Tự tìm hoa quả'
       : targetDino.tamedBehavior === 'tamed_stay'
       ? 'Đã thuần • 🛑 Đứng yên'
+      : targetDino.isAttackingTarget
+      ? 'Đã thuần • 👣 Đang đánh phụ mục tiêu!'
       : 'Đã thuần • 👣 Đi theo'
     : isUnclaimed
     ? 'Vô chủ • Bấm [E] để nhận nuôi'
