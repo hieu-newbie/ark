@@ -73,6 +73,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const isDead = useGameStore((s) => s.isDead);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
+  const isTamedDinosOpen = useGameStore((s) => s.isTamedDinosOpen);
   const isSettingsOpen = useGameStore((s) => s.isSettingsOpen);
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const isChatOpen = useGameStore((s) => s.isChatOpen);
@@ -100,6 +101,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     isDead ||
     isInventoryOpen ||
     isWorldMapOpen ||
+    isTamedDinosOpen ||
     isSettingsOpen ||
     isLobbyOpen ||
     isChatOpen ||

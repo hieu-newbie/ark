@@ -15,6 +15,7 @@ import {
   ResourceItemKey,
   TamedBehavior,
   TamedDinoMarker,
+  TamedDinoSummary,
   ToolItemKey,
 } from '../types/game';
 import { getBiomeAt, pickSpeciesForBiome } from './BiomeSystem';
@@ -66,6 +67,11 @@ export interface DinoEntity {
   forageGrazeTimer: number;
   forageSearchCooldown: number;
   forageBagFull: boolean;
+
+  // Quản lý đàn thú: Định vị tia sáng (15s) & Gọi về cạnh mình (cooldown 15s)
+  recallCooldown: number;
+  pingTimer: number;
+  pingBeam?: THREE.Group;
 
   // Trạng thái chuyên biệt Phase 3.5, 3.6 & 60+ Loài
   isFlying: boolean;
@@ -415,9 +421,281 @@ export class DinoManager {
         x: d.position.x,
         z: d.position.z,
         isRidden: d.id === riddenDinoId,
+        isPinged: d.pingTimer > 0,
       });
     }
     return markers;
+  }
+
+  public getTamedDinoSummaries(
+    playerPos: THREE.Vector3,
+    riddenDinoId: string | null
+  ): TamedDinoSummary[] {
+    const list: TamedDinoSummary[] = [];
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (!d.tamed || d.aiState === 'dead') continue;
+      const cfg = DINO_SPECIES[d.species];
+      const isRidden = d.id === riddenDinoId || d.aiState === 'ridden';
+      const isShoulder = d.aiState === 'shoulder';
+      const dist = isRidden || isShoulder ? 0 : Number(d.position.distanceTo(playerPos).toFixed(1));
+      const inInteractRange =
+        !isRidden && !isShoulder && dist <= this.getInteractRange(d) + 1.5;
+      const invCount = d.inventory.reduce((sum, it) => sum + it.quantity, 0);
+
+      list.push({
+        id: d.id,
+        species: d.species,
+        variant: d.variant,
+        name: d.name,
+        displayName: d.displayName,
+        level: d.level,
+        hp: Math.ceil(d.hp),
+        maxHp: d.maxHp,
+        biome: getBiomeAt(d.position.x, d.position.z),
+        distance: dist,
+        tamedBehavior: d.tamedPreference,
+        canAutoForage: Boolean(cfg.canAutoForage),
+        isAutoForaging: Boolean(cfg.canAutoForage) && d.isAutoForaging,
+        isForageBagFull: this.isDinoForageBagFull(d),
+        isRidden,
+        isShoulder,
+        hasSaddle: d.hasSaddle,
+        canMount: cfg.canMount,
+        inInteractRange,
+        recallCooldown: Math.ceil(d.recallCooldown),
+        pingRemaining: Math.ceil(d.pingTimer),
+        inventoryCount: invCount,
+      });
+    }
+
+    list.sort((a, b) => {
+      if (a.isRidden !== b.isRidden) return a.isRidden ? -1 : 1;
+      if (a.isShoulder !== b.isShoulder) return a.isShoulder ? -1 : 1;
+      return a.distance - b.distance;
+    });
+    return list;
+  }
+
+  private createPingBeamMesh(): THREE.Group {
+    const beamGroup = new THREE.Group();
+    const beamH = 140;
+    const innerGeo = new THREE.CylinderGeometry(0.28, 0.55, beamH, 10, 1, true);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    });
+    const innerBeam = new THREE.Mesh(innerGeo, innerMat);
+    innerBeam.position.y = beamH * 0.5;
+    beamGroup.add(innerBeam);
+
+    const outerGeo = new THREE.CylinderGeometry(0.95, 1.4, beamH, 12, 1, true);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    });
+    const outerBeam = new THREE.Mesh(outerGeo, outerMat);
+    outerBeam.position.y = beamH * 0.5;
+    beamGroup.add(outerBeam);
+
+    const ringGeo = new THREE.RingGeometry(1.1, 1.85, 24);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x6ee7b7,
+      transparent: true,
+      opacity: 0.8,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.2;
+    ring.name = 'pingRing';
+    beamGroup.add(ring);
+
+    beamGroup.traverse((o) => {
+      o.userData.ignoreDinoRaycast = true;
+    });
+    return beamGroup;
+  }
+
+  private removePingBeam(dino: DinoEntity): void {
+    if (!dino.pingBeam) return;
+    this.group.remove(dino.pingBeam);
+    disposeObjectGroup(dino.pingBeam);
+    dino.pingBeam = undefined;
+  }
+
+  private updateDinoPingBeam(dino: DinoEntity, dt: number, elapsed: number): void {
+    if (dino.recallCooldown > 0) {
+      dino.recallCooldown = Math.max(0, dino.recallCooldown - dt);
+    }
+    if (dino.pingTimer > 0) {
+      dino.pingTimer = Math.max(0, dino.pingTimer - dt);
+      if (dino.pingTimer <= 0 || dino.aiState === 'dead') {
+        dino.pingTimer = 0;
+        this.removePingBeam(dino);
+      } else {
+        if (!dino.pingBeam) {
+          dino.pingBeam = this.createPingBeamMesh();
+          this.group.add(dino.pingBeam);
+        }
+        dino.pingBeam.position.set(dino.position.x, dino.position.y, dino.position.z);
+        dino.pingBeam.rotation.y = elapsed * 1.4;
+        const pulse = 1 + Math.sin(elapsed * 6.5) * 0.22;
+        const ring = dino.pingBeam.getObjectByName('pingRing');
+        if (ring) {
+          ring.scale.setScalar(pulse);
+        }
+      }
+    } else if (dino.pingBeam) {
+      this.removePingBeam(dino);
+    }
+  }
+
+  /** Ra lệnh toàn bộ thú đã thuần (trừ thú đang cưỡi / đeo vai) chuyển sang 1 chế độ */
+  public setAllTamedBehavior(mode: TamedBehavior): number {
+    let count = 0;
+    for (const d of this.dinos) {
+      if (
+        !d.tamed ||
+        d.aiState === 'dead' ||
+        d.aiState === 'ridden' ||
+        d.aiState === 'shoulder'
+      ) {
+        continue;
+      }
+      this.setTamedBehavior(d.id, mode, true);
+      count += 1;
+    }
+    const store = useGameStore.getState();
+    if (count === 0) {
+      store.pushNotice('Chưa có thú đã thuần nào đang đứng ngoài để nhận lệnh!', 'warning');
+    } else {
+      store.pushNotice(
+        `📯 Đã ra lệnh cho toàn đàn (${count} thú) → ${DinoManager.formatBehaviorLabel(mode)}`,
+        mode === 'tamed_attack' ? 'levelup' : 'default'
+      );
+    }
+    return count;
+  }
+
+  /** Bật cột tia sáng dẫn đường màu xanh lá (15 giây) + nhấp nháy trên Minimap / World Map */
+  public pingTamedDino(dinoId: string): boolean {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || !dino.tamed || dino.aiState === 'dead') return false;
+    dino.pingTimer = 15;
+    if (!dino.pingBeam) {
+      dino.pingBeam = this.createPingBeamMesh();
+      this.group.add(dino.pingBeam);
+    }
+    dino.pingBeam.position.set(dino.position.x, dino.position.y, dino.position.z);
+    useGameStore
+      .getState()
+      .pushNotice(
+        `📍 Đã bật cột sáng định vị ${dino.displayName} (15 giây) & nhấp nháy trên bản đồ!`,
+        'levelup'
+      );
+    return true;
+  }
+
+  /** Gọi thú bị kẹt/ở xa về cạnh người chơi (cách ~4 đơn vị, cooldown 15 giây mỗi con) */
+  public recallTamedDino(
+    dinoId: string,
+    playerPos: THREE.Vector3,
+    playerYaw: number
+  ): boolean {
+    const dino = this.getDinoById(dinoId);
+    const store = useGameStore.getState();
+    if (!dino || !dino.tamed || dino.aiState === 'dead') return false;
+
+    if (dino.aiState === 'ridden' || store.ridingDinoId === dino.id) {
+      store.pushNotice(`Bạn đang cưỡi ${dino.displayName} rồi!`, 'default');
+      return false;
+    }
+    if (dino.recallCooldown > 0) {
+      store.pushNotice(
+        `${dino.displayName} đang hồi chiêu gọi về (${Math.ceil(dino.recallCooldown)}s)...`,
+        'warning'
+      );
+      return false;
+    }
+
+    // Nếu đang đeo vai -> tháo xuống đất cạnh người chơi
+    if (dino.aiState === 'shoulder' || store.shoulderPetId === dino.id) {
+      store.setShoulderPet(null, null, null);
+      dino.aiState = dino.tamedPreference;
+      dino.group.visible = true;
+    }
+
+    const cfg = DINO_SPECIES[dino.species];
+    const desiredDist = Math.max(4.0, dino.colliderRadius * 0.65 + 2.8);
+
+    // Tìm điểm đặt an toàn cách người chơi ~4 đơn vị, khớp đúng getTerrainHeight(x, z)
+    let bestX = playerPos.x - Math.sin(playerYaw) * desiredDist;
+    let bestZ = playerPos.z - Math.cos(playerYaw) * desiredDist;
+    let bestY = this.world.getTerrainHeight(bestX, bestZ);
+    const candidateAngles = [0, 0.55, -0.55, 1.15, -1.15, 2.0, -2.0, Math.PI];
+
+    for (const offset of candidateAngles) {
+      const ang = playerYaw + offset;
+      const cx = playerPos.x - Math.sin(ang) * desiredDist;
+      const cz = playerPos.z - Math.cos(ang) * desiredDist;
+      const cy = this.world.getTerrainHeight(cx, cz);
+      if (cfg.habitat === 'aquatic') {
+        if (cy < this.world.waterLevel - 0.6) {
+          bestX = cx;
+          bestZ = cz;
+          bestY = Math.min(this.world.waterLevel - 0.85, Math.max(cy + 0.9, -2.2));
+          break;
+        }
+      } else if (cy >= this.world.waterLevel + 0.15) {
+        bestX = cx;
+        bestZ = cz;
+        bestY = cy;
+        break;
+      }
+    }
+
+    if (cfg.habitat === 'aquatic') {
+      bestY = Math.min(this.world.waterLevel - 0.85, Math.max(bestY + 0.9, -2.2));
+    } else if (cfg.habitat === 'air') {
+      bestY = Math.max(bestY, this.world.waterLevel + 0.3);
+      dino.isFlying = false;
+    } else {
+      bestY = Math.max(bestY, this.world.waterLevel + 0.05);
+    }
+
+    dino.position.set(bestX, bestY, bestZ);
+    dino.velocityY = 0;
+    dino.knockbackVelX = 0;
+    dino.knockbackVelZ = 0;
+    dino.yaw = Math.atan2(playerPos.x - bestX, playerPos.z - bestZ);
+    dino.group.position.copy(dino.position);
+    dino.group.rotation.y = dino.yaw;
+    dino.group.visible = true;
+    dino.combatTargetId = null;
+    dino.forageTargetBushId = null;
+    dino.forageGrazeTimer = 0;
+    if (dino.isAutoForaging) {
+      dino.forageAnchor = { x: bestX, z: bestZ };
+    }
+    dino.recallCooldown = 15;
+
+    this.spawnHitParticles(dino.position, 0x34d399);
+    store.pushNotice(`⚡ Đã gọi ${dino.displayName} về cạnh bạn (cách ~4m)!`, 'levelup');
+    this.onDinoStateChanged?.(this.serializeSingleDino(dino));
+    return true;
   }
 
   private spawnDinoAt(
@@ -503,6 +781,8 @@ export class DinoManager {
       forageGrazeTimer: 0,
       forageSearchCooldown: 0,
       forageBagFull: false,
+      recallCooldown: 0,
+      pingTimer: 0,
 
       isFlying: startsFlying,
       isCurled: false,
@@ -3236,6 +3516,7 @@ export class DinoManager {
         const dino = this.dinos[i];
         dino.hitTimer = Math.max(0, dino.hitTimer - dt);
         dino.attackAnimTimer = Math.max(0, dino.attackAnimTimer - dt);
+        this.updateDinoPingBeam(dino, dt, elapsed);
         if (dino.aiState === 'ridden' || dino.aiState === 'shoulder') continue;
 
         let moveSpeed = 0;
@@ -3305,6 +3586,7 @@ export class DinoManager {
       dino.bolaImmuneTimer = Math.max(0, dino.bolaImmuneTimer - dt);
       dino.releasePeaceTimer = Math.max(0, dino.releasePeaceTimer - dt);
       dino.lastTorporHitTimer += dt;
+      this.updateDinoPingBeam(dino, dt, elapsed);
 
       // Đếm ngược Bola (30s) -> hết giờ bật miễn nhiễm 10s
       if (dino.isBolaTrapped) {
@@ -4049,6 +4331,7 @@ export class DinoManager {
     dino.attackCooldown = Math.max(0, dino.attackCooldown - dt);
     dino.attackAnimTimer = Math.max(0, dino.attackAnimTimer - dt);
     dino.hitTimer = Math.max(0, dino.hitTimer - dt);
+    this.updateDinoPingBeam(dino, dt, elapsed);
     dino.skillCooldown = Math.max(0, dino.skillCooldown - dt);
     dino.rallyBuffTimer = Math.max(0, dino.rallyBuffTimer - dt);
     if (dino.rage > 0) {
@@ -4359,6 +4642,7 @@ export class DinoManager {
   private removeDinoOnly(dino: DinoEntity): void {
     const idx = this.dinos.findIndex((d) => d.id === dino.id);
     if (idx !== -1) this.dinos.splice(idx, 1);
+    this.removePingBeam(dino);
     this.stopDinoMixer(dino);
     this.group.remove(dino.group);
     disposeObjectGroup(dino.group);
@@ -4861,6 +5145,7 @@ export class DinoManager {
     this.disposed = true;
     this.particleGeom.dispose();
     for (const dino of this.dinos) {
+      this.removePingBeam(dino);
       this.stopDinoMixer(dino);
       this.group.remove(dino.group);
       disposeObjectGroup(dino.group);

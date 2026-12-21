@@ -9,6 +9,7 @@ import { MobileControls } from './components/MobileControls';
 import { SettingsModal } from './components/SettingsModal';
 import { StartMenu } from './components/StartMenu';
 import { StationModal } from './components/StationModal';
+import { TamedDinosModal } from './components/TamedDinosModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { Engine } from './game/Engine';
 import { InputManager } from './game/InputManager';
@@ -33,6 +34,7 @@ export const App: React.FC = () => {
   const controlMode = useGameStore((s) => s.settings.controlMode);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
+  const isTamedDinosOpen = useGameStore((s) => s.isTamedDinosOpen);
   const isSettingsOpen = useGameStore((s) => s.isSettingsOpen);
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoSnapshot = useGameStore((s) => s.activeDinoSnapshot);
@@ -41,6 +43,7 @@ export const App: React.FC = () => {
   const returnToMenu = useGameStore((s) => s.returnToMenu);
   const setInventoryOpen = useGameStore((s) => s.setInventoryOpen);
   const setWorldMapOpen = useGameStore((s) => s.setWorldMapOpen);
+  const setTamedDinosOpen = useGameStore((s) => s.setTamedDinosOpen);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
   const setLobbyOpen = useGameStore((s) => s.setLobbyOpen);
   const setMultiplayerState = useGameStore((s) => s.setMultiplayerState);
@@ -180,6 +183,15 @@ export const App: React.FC = () => {
       engineRef.current?.input.reset();
     }
     setWorldMapOpen(willOpen);
+  };
+
+  const handleToggleTamedDinos = () => {
+    const willOpen = !isTamedDinosOpen;
+    if (willOpen) {
+      engineRef.current?.input.exitPointerLock();
+      engineRef.current?.input.reset();
+    }
+    setTamedDinosOpen(willOpen);
   };
 
   const handleOpenDinoModal = () => {
@@ -332,6 +344,22 @@ export const App: React.FC = () => {
     engineRef.current?.releaseUnclaimedToWild(dinoId);
   };
 
+  const handleSetAllBehavior = (mode: TamedBehavior) => {
+    engineRef.current?.setAllTamedBehavior(mode);
+  };
+
+  const handlePingDino = (dinoId: string) => {
+    engineRef.current?.pingTamedDino(dinoId);
+  };
+
+  const handleRecallDino = (dinoId: string) => {
+    engineRef.current?.recallTamedDino(dinoId);
+  };
+
+  const handleOpenDinoModalById = (dinoId: string) => {
+    engineRef.current?.openDinoModalById(dinoId);
+  };
+
   const handleRequestLock = () => {
     engineRef.current?.input.requestPointerLock();
   };
@@ -364,6 +392,7 @@ export const App: React.FC = () => {
             onSavePersonalAndReturn={handleSavePersonalAndReturn}
             onDismissHostDisconnect={handleDismissHostDisconnect}
             onToggleInventory={handleToggleInventory}
+            onToggleTamedDinos={handleToggleTamedDinos}
             onToggleWorldMap={handleToggleWorldMap}
             onOpenDinoModal={handleOpenDinoModal}
             onCaptureCryopod={handleCaptureCryopod}
@@ -405,6 +434,17 @@ export const App: React.FC = () => {
           )}
           {isWorldMapOpen && (
             <WorldMapModal onClose={() => setWorldMapOpen(false)} />
+          )}
+          {isTamedDinosOpen && (
+            <TamedDinosModal
+              onClose={() => setTamedDinosOpen(false)}
+              onSetAllBehavior={handleSetAllBehavior}
+              onSetBehavior={handleSetBehavior}
+              onToggleAutoForaging={handleToggleAutoForaging}
+              onPingDino={handlePingDino}
+              onRecallDino={handleRecallDino}
+              onOpenDinoModal={handleOpenDinoModalById}
+            />
           )}
           {isSettingsOpen && (
             <SettingsModal

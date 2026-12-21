@@ -798,6 +798,53 @@ export class Engine {
     return this.dinos.releaseUnclaimedToWild(dinoId);
   }
 
+  public setAllTamedBehavior(mode: 'tamed_attack' | 'tamed_stay' | 'tamed_follow'): void {
+    this.dinos.setAllTamedBehavior(mode);
+    const store = useGameStore.getState();
+    store.setTamedDinoSummaries(
+      this.dinos.getTamedDinoSummaries(this.player.position, store.ridingDinoId)
+    );
+  }
+
+  public pingTamedDino(dinoId: string): boolean {
+    const ok = this.dinos.pingTamedDino(dinoId);
+    const store = useGameStore.getState();
+    store.setTamedDinoMarkers(this.dinos.getTamedMarkers(store.ridingDinoId));
+    store.setTamedDinoSummaries(
+      this.dinos.getTamedDinoSummaries(this.player.position, store.ridingDinoId)
+    );
+    return ok;
+  }
+
+  public recallTamedDino(dinoId: string): boolean {
+    const ok = this.dinos.recallTamedDino(dinoId, this.player.position, this.player.getYaw());
+    const store = useGameStore.getState();
+    store.setTamedDinoMarkers(this.dinos.getTamedMarkers(store.ridingDinoId));
+    store.setTamedDinoSummaries(
+      this.dinos.getTamedDinoSummaries(this.player.position, store.ridingDinoId)
+    );
+    return ok;
+  }
+
+  public openDinoModalById(dinoId: string): boolean {
+    const dino = this.dinos.getDinoById(dinoId);
+    const store = useGameStore.getState();
+    if (!dino || !dino.tamed || dino.aiState === 'dead') return false;
+    const dist = dino.position.distanceTo(this.player.position);
+    if (dist > this.dinos.getInteractRange(dino) + 1.5) {
+      store.pushNotice(
+        'Hãy lại gần hoặc bấm ⚡ Gọi về để mở túi đồ / cưỡi thú này!',
+        'warning'
+      );
+      return false;
+    }
+    this.input.exitPointerLock();
+    this.input.reset();
+    store.setTamedDinosOpen(false);
+    store.openDinoModal(dino.id, this.dinos.toSnapshot(dino, this.player.position));
+    return true;
+  }
+
   public releaseShoulderPet(): void {
     const petId = useGameStore.getState().shoulderPetId;
     if (!petId) return;
@@ -1178,6 +1225,9 @@ export class Engine {
           this.player.getYaw()
         );
         store.setTamedDinoMarkers(this.dinos.getTamedMarkers(store.ridingDinoId));
+        store.setTamedDinoSummaries(
+          this.dinos.getTamedDinoSummaries(this.player.position, store.ridingDinoId)
+        );
         store.setRemotePlayerMarkers(this.multiplayer.getRemotePlayerMarkers());
       }
 

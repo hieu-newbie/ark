@@ -71,6 +71,7 @@ export class InputManager {
       !state.isInventoryOpen &&
       !state.isSettingsOpen &&
       !state.isWorldMapOpen &&
+      !state.isTamedDinosOpen &&
       !state.isLobbyOpen &&
       !state.isChatOpen &&
       !state.activeDinoModalId &&
@@ -113,6 +114,7 @@ export class InputManager {
       !state.isInventoryOpen &&
       !state.isSettingsOpen &&
       !state.isWorldMapOpen &&
+      !state.isTamedDinosOpen &&
       !state.isLobbyOpen &&
       !state.activeDinoModalId &&
       !state.activeStationId &&
@@ -164,6 +166,22 @@ export class InputManager {
       return;
     }
 
+    // Mở/đóng Bảng Quản Lý Đàn Thú bằng phím P (tự động nhả Pointer Lock)
+    if (!e.repeat && e.code === 'KeyP') {
+      e.preventDefault();
+      if (state.isLobbyOpen || state.isChatOpen) return;
+      const willOpen = !state.isTamedDinosOpen;
+      if (willOpen) {
+        this.exitPointerLock();
+        this.keys.clear();
+        this.joystick = { x: 0, y: 0 };
+        this.isPrimaryMouseHeld = false;
+        this.mobileHarvestHeld = false;
+      }
+      state.setTamedDinosOpen(willOpen);
+      return;
+    }
+
     if (!e.repeat && e.code === 'Escape') {
       if (state.isChatOpen) {
         e.preventDefault();
@@ -188,6 +206,11 @@ export class InputManager {
       if (state.isWorldMapOpen) {
         e.preventDefault();
         state.setWorldMapOpen(false);
+        return;
+      }
+      if (state.isTamedDinosOpen) {
+        e.preventDefault();
+        state.setTamedDinosOpen(false);
         return;
       }
       if (state.activeDinoModalId) {
@@ -216,6 +239,7 @@ export class InputManager {
       state.isInventoryOpen ||
       state.isSettingsOpen ||
       state.isWorldMapOpen ||
+      state.isTamedDinosOpen ||
       state.isLobbyOpen ||
       state.isChatOpen ||
       state.activeDinoModalId ||

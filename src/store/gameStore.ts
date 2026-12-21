@@ -42,6 +42,7 @@ import {
   StatUpgradeKey,
   StationSnapshot,
   TamedDinoMarker,
+  TamedDinoSummary,
   TargetHint,
   TemperatureStatus,
   TrapHint,
@@ -242,8 +243,10 @@ interface GameStoreState {
   isWarmByTorch: boolean;
   playerPos: { x: number; z: number; yaw: number };
   tamedDinoMarkers: TamedDinoMarker[];
+  tamedDinoSummaries: TamedDinoSummary[];
   bedMarkers: BedMarker[];
   isWorldMapOpen: boolean;
+  isTamedDinosOpen: boolean;
   lastSavedAt: number | null;
 
   // Multiplayer Co-op (PeerJS P2P) & Chat
@@ -283,6 +286,8 @@ interface GameStoreState {
   toggleSettings: () => void;
   setWorldMapOpen: (open: boolean) => void;
   toggleWorldMap: () => void;
+  setTamedDinosOpen: (open: boolean) => void;
+  toggleTamedDinos: () => void;
   setLobbyOpen: (open: boolean) => void;
   setChatOpen: (open: boolean) => void;
   setMultiplayerState: (
@@ -315,6 +320,7 @@ interface GameStoreState {
   ) => void;
   setPlayerPos: (x: number, z: number, yaw: number) => void;
   setTamedDinoMarkers: (markers: TamedDinoMarker[]) => void;
+  setTamedDinoSummaries: (summaries: TamedDinoSummary[]) => void;
   toggleCameraMode: () => void;
   setCameraMode: (mode: CameraMode) => void;
   setPointerLocked: (locked: boolean) => void;
@@ -439,8 +445,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   isWarmByTorch: false,
   playerPos: { x: 0, z: 250, yaw: 0 },
   tamedDinoMarkers: [],
+  tamedDinoSummaries: [],
   bedMarkers: [],
   isWorldMapOpen: false,
+  isTamedDinosOpen: false,
   lastSavedAt: null,
 
   mpRole: 'solo',
@@ -569,6 +577,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isInventoryOpen: open,
         isSettingsOpen: open ? false : state.isSettingsOpen,
         isWorldMapOpen: open ? false : state.isWorldMapOpen,
+        isTamedDinosOpen: open ? false : state.isTamedDinosOpen,
         isSpyglassZoomed: open ? false : state.isSpyglassZoomed,
         activeDinoModalId: open ? null : state.activeDinoModalId,
         activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
@@ -585,6 +594,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isInventoryOpen: next,
         isSettingsOpen: next ? false : state.isSettingsOpen,
         isWorldMapOpen: next ? false : state.isWorldMapOpen,
+        isTamedDinosOpen: next ? false : state.isTamedDinosOpen,
         isSpyglassZoomed: next ? false : state.isSpyglassZoomed,
         activeDinoModalId: next ? null : state.activeDinoModalId,
         activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
@@ -600,6 +610,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isSettingsOpen: open,
         isInventoryOpen: open ? false : state.isInventoryOpen,
         isWorldMapOpen: open ? false : state.isWorldMapOpen,
+        isTamedDinosOpen: open ? false : state.isTamedDinosOpen,
         isSpyglassZoomed: open ? false : state.isSpyglassZoomed,
         activeDinoModalId: open ? null : state.activeDinoModalId,
         activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
@@ -616,6 +627,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isSettingsOpen: next,
         isInventoryOpen: next ? false : state.isInventoryOpen,
         isWorldMapOpen: next ? false : state.isWorldMapOpen,
+        isTamedDinosOpen: next ? false : state.isTamedDinosOpen,
         isSpyglassZoomed: next ? false : state.isSpyglassZoomed,
         activeDinoModalId: next ? null : state.activeDinoModalId,
         activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
@@ -631,6 +643,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isWorldMapOpen: open,
         isInventoryOpen: open ? false : state.isInventoryOpen,
         isSettingsOpen: open ? false : state.isSettingsOpen,
+        isTamedDinosOpen: open ? false : state.isTamedDinosOpen,
         isSpyglassZoomed: open ? false : state.isSpyglassZoomed,
         activeDinoModalId: open ? null : state.activeDinoModalId,
         activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
@@ -647,6 +660,40 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isWorldMapOpen: next,
         isInventoryOpen: next ? false : state.isInventoryOpen,
         isSettingsOpen: next ? false : state.isSettingsOpen,
+        isTamedDinosOpen: next ? false : state.isTamedDinosOpen,
+        isSpyglassZoomed: next ? false : state.isSpyglassZoomed,
+        activeDinoModalId: next ? null : state.activeDinoModalId,
+        activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
+        activeStationId: next ? null : state.activeStationId,
+        activeStationSnapshot: next ? null : state.activeStationSnapshot,
+      };
+    }),
+
+  setTamedDinosOpen: (open) =>
+    set((state) => {
+      if (state.isDead && open) return state;
+      return {
+        isTamedDinosOpen: open,
+        isInventoryOpen: open ? false : state.isInventoryOpen,
+        isSettingsOpen: open ? false : state.isSettingsOpen,
+        isWorldMapOpen: open ? false : state.isWorldMapOpen,
+        isSpyglassZoomed: open ? false : state.isSpyglassZoomed,
+        activeDinoModalId: open ? null : state.activeDinoModalId,
+        activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
+        activeStationId: open ? null : state.activeStationId,
+        activeStationSnapshot: open ? null : state.activeStationSnapshot,
+      };
+    }),
+
+  toggleTamedDinos: () =>
+    set((state) => {
+      if (state.screen !== 'playing' || state.isDead) return state;
+      const next = !state.isTamedDinosOpen;
+      return {
+        isTamedDinosOpen: next,
+        isInventoryOpen: next ? false : state.isInventoryOpen,
+        isSettingsOpen: next ? false : state.isSettingsOpen,
+        isWorldMapOpen: next ? false : state.isWorldMapOpen,
         isSpyglassZoomed: next ? false : state.isSpyglassZoomed,
         activeDinoModalId: next ? null : state.activeDinoModalId,
         activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
@@ -813,6 +860,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setPlayerPos: (x, z, yaw) => set({ playerPos: { x, z, yaw } }),
 
   setTamedDinoMarkers: (markers) => set({ tamedDinoMarkers: markers }),
+  setTamedDinoSummaries: (summaries) => set({ tamedDinoSummaries: summaries }),
 
   toggleCameraMode: () =>
     set((state) => ({
@@ -913,6 +961,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isInventoryOpen: false,
         isSettingsOpen: false,
         isWorldMapOpen: false,
+        isTamedDinosOpen: false,
         isSpyglassZoomed: false,
         activeStationId: null,
         activeStationSnapshot: null,
@@ -942,6 +991,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isInventoryOpen: false,
         isSettingsOpen: false,
         isWorldMapOpen: false,
+        isTamedDinosOpen: false,
         isSpyglassZoomed: false,
         activeDinoModalId: null,
         activeDinoSnapshot: null,

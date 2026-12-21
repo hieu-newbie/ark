@@ -470,6 +470,7 @@ export class PlayerController {
     if (
       store.isInventoryOpen ||
       store.isWorldMapOpen ||
+      store.isTamedDinosOpen ||
       store.isSettingsOpen ||
       store.isLobbyOpen ||
       store.isChatOpen ||

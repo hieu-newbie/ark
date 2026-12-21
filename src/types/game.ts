@@ -333,6 +333,32 @@ export interface TamedDinoMarker {
   x: number;
   z: number;
   isRidden: boolean;
+  isPinged?: boolean;
+}
+
+export interface TamedDinoSummary {
+  id: string;
+  species: DinoSpecies;
+  variant: DinoVariant;
+  name: string;
+  displayName: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  biome: BiomeId;
+  distance: number;
+  tamedBehavior: TamedBehavior;
+  canAutoForage: boolean;
+  isAutoForaging: boolean;
+  isForageBagFull: boolean;
+  isRidden: boolean;
+  isShoulder: boolean;
+  hasSaddle: boolean;
+  canMount: boolean;
+  inInteractRange: boolean;
+  recallCooldown: number;
+  pingRemaining: number;
+  inventoryCount: number;
 }
 
 export type DinoHabitat = 'land' | 'semi_aquatic' | 'aquatic' | 'air';

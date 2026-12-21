@@ -57,6 +57,7 @@ interface HUDProps {
   onSavePersonalAndReturn: () => void;
   onDismissHostDisconnect: () => void;
   onToggleInventory: () => void;
+  onToggleTamedDinos: () => void;
   onToggleWorldMap: () => void;
   onOpenDinoModal: () => void;
   onCaptureCryopod: () => void;
@@ -90,6 +91,7 @@ export const HUD: React.FC<HUDProps> = ({
   onSavePersonalAndReturn,
   onDismissHostDisconnect,
   onToggleInventory,
+  onToggleTamedDinos,
   onToggleWorldMap,
   onOpenDinoModal,
   onCaptureCryopod,
@@ -123,6 +125,8 @@ export const HUD: React.FC<HUDProps> = ({
   const isPointerLocked = useGameStore((s) => s.isPointerLocked);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
+  const isTamedDinosOpen = useGameStore((s) => s.isTamedDinosOpen);
+  const tamedDinoCount = useGameStore((s) => s.tamedDinoSummaries.length);
   const isSettingsOpen = useGameStore((s) => s.isSettingsOpen);
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
@@ -170,6 +174,7 @@ export const HUD: React.FC<HUDProps> = ({
   const anyModalOpen =
     isInventoryOpen ||
     isWorldMapOpen ||
+    isTamedDinosOpen ||
     isSettingsOpen ||
     isLobbyOpen ||
     Boolean(activeDinoModalId) ||
@@ -408,6 +413,31 @@ export const HUD: React.FC<HUDProps> = ({
                 {unspentPoints}
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTamedDinos}
+            title="Quản lý đàn thú đã thuần hóa, định vị & gọi về (Phím P)"
+            className={`relative flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold backdrop-blur-md active:scale-95 transition cursor-pointer ${
+              tamedDinoCount > 0
+                ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+                : 'border-white/15 bg-slate-950/65 text-slate-100 hover:bg-slate-900/85'
+            }`}
+          >
+            <span className="text-sm leading-none" aria-hidden="true">
+              🦖
+            </span>
+            <span>{isMobileMode ? 'Thú' : 'Thú (P)'}</span>
+            <span
+              className={`ml-0.5 flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-black tabular-nums ${
+                tamedDinoCount > 0
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'bg-white/15 text-slate-300'
+              }`}
+            >
+              {tamedDinoCount}
+            </span>
           </button>
 
           {!isMobileMode && !riddenDino && (

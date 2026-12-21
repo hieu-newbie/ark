@@ -30,6 +30,7 @@ export const Hotbar: React.FC<HotbarProps> = ({
   const isDead = useGameStore((s) => s.isDead);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
+  const isTamedDinosOpen = useGameStore((s) => s.isTamedDinosOpen);
   const isSettingsOpen = useGameStore((s) => s.isSettingsOpen);
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
@@ -40,6 +41,7 @@ export const Hotbar: React.FC<HotbarProps> = ({
     isDead ||
     isInventoryOpen ||
     isWorldMapOpen ||
+    isTamedDinosOpen ||
     isSettingsOpen ||
     isLobbyOpen ||
     activeDinoModalId ||

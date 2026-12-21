@@ -21,6 +21,7 @@ export const TargetHUD: React.FC = () => {
   const targetDino = useGameStore((s) => s.targetDino);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
+  const isTamedDinosOpen = useGameStore((s) => s.isTamedDinosOpen);
   const isSettingsOpen = useGameStore((s) => s.isSettingsOpen);
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
@@ -31,6 +32,7 @@ export const TargetHUD: React.FC = () => {
     !targetDino ||
     isInventoryOpen ||
     isWorldMapOpen ||
+    isTamedDinosOpen ||
     isSettingsOpen ||
     isLobbyOpen ||
     activeDinoModalId ||

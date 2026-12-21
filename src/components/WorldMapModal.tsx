@@ -120,17 +120,32 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
 
     ctx.drawImage(mapTex, srcX, srcY, srcSize, srcSize, 0, 0, size, size);
 
-    // Chấm xanh lá cho các thú đã thuần hóa
+    // Chấm xanh lá cho các thú đã thuần hóa (có vòng nhấp nháy nổi bật khi đang Ping định vị!)
+    const pulsePhase = (Date.now() % 1000) / 1000;
     for (const dino of tamedMarkers) {
       const dx = (dino.x - playerPos.x) * scale;
       const dz = (dino.z - playerPos.z) * scale;
-      const px = half + dx;
-      const py = half + dz;
-      if (Math.hypot(dx, dz) > half - 5) continue;
+      let px = half + dx;
+      let py = half + dz;
+      const distPx = Math.hypot(dx, dz);
+      if (distPx > half - 5) {
+        if (!dino.isPinged) continue;
+        // Nếu thú đang được Ping ở ngoài bán kính Minimap -> ghim chấm nhấp nháy ở viền Minimap chỉ đúng hướng!
+        px = half + (dx / distPx) * (half - 7);
+        py = half + (dz / distPx) * (half - 7);
+      }
+
+      if (dino.isPinged) {
+        ctx.beginPath();
+        ctx.arc(px, py, 5 + pulsePhase * 9, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(110, 231, 183, ${(1 - pulsePhase).toFixed(2)})`;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
 
       ctx.beginPath();
-      ctx.arc(px, py, 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = '#34d399';
+      ctx.arc(px, py, dino.isPinged ? 4.6 : 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = dino.isPinged ? '#6ee7b7' : '#34d399';
       ctx.fill();
       ctx.lineWidth = 1.4;
       ctx.strokeStyle = '#064e3b';
@@ -274,22 +289,36 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
       ctx.fillText(cfg.name, lx, ly);
     }
 
-    // Chấm xanh lá + tên cho từng thú đã thuần hóa
+    // Chấm xanh lá + tên cho từng thú đã thuần hóa (có vòng sóng nhấp nháy khi đang Ping!)
+    const mapPulse = (Date.now() % 1000) / 1000;
     ctx.font = '700 11px Inter, system-ui, sans-serif';
     for (const dino of tamedMarkers) {
       const dx = worldToMapPx(dino.x, size);
       const dy = worldToMapPx(dino.z, size);
 
+      if (dino.isPinged) {
+        ctx.beginPath();
+        ctx.arc(dx, dy, 8 + mapPulse * 18, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(110, 231, 183, ${(1 - mapPulse).toFixed(2)})`;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(dx, dy, 12, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.22)';
+        ctx.fill();
+      }
+
       ctx.beginPath();
-      ctx.arc(dx, dy, 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#34d399';
+      ctx.arc(dx, dy, dino.isPinged ? 7 : 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = dino.isPinged ? '#6ee7b7' : '#34d399';
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#022c22';
       ctx.stroke();
 
-      ctx.fillStyle = '#d1fae5';
-      ctx.fillText(dino.name, dx, dy - 12);
+      ctx.fillStyle = dino.isPinged ? '#6ee7b7' : '#d1fae5';
+      ctx.fillText(dino.isPinged ? `📍 ${dino.name}` : dino.name, dx, dy - 14);
     }
 
     // Dấu mốc Điểm hồi sinh Giường / Túi ngủ màu xanh dương
