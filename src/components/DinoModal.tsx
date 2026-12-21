@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { DINO_SPECIES, HABITAT_LABELS } from '../data/dinos';
 import { ITEMS } from '../data/items';
-import { countItemInList, useGameStore } from '../store/gameStore';
+import { countItemInList, MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
 import { DinoSnapshot, ItemId, TamedBehavior } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
@@ -82,6 +82,8 @@ export const DinoModal: React.FC<DinoModalProps> = ({
   }, [confirmUnclaim]);
 
   const playerItems = useGameStore((s) => s.items);
+  const tamedCount = useGameStore((s) => s.tamedDinoSummaries.length);
+  const isAtTamedLimit = tamedCount >= MAX_TAMED_DINOS;
   const cfg = DINO_SPECIES[dino.species];
 
   const acceptedFoodNames = cfg.acceptedFoods.map((f) => ITEMS[f].name).join(' / ');
@@ -317,6 +319,18 @@ export const DinoModal: React.FC<DinoModalProps> = ({
               </>
             )}
           </div>
+
+          {/* Cảnh báo đỏ khi đã đạt giới hạn 50/50 thú thuần */}
+          {!dino.tamed && isAtTamedLimit && (
+            <div className="flex items-center gap-2 rounded-2xl border border-rose-400/60 bg-rose-500/20 px-3.5 py-2.5 text-xs font-bold text-rose-100">
+              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+              <span>
+                Đã đạt giới hạn {MAX_TAMED_DINOS}/{MAX_TAMED_DINOS} khủng long! Hãy mở bảng{' '}
+                <strong className="text-white">🦖 Thú (P)</strong> và Hủy liên kết 1 con để thu phục
+                / nhận nuôi tiếp.
+              </span>
+            </div>
+          )}
 
           {/* BẢNG THUẦN THỤ ĐỘNG (Titanosaur, Cat, Moschops, Phiomia, Ovis, Otter, Bulbdog...) */}
           {isWildPassive && (

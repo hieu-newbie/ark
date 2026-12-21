@@ -469,6 +469,7 @@ export const App: React.FC = () => {
               onPingDino={handlePingDino}
               onRecallDino={handleRecallDino}
               onOpenDinoModal={handleOpenDinoModalById}
+              onUnclaimDino={handleUnclaimDino}
             />
           )}
           {isSettingsOpen && (

@@ -72,6 +72,7 @@ const INITIAL_STATS: PlayerStats = {
 };
 
 export const MAX_LEVEL = 50;
+export const MAX_TAMED_DINOS = 50;
 export const HOTBAR_SIZE = 6;
 
 export function getNextLevelXp(level: number): number {

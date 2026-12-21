@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { DINO_SPECIES } from '../data/dinos';
 import { computeItemsWeight, ITEMS } from '../data/items';
-import { nextItemUid, useGameStore } from '../store/gameStore';
+import { MAX_TAMED_DINOS, nextItemUid, useGameStore } from '../store/gameStore';
+
+export { MAX_TAMED_DINOS };
 import {
   CryopodDinoData,
   DinoAIState,
@@ -472,6 +474,39 @@ export class DinoManager {
     return markers;
   }
 
+  /** Kiểm tra sinh vật có thuộc quyền sở hữu của `ownerId` không (trong Solo luôn tính toàn bộ thú thuần) */
+  public isOwnedByPlayer(dino: DinoEntity, ownerId = this.localOwnerId): boolean {
+    if (!dino.tamed || dino.isUnclaimed || dino.aiState === 'dead') return false;
+    const isSolo = useGameStore.getState().mpRole === 'solo';
+    if (isSolo) return true;
+    const targetOwner = ownerId || this.localOwnerId;
+    if (!dino.ownerId) return targetOwner === this.localOwnerId;
+    return dino.ownerId === targetOwner;
+  }
+
+  /** Đếm số khủng long đang thuộc sở hữu của người chơi `ownerId` (giới hạn tối đa MAX_TAMED_DINOS = 50 mỗi người) */
+  public getPlayerTamedCount(ownerId = this.localOwnerId): number {
+    let count = 0;
+    for (let i = 0; i < this.dinos.length; i++) {
+      if (this.isOwnedByPlayer(this.dinos[i], ownerId)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private isAtTamedLimit(ownerId = this.localOwnerId, customMsg?: string): boolean {
+    if (this.getPlayerTamedCount(ownerId) < MAX_TAMED_DINOS) return false;
+    useGameStore
+      .getState()
+      .pushNotice(
+        customMsg ??
+          `Đã đạt giới hạn ${MAX_TAMED_DINOS}/${MAX_TAMED_DINOS} khủng long! Hãy Hủy liên kết (Unclaim) 1 con để thu phục tiếp.`,
+        'warning'
+      );
+    return true;
+  }
+
   public getTamedDinoSummaries(
     playerPos: THREE.Vector3,
     riddenDinoId: string | null
@@ -479,7 +514,7 @@ export class DinoManager {
     const list: TamedDinoSummary[] = [];
     for (let i = 0; i < this.dinos.length; i++) {
       const d = this.dinos[i];
-      if (!d.tamed || d.aiState === 'dead') continue;
+      if (!this.isOwnedByPlayer(d)) continue;
       const cfg = DINO_SPECIES[d.species];
       const isRidden = d.id === riddenDinoId || d.aiState === 'ridden';
       const isShoulder = d.aiState === 'shoulder';
@@ -613,8 +648,7 @@ export class DinoManager {
     let count = 0;
     for (const d of this.dinos) {
       if (
-        !d.tamed ||
-        d.aiState === 'dead' ||
+        !this.isOwnedByPlayer(d) ||
         d.aiState === 'ridden' ||
         d.aiState === 'shoulder'
       ) {
@@ -1971,6 +2005,11 @@ export class DinoManager {
     if (cfg.tameType !== 'passive') return false;
 
     const store = useGameStore.getState();
+    // Chặn thuần hóa thụ động nếu đã đạt giới hạn 50/50 (không trừ quả/thịt)
+    if (this.isAtTamedLimit(this.localOwnerId)) {
+      return false;
+    }
+
     if (dino.passiveFeedCooldown > 0) {
       store.pushNotice(
         `${dino.displayName} đang tiêu hóa... chờ ${Math.ceil(dino.passiveFeedCooldown)}s để cho ăn tiếp!`
@@ -2026,6 +2065,11 @@ export class DinoManager {
     const cfg = DINO_SPECIES[dino.species];
     const store = useGameStore.getState();
 
+    // Chặn thuần hóa gây mê nếu đã đạt giới hạn 50/50 (không trừ thức ăn)
+    if (this.isAtTamedLimit(this.localOwnerId)) {
+      return false;
+    }
+
     const foodToUse = cfg.acceptedFoods.find((f) => store.consumeItemById(f, 1));
     if (!foodToUse) {
       const names = cfg.acceptedFoods.map((f) => ITEMS[f].name).join(' hoặc ');
@@ -2057,7 +2101,11 @@ export class DinoManager {
     return true;
   }
 
-  private finalizeTaming(dino: DinoEntity): void {
+  private finalizeTaming(dino: DinoEntity): boolean {
+    if (this.isAtTamedLimit(this.localOwnerId)) {
+      dino.tamingProgress = Math.min(dino.tamingProgress, 99);
+      return false;
+    }
     const store = useGameStore.getState();
     const cfg = DINO_SPECIES[dino.species];
     dino.tamed = true;
@@ -2093,11 +2141,27 @@ export class DinoManager {
       'levelup'
     );
     this.onDinoTamed?.(this.serializeSingleDino(dino));
+    return true;
   }
 
   public setLocalOwnerIdentity(ownerId: string, ownerName: string): void {
+    const prevOwner = this.localOwnerId;
     this.localOwnerId = ownerId || 'local-player';
     this.localOwnerName = ownerName || 'Người sống sót';
+    // Khi Host mở phòng Co-op (đổi từ 'local-player' sang peerId), đồng bộ quyền sở hữu đàn thú cũ của Host
+    if (prevOwner !== this.localOwnerId) {
+      for (let i = 0; i < this.dinos.length; i++) {
+        const d = this.dinos[i];
+        if (
+          d.tamed &&
+          !d.isUnclaimed &&
+          (!d.ownerId || d.ownerId === prevOwner || d.ownerId === 'local-player')
+        ) {
+          d.ownerId = this.localOwnerId;
+          d.ownerName = this.localOwnerName;
+        }
+      }
+    }
   }
 
   /**
@@ -2178,7 +2242,9 @@ export class DinoManager {
     dino.torpor = 0;
     dino.isFlying = false;
 
-    store.closeDinoModal();
+    if (store.activeDinoModalId === dino.id) {
+      store.closeDinoModal();
+    }
     this.spawnHitParticles(dino.position, 0xfbbf24);
 
     if (recoveredSaddleName && recoveredItemUnits > 0) {
@@ -2218,6 +2284,16 @@ export class DinoManager {
 
     const finalOwnerId = ownerId || this.localOwnerId;
     const finalOwnerName = ownerName || this.localOwnerName;
+
+    // Chặn Nhận nuôi (Claim) nếu người chơi đã đủ 50/50 khủng long
+    if (
+      this.isAtTamedLimit(
+        finalOwnerId,
+        `Đã đạt giới hạn ${MAX_TAMED_DINOS}/${MAX_TAMED_DINOS} khủng long! Hãy Hủy liên kết (Unclaim) 1 con trước khi nhận nuôi thêm.`
+      )
+    ) {
+      return false;
+    }
 
     dino.tamed = true;
     dino.isUnclaimed = false;
@@ -2492,8 +2568,7 @@ export class DinoManager {
     const nearby: Array<{ dino: DinoEntity; dist: number }> = [];
     for (const d of this.dinos) {
       if (
-        !d.tamed ||
-        d.aiState === 'dead' ||
+        !this.isOwnedByPlayer(d) ||
         d.aiState === 'ridden' ||
         d.aiState === 'shoulder'
       ) {
@@ -2872,6 +2947,16 @@ export class DinoManager {
     spawnPos: THREE.Vector3,
     yaw: number
   ): boolean {
+    // Chặn thả từ Cầu Cryopod nếu đã đạt giới hạn 50/50 (giữ nguyên Cầu Cryopod không bị mất!)
+    if (
+      this.isAtTamedLimit(
+        this.localOwnerId,
+        `Đã đạt giới hạn ${MAX_TAMED_DINOS}/${MAX_TAMED_DINOS} khủng long! Hãy Hủy liên kết (Unclaim) 1 con trước khi thả thú từ Cầu Cryopod.`
+      )
+    ) {
+      return false;
+    }
+
     const spawned = this.spawnDinoAt(
       cryoData.species,
       spawnPos.x,
@@ -2889,6 +2974,9 @@ export class DinoManager {
     spawned.stamina = Math.min(cryoData.maxStamina, cryoData.stamina);
     spawned.maxWeight = cryoData.maxWeight;
     spawned.tamed = true;
+    spawned.isUnclaimed = false;
+    spawned.ownerId = this.localOwnerId;
+    spawned.ownerName = this.localOwnerName;
     spawned.tamingProgress = 100;
     spawned.hasSaddle = cryoData.hasSaddle;
     if (spawned.saddleMesh) {
@@ -2927,6 +3015,7 @@ export class DinoManager {
       `Đã thả ${cryoData.displayName} (Cấp ${cryoData.level}) ra khỏi Cầu Cryopod!`,
       'levelup'
     );
+    this.onDinoTamed?.(this.serializeSingleDino(spawned));
     return true;
   }
 
@@ -6125,6 +6214,10 @@ export class DinoManager {
     newOwnerId: string,
     newOwnerName: string
   ): void {
+    // Trong Co-op, mỗi người chơi có hạn mức riêng 50 con theo ownerId
+    if (newOwnerId && this.getPlayerTamedCount(newOwnerId) >= MAX_TAMED_DINOS) {
+      return;
+    }
     const existing = this.getDinoById(sd.id);
     if (existing) {
       existing.tamed = true;
@@ -6150,9 +6243,19 @@ export class DinoManager {
 
   public applyRemoteDinoTamed(sd: SerializedTamedDino, tamerName: string): void {
     const existing = this.getDinoById(sd.id);
+    if (
+      sd.ownerId &&
+      (!existing || !existing.tamed || existing.ownerId !== sd.ownerId) &&
+      this.getPlayerTamedCount(sd.ownerId) >= MAX_TAMED_DINOS
+    ) {
+      return;
+    }
     if (existing) {
       const resolved = this.resolveSerializedBehavior(existing.species, sd);
       existing.tamed = true;
+      existing.isUnclaimed = false;
+      existing.ownerId = sd.ownerId ?? existing.ownerId;
+      existing.ownerName = sd.ownerName ?? tamerName;
       existing.hp = sd.hp;
       existing.maxHp = sd.maxHp;
       existing.tamingProgress = 100;
@@ -6176,6 +6279,9 @@ export class DinoManager {
       spawned.name = sd.name;
       spawned.displayName = sd.displayName;
       spawned.tamed = true;
+      spawned.isUnclaimed = false;
+      spawned.ownerId = sd.ownerId ?? null;
+      spawned.ownerName = sd.ownerName ?? tamerName;
       spawned.tamingProgress = 100;
       spawned.hasSaddle = sd.hasSaddle;
       if (spawned.saddleMesh) spawned.saddleMesh.visible = sd.hasSaddle;

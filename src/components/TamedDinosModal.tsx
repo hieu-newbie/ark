@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Cpu,
@@ -6,11 +6,12 @@ import {
   MapPin,
   Settings,
   ShieldCheck,
+  Unlock,
   X,
   Zap,
 } from 'lucide-react';
 import { BIOME_CONFIGS } from '../game/BiomeSystem';
-import { useGameStore } from '../store/gameStore';
+import { MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
 import { TamedBehavior } from '../types/game';
 
 interface TamedDinosModalProps {
@@ -21,6 +22,7 @@ interface TamedDinosModalProps {
   onPingDino: (dinoId: string) => void;
   onRecallDino: (dinoId: string) => void;
   onOpenDinoModal: (dinoId: string) => void;
+  onUnclaimDino: (dinoId: string) => void;
 }
 
 export const TamedDinosModal: React.FC<TamedDinosModalProps> = ({
@@ -31,8 +33,28 @@ export const TamedDinosModal: React.FC<TamedDinosModalProps> = ({
   onPingDino,
   onRecallDino,
   onOpenDinoModal,
+  onUnclaimDino,
 }) => {
   const dinos = useGameStore((s) => s.tamedDinoSummaries);
+  const [confirmUnclaimId, setConfirmUnclaimId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmUnclaimId) return;
+    const timer = window.setTimeout(() => setConfirmUnclaimId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmUnclaimId]);
+
+  const isAtLimit = dinos.length >= MAX_TAMED_DINOS;
+  const isNearLimit = dinos.length >= MAX_TAMED_DINOS - 5 && !isAtLimit;
+
+  const handleUnclaimClick = (dinoId: string) => {
+    if (confirmUnclaimId === dinoId) {
+      setConfirmUnclaimId(null);
+      onUnclaimDino(dinoId);
+    } else {
+      setConfirmUnclaimId(dinoId);
+    }
+  };
 
   return (
     <div
@@ -52,14 +74,22 @@ export const TamedDinosModal: React.FC<TamedDinosModalProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-lg font-extrabold text-emerald-300 truncate">
-                  Quản Lý Đàn Thú Của Bạn
+                  Đàn thú của bạn ({dinos.length} / {MAX_TAMED_DINOS})
                 </h2>
-                <span className="rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-0.5 text-xs font-extrabold text-emerald-200 tabular-nums">
-                  {dinos.length} thú
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-extrabold tabular-nums ${
+                    isAtLimit
+                      ? 'border-rose-400/75 bg-rose-500/25 text-rose-100'
+                      : isNearLimit
+                      ? 'border-orange-400/70 bg-orange-500/25 text-orange-100'
+                      : 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
+                  }`}
+                >
+                  {dinos.length}/{MAX_TAMED_DINOS}
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 truncate">
-                Theo dõi vị trí, ra lệnh toàn đàn, bật cột sáng định vị &amp; gọi thú bị kẹt về cạnh mình
+                Theo dõi vị trí, ra lệnh toàn đàn, định vị, gọi về &amp; hủy liên kết từ xa
               </p>
             </div>
           </div>
@@ -73,6 +103,17 @@ export const TamedDinosModal: React.FC<TamedDinosModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Banner cảnh báo đỏ nhạt khi đã đầy giới hạn 50/50 */}
+        {isAtLimit && (
+          <div className="flex items-center gap-2 border-b border-rose-400/35 bg-rose-500/15 px-4 py-2.5 text-xs font-bold text-rose-100 shrink-0">
+            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+            <span>
+              Đã đầy giới hạn {MAX_TAMED_DINOS}/{MAX_TAMED_DINOS}. Hãy hủy liên kết bớt thú bên dưới
+              để thu phục thêm.
+            </span>
+          </div>
+        )}
 
         {/* Thanh Lệnh Toàn Đàn */}
         {dinos.length > 0 && (
@@ -339,6 +380,28 @@ export const TamedDinosModal: React.FC<TamedDinosModalProps> = ({
                         <span>
                           Quản lý / Túi đồ
                           {dino.inventoryCount > 0 ? ` (${dino.inventoryCount})` : ''}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        title="Hủy liên kết từ xa — tự động thu hồi Yên cưỡi & vật phẩm trong túi thú về túi bạn"
+                        onClick={() => handleUnclaimClick(dino.id)}
+                        className={`flex min-h-[42px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
+                          confirmUnclaimId === dino.id
+                            ? 'border-rose-400 bg-rose-500/35 text-rose-50 shadow-[0_0_12px_rgba(244,63,94,0.35)] animate-pulse'
+                            : 'border-orange-400/45 bg-orange-500/15 hover:bg-rose-500/25 hover:border-rose-400/60 text-orange-200'
+                        }`}
+                      >
+                        {confirmUnclaimId === dino.id ? (
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-200 shrink-0" />
+                        ) : (
+                          <Unlock className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {confirmUnclaimId === dino.id
+                            ? 'Bấm lần nữa để xác nhận'
+                            : 'Hủy liên kết'}
                         </span>
                       </button>
                     </div>

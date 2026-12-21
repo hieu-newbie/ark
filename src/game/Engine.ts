@@ -901,9 +901,17 @@ export class Engine {
   }
 
   public unclaimDino(dinoId: string): boolean {
-    return this.dinos.unclaimDino(dinoId, this.player.position, () => {
+    const ok = this.dinos.unclaimDino(dinoId, this.player.position, () => {
       this.player.dismountCurrentDino();
     });
+    if (ok) {
+      const store = useGameStore.getState();
+      store.setTamedDinoMarkers(this.dinos.getTamedMarkers(store.ridingDinoId));
+      store.setTamedDinoSummaries(
+        this.dinos.getTamedDinoSummaries(this.player.position, store.ridingDinoId)
+      );
+    }
+    return ok;
   }
 
   public claimUnclaimedDino(dinoId: string): boolean {
@@ -912,12 +920,15 @@ export class Engine {
     this.dinos.setLocalOwnerIdentity(ownerId, ownerName);
     const ok = this.dinos.claimUnclaimedDino(dinoId, ownerId, ownerName);
     if (ok) {
+      const store = useGameStore.getState();
       const updated = this.dinos.getDinoById(dinoId);
       if (updated) {
-        useGameStore
-          .getState()
-          .setActiveDinoSnapshot(this.dinos.toSnapshot(updated, this.player.position));
+        store.setActiveDinoSnapshot(this.dinos.toSnapshot(updated, this.player.position));
       }
+      store.setTamedDinoMarkers(this.dinos.getTamedMarkers(store.ridingDinoId));
+      store.setTamedDinoSummaries(
+        this.dinos.getTamedDinoSummaries(this.player.position, store.ridingDinoId)
+      );
     }
     return ok;
   }

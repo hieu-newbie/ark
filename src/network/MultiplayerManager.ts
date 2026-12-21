@@ -802,12 +802,18 @@ export class MultiplayerManager {
     }
 
     if (packet.type === 'dino_tamed') {
-      this.handlers.applyRemoteDinoTamed(packet.dino, packet.tamerName);
-      this.broadcastFromHost(packet, conn.peer);
+      const ownedDino: SerializedTamedDino = {
+        ...packet.dino,
+        ownerId: packet.dino.ownerId || conn.peer,
+        ownerName: packet.dino.ownerName || packet.tamerName,
+      };
+      const syncedPacket = { ...packet, dino: ownedDino };
+      this.handlers.applyRemoteDinoTamed(ownedDino, packet.tamerName);
+      this.broadcastFromHost(syncedPacket, conn.peer);
       const tameChat: ChatMessage = {
         id: nextChatId(),
         senderName: 'Hệ thống',
-        text: `${packet.tamerName} vừa thuần hóa thành công ${packet.dino.displayName} (Cấp ${packet.dino.level})!`,
+        text: `${packet.tamerName} vừa thuần hóa thành công ${ownedDino.displayName} (Cấp ${ownedDino.level})!`,
         timestamp: Date.now(),
         isSystem: true,
       };
@@ -840,8 +846,10 @@ export class MultiplayerManager {
     }
 
     if (packet.type === 'DINO_CLAIM') {
-      this.handlers.applyRemoteDinoClaim(packet.dino, packet.newOwnerId, packet.newOwnerName);
-      this.broadcastFromHost(packet, conn.peer);
+      const claimOwnerId = packet.newOwnerId || conn.peer;
+      const syncedPacket = { ...packet, newOwnerId: claimOwnerId };
+      this.handlers.applyRemoteDinoClaim(packet.dino, claimOwnerId, packet.newOwnerName);
+      this.broadcastFromHost(syncedPacket, conn.peer);
       const msg: ChatMessage = {
         id: nextChatId(),
         senderName: 'Hệ thống',

@@ -46,7 +46,7 @@ import {
 import { DINO_SPECIES } from '../data/dinos';
 import { ITEMS } from '../data/items';
 import { BIOME_CONFIGS } from '../game/BiomeSystem';
-import { countItemInList, MAX_LEVEL, useGameStore } from '../store/gameStore';
+import { countItemInList, MAX_LEVEL, MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
 import { ResourceItemKey } from '../types/game';
 import { TargetHUD } from './TargetHUD';
 import { Minimap } from './WorldMapModal';
@@ -457,9 +457,13 @@ export const HUD: React.FC<HUDProps> = ({
           <button
             type="button"
             onClick={onToggleTamedDinos}
-            title="Quản lý đàn thú đã thuần hóa, định vị & gọi về (Phím P)"
+            title={`Quản lý đàn thú đã thuần hóa (${tamedDinoCount}/${MAX_TAMED_DINOS}), định vị & gọi về (Phím P)`}
             className={`relative flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold backdrop-blur-md active:scale-95 transition cursor-pointer ${
-              tamedDinoCount > 0
+              tamedDinoCount >= MAX_TAMED_DINOS
+                ? 'border-rose-400/80 bg-rose-500/25 text-rose-100 hover:bg-rose-500/35'
+                : tamedDinoCount >= MAX_TAMED_DINOS - 5
+                ? 'border-orange-400/75 bg-orange-500/25 text-orange-100 hover:bg-orange-500/35'
+                : tamedDinoCount > 0
                 ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
                 : 'border-white/15 bg-slate-950/65 text-slate-100 hover:bg-slate-900/85'
             }`}
@@ -469,13 +473,17 @@ export const HUD: React.FC<HUDProps> = ({
             </span>
             <span>{isMobileMode ? 'Thú' : 'Thú (P)'}</span>
             <span
-              className={`ml-0.5 flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-black tabular-nums ${
-                tamedDinoCount > 0
+              className={`ml-0.5 flex h-4 min-w-[26px] items-center justify-center rounded-full px-1.5 text-[10px] font-black tabular-nums ${
+                tamedDinoCount >= MAX_TAMED_DINOS
+                  ? 'bg-rose-500 text-white'
+                  : tamedDinoCount >= MAX_TAMED_DINOS - 5
+                  ? 'bg-orange-400 text-slate-950'
+                  : tamedDinoCount > 0
                   ? 'bg-emerald-400 text-slate-950'
                   : 'bg-white/15 text-slate-300'
               }`}
             >
-              {tamedDinoCount}
+              {tamedDinoCount}/{MAX_TAMED_DINOS}
             </span>
           </button>
 
