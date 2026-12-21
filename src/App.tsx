@@ -14,7 +14,7 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { Engine } from './game/Engine';
 import { InputManager } from './game/InputManager';
 import { useGameStore } from './store/gameStore';
-import { TamedBehavior } from './types/game';
+import { TamedBehavior, FollowDistanceMode } from './types/game';
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -309,6 +309,10 @@ export const App: React.FC = () => {
     engineRef.current?.dinos.setTamedBehavior(dinoId, mode);
   };
 
+  const handleSetFollowDistance = (dinoId: string, distance: FollowDistanceMode) => {
+    engineRef.current?.dinos.setFollowDistance(dinoId, distance);
+  };
+
   const handleToggleAutoForaging = (dinoId: string, enabled: boolean) => {
     engineRef.current?.dinos.setAutoForaging(dinoId, enabled);
   };
@@ -506,6 +510,7 @@ export const App: React.FC = () => {
               onForceNarcotic={handleForceNarcotic}
               onFeedHeal={handleFeedHeal}
               onSetBehavior={handleSetBehavior}
+              onSetFollowDistance={handleSetFollowDistance}
               onToggleAutoForaging={handleToggleAutoForaging}
               onEquipSaddle={handleEquipSaddle}
               onMount={handleMountDino}

@@ -38,6 +38,7 @@ export interface DinoMeshRig {
   bodyBaseScale: number;
   actualHeight: number;
   colliderRadius: number;
+  visualRadius: number;
   isGlb?: boolean;
   glbRoot?: THREE.Object3D;
   glbAnimations?: THREE.AnimationClip[];
@@ -4033,6 +4034,8 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
     0.34,
     14.5
   );
+  // Bán kính hình học thực tế (Box3 X/Z) tính cả mõm & đuôi để giữ khoảng cách đi theo & né camera chính xác
+  const visualRadius = Math.max(0.5, Math.max(scaledSize.x, scaledSize.z) * 0.5);
 
   const shadowRx = THREE.MathUtils.clamp(bodySpanX * 0.48, 0.38, 22.0);
   const shadowRz = THREE.MathUtils.clamp(bodySpanZ * 0.44, 0.42, 26.0);
@@ -4059,6 +4062,7 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
     bodyBaseScale: scaleFactor,
     actualHeight,
     colliderRadius,
+    visualRadius,
   };
 }
 
@@ -4109,6 +4113,7 @@ export function buildDinoModel(
   } else if (variant === 'alpha') {
     const tex = getProceduralTextures();
     rig.group.scale.setScalar(1.15);
+    rig.visualRadius *= 1.15;
     const alphaRedMat = new THREE.MeshStandardMaterial({
       color: 0xdc2626,
       map: tex.dinoScalesDiffuse,
@@ -4258,6 +4263,11 @@ export function buildGlbDinoModel(
     0.34,
     14.5
   );
+  const alphaVisualMult = variant === 'alpha' ? 1.15 : 1.0;
+  const visualRadius = Math.max(
+    0.5,
+    Math.max(scaledSize.x, scaledSize.z) * 0.5 * alphaVisualMult
+  );
 
   const shadowRx = THREE.MathUtils.clamp(glbSpanX * 0.48, 0.38, 22.0);
   const shadowRz = THREE.MathUtils.clamp(glbSpanZ * 0.44, 0.42, 26.0);
@@ -4329,6 +4339,7 @@ export function buildGlbDinoModel(
     bodyBaseScale: 1,
     actualHeight,
     colliderRadius,
+    visualRadius,
     isGlb: true,
     glbRoot: modelHolder,
     glbAnimations: animations,

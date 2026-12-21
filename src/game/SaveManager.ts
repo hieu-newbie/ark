@@ -5,6 +5,7 @@ import {
   DinoSpecies,
   DinoVariant,
   EquippedArmorState,
+  FollowDistanceMode,
   GameMultipliers,
   GameSettings,
   InventoryItem,
@@ -77,6 +78,7 @@ export interface SerializedTamedDino {
   ownerName?: string | null;
   tamedPreference: TamedBehavior;
   behavior?: TamedBehavior;
+  followDistance?: FollowDistanceMode;
   isAutoForaging?: boolean;
   forageAnchor?: { x: number; z: number } | null;
   isShoulder: boolean;

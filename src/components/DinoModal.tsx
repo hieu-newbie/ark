@@ -19,7 +19,7 @@ import {
 import { DINO_SPECIES, HABITAT_LABELS } from '../data/dinos';
 import { ITEMS } from '../data/items';
 import { countItemInList, MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
-import { DinoSnapshot, ItemId, TamedBehavior } from '../types/game';
+import { DinoSnapshot, FollowDistanceMode, ItemId, TamedBehavior } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
 interface DinoModalProps {
@@ -32,6 +32,7 @@ interface DinoModalProps {
   onForceNarcotic: (dinoId: string) => void;
   onFeedHeal: (dinoId: string) => void;
   onSetBehavior: (dinoId: string, mode: TamedBehavior) => void;
+  onSetFollowDistance: (dinoId: string, distance: FollowDistanceMode) => void;
   onToggleAutoForaging: (dinoId: string, enabled: boolean) => void;
   onEquipSaddle: (dinoId: string) => void;
   onMount: (dinoId: string) => void;
@@ -55,6 +56,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
   onForceNarcotic,
   onFeedHeal,
   onSetBehavior,
+  onSetFollowDistance,
   onToggleAutoForaging,
   onEquipSaddle,
   onMount,
@@ -632,6 +634,38 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                   Đi theo, đánh phụ khi bạn tấn công hoặc bị đánh • Giữ khoảng cách an toàn né camera, tự ngừng khi mục tiêu ngất/chết/quá 50m.
                 </div>
               )}
+
+              {/* Chọn nhanh Khoảng cách đi theo: Gần | Vừa | Xa (lưu theo từng con thú) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-slate-950/45 px-3 py-2">
+                <span className="text-[11px] font-bold text-slate-300">
+                  📏 Khoảng cách đi theo:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'near', label: 'Gần' },
+                      { id: 'medium', label: 'Vừa' },
+                      { id: 'far', label: 'Xa' },
+                    ] as Array<{ id: FollowDistanceMode; label: string }>
+                  ).map((opt) => {
+                    const active = (dino.followDistance ?? 'medium') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onSetFollowDistance(dino.id, opt.id)}
+                        className={`min-h-[36px] min-w-[56px] rounded-xl border px-3 py-1 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
+                          active
+                            ? 'border-emerald-400 bg-emerald-500/30 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.28)]'
+                            : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               {dino.tamedBehavior === 'tamed_stay' && !dino.isAutoForaging && (
                 <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
