@@ -249,7 +249,7 @@ export const TamedDinosModal: React.FC<TamedDinosModalProps> = ({
                       <button
                         type="button"
                         disabled={isBusy}
-                        title="👣 Đi theo & đánh phụ khi bạn tấn công"
+                        title="👣 Đi theo, đánh phụ khi bạn tấn công hoặc bị đánh"
                         onClick={() => onSetBehavior(dino.id, 'tamed_follow')}
                         className={`flex min-w-[44px] min-h-[42px] items-center justify-center rounded-xl border px-2.5 text-sm font-bold transition ${
                           isBusy

@@ -234,12 +234,13 @@ export class DinoManager {
   private spawnerTimer = 0;
   private disposed = false;
 
-  // Mục tiêu hỗ trợ cho thú ở chế độ 'tamed_follow' (chỉ đánh phụ khi chủ tấn công) & 'tamed_attack' (chủ động hơn)
+  // Mục tiêu hỗ trợ cho thú ở chế độ 'tamed_follow' (đánh phụ khi chủ tấn công hoặc bị đánh) & 'tamed_attack' (chủ động)
   private playerTargetDinoId: string | null = null;
   private lastAttackedDinoId: string | null = null;
   private lastAttackedDinoTimer = 0;
-  private lastPlayerAttackerId: string | null = null;
-  private lastPlayerAttackerTimer = 0;
+  private lastAttackerDinoId: string | null = null;
+  private lastAttackedPlayerTime = -Infinity;
+  private static readonly PLAYER_ATTACKER_MEMORY_SEC = 12;
   private readonly followSlotMap = new Map<string, number>();
 
   private readonly tmpVec = new THREE.Vector3();
@@ -1688,9 +1689,9 @@ export class DinoManager {
         this.lastAttackedDinoId = null;
         this.lastAttackedDinoTimer = 0;
       }
-      if (this.lastPlayerAttackerId === dino.id) {
-        this.lastPlayerAttackerId = null;
-        this.lastPlayerAttackerTimer = 0;
+      if (this.lastAttackerDinoId === dino.id) {
+        this.lastAttackerDinoId = null;
+        this.lastAttackedPlayerTime = -Infinity;
       }
       if (this.playerTargetDinoId === dino.id) {
         this.playerTargetDinoId = null;
@@ -1795,9 +1796,9 @@ export class DinoManager {
         this.lastAttackedDinoId = null;
         this.lastAttackedDinoTimer = 0;
       }
-      if (this.lastPlayerAttackerId === dino.id) {
-        this.lastPlayerAttackerId = null;
-        this.lastPlayerAttackerTimer = 0;
+      if (this.lastAttackerDinoId === dino.id) {
+        this.lastAttackerDinoId = null;
+        this.lastAttackedPlayerTime = -Infinity;
       }
       if (this.playerTargetDinoId === dino.id) {
         this.playerTargetDinoId = null;
@@ -3959,6 +3960,21 @@ export class DinoManager {
     };
   }
 
+  /** Ghi nhận khủng long hoang dã vừa gây sát thương lên người chơi hoặc thú người chơi đang cưỡi (duy trì 12 giây) */
+  private recordPlayerAttacker(attacker: DinoEntity, nowSec: number): void {
+    if (
+      attacker.tamed ||
+      attacker.isUnclaimed ||
+      attacker.hp <= 0 ||
+      attacker.aiState === 'dead' ||
+      attacker.aiState === 'unconscious'
+    ) {
+      return;
+    }
+    this.lastAttackerDinoId = attacker.id;
+    this.lastAttackedPlayerTime = nowSec;
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -3974,18 +3990,19 @@ export class DinoManager {
     const cullRadius = this.world.getCullRadius();
     const cullSq = cullRadius * cullRadius;
 
-    // Đếm ngược 10 giây cho mục tiêu hoang dã người chơi vừa đánh trúng & kẻ vừa tấn công người chơi
+    // Đếm ngược 10 giây cho mục tiêu hoang dã người chơi vừa đánh trúng & 12 giây cho kẻ vừa tấn công người chơi/thú cưỡi
     if (this.lastAttackedDinoTimer > 0) {
       this.lastAttackedDinoTimer = Math.max(0, this.lastAttackedDinoTimer - dt);
       if (this.lastAttackedDinoTimer <= 0) {
         this.lastAttackedDinoId = null;
       }
     }
-    if (this.lastPlayerAttackerTimer > 0) {
-      this.lastPlayerAttackerTimer = Math.max(0, this.lastPlayerAttackerTimer - dt);
-      if (this.lastPlayerAttackerTimer <= 0) {
-        this.lastPlayerAttackerId = null;
-      }
+    if (
+      this.lastAttackerDinoId &&
+      elapsed - this.lastAttackedPlayerTime > DinoManager.PLAYER_ATTACKER_MEMORY_SEC
+    ) {
+      this.lastAttackerDinoId = null;
+      this.lastAttackedPlayerTime = -Infinity;
     }
 
     // Ở chế độ Co-op Client: không tự chạy AI hoang dã mà nội suy mượt vị trí & hoạt ảnh từ Host!
@@ -4073,6 +4090,11 @@ export class DinoManager {
       victim.hp = Math.max(0, victim.hp - dmg);
       victim.hitTimer = 0.26;
       this.spawnHitParticles(victim.position, 0xef4444);
+
+      // Nếu quái hoang cắn trúng thú người chơi đang cưỡi -> ghi nhận kẻ tấn công chủ (duy trì 12 giây)
+      if (victim.aiState === 'ridden') {
+        this.recordPlayerAttacker(attacker, elapsed);
+      }
 
       if (victim.position.distanceTo(playerPos) <= 38) {
         this.spawnDamagePopup(victim.position, victim.actualHeight, dmg, dmg >= 55);
@@ -4226,9 +4248,9 @@ export class DinoManager {
             this.lastAttackedDinoId = null;
             this.lastAttackedDinoTimer = 0;
           }
-          if (this.lastPlayerAttackerId === dino.id) {
-            this.lastPlayerAttackerId = null;
-            this.lastPlayerAttackerTimer = 0;
+          if (this.lastAttackerDinoId === dino.id) {
+            this.lastAttackerDinoId = null;
+            this.lastAttackedPlayerTime = -Infinity;
           }
           useGameStore
             .getState()
@@ -4548,10 +4570,7 @@ export class DinoManager {
                 Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
                 dino.displayName
               );
-              if (!dino.tamed && !dino.isUnclaimed && dino.hp > 0) {
-                this.lastPlayerAttackerId = dino.id;
-                this.lastPlayerAttackerTimer = 10;
-              }
+              this.recordPlayerAttacker(dino, elapsed);
             }
             retaliated = true;
           }
@@ -4686,7 +4705,7 @@ export class DinoManager {
                 applyWildDinoAttack(dino, prey);
                 // Titanosaur phản công dậm chân địa chấn diện rộng cực lớn
                 if (dino.species === 'titanosaur') {
-                  this.triggerWildTitanosaurStomp(dino, prey.id, playerPos, playerDead, onDamagePlayer);
+                  this.triggerWildTitanosaurStomp(dino, prey.id, playerPos, playerDead, onDamagePlayer, elapsed);
                 }
               }
             } else {
@@ -4725,13 +4744,10 @@ export class DinoManager {
                 Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
                 dino.displayName
               );
-              if (!dino.tamed && !dino.isUnclaimed && dino.hp > 0) {
-                this.lastPlayerAttackerId = dino.id;
-                this.lastPlayerAttackerTimer = 10;
-              }
+              this.recordPlayerAttacker(dino, elapsed);
               // Titanosaur dậm chân gây sát thương diện rộng chấn động mặt đất
               if (dino.species === 'titanosaur') {
-                this.triggerWildTitanosaurStomp(dino, null, playerPos, true, onDamagePlayer);
+                this.triggerWildTitanosaurStomp(dino, null, playerPos, true, onDamagePlayer, elapsed);
               }
             }
           } else {
@@ -4777,10 +4793,12 @@ export class DinoManager {
           if (isValidCombatTarget(attacked)) {
             combatTarget = attacked;
           } else {
-            // Ưu tiên 2: quái hoang vừa tấn công người chơi (phản công bảo vệ chủ)
-            const attacker = this.lastPlayerAttackerId
-              ? this.getDinoById(this.lastPlayerAttackerId)
-              : undefined;
+            // Ưu tiên 2: quái hoang vừa tấn công người chơi hoặc thú đang cưỡi (trong 12 giây)
+            const attacker =
+              this.lastAttackerDinoId &&
+              elapsed - this.lastAttackedPlayerTime <= DinoManager.PLAYER_ATTACKER_MEMORY_SEC
+                ? this.getDinoById(this.lastAttackerDinoId)
+                : undefined;
             if (isValidCombatTarget(attacker)) {
               combatTarget = attacker;
             } else {
@@ -4852,7 +4870,7 @@ export class DinoManager {
 
         let assistTarget: DinoEntity | null = null;
         if (!playerDead) {
-          // Chỉ tham gia đánh phụ khi người chơi thực sự gây sát thương lên 1 con quái hoang (lastAttackedDinoId)
+          // Điều kiện 1: mục tiêu hoang dã người chơi vừa tấn công (lastAttackedDinoId)
           const attacked = this.lastAttackedDinoId
             ? this.getDinoById(this.lastAttackedDinoId)
             : undefined;
@@ -4861,11 +4879,24 @@ export class DinoManager {
             (distToPlayer <= 45 || dino.combatTargetId === attacked.id)
           ) {
             assistTarget = attacked;
-          } else if (dino.combatTargetId) {
-            // Tiếp tục hỗ trợ đánh mục tiêu đang đánh dở cho tới khi chết / bất tỉnh / chạy quá 50m
-            const locked = this.getDinoById(dino.combatTargetId);
-            if (isValidFollowAssistTarget(locked)) {
-              assistTarget = locked;
+          } else {
+            // Điều kiện 2: mục tiêu hoang dã vừa tấn công người chơi / thú người chơi đang cưỡi (lastAttackerDinoId trong 12 giây)
+            const attacker =
+              this.lastAttackerDinoId &&
+              elapsed - this.lastAttackedPlayerTime <= DinoManager.PLAYER_ATTACKER_MEMORY_SEC
+                ? this.getDinoById(this.lastAttackerDinoId)
+                : undefined;
+            if (
+              isValidFollowAssistTarget(attacker) &&
+              (distToPlayer <= 45 || dino.combatTargetId === attacker.id)
+            ) {
+              assistTarget = attacker;
+            } else if (dino.combatTargetId) {
+              // Tiếp tục hỗ trợ đánh mục tiêu đang đánh dở cho tới khi chết / bất tỉnh / chạy quá 50m
+              const locked = this.getDinoById(dino.combatTargetId);
+              if (isValidFollowAssistTarget(locked)) {
+                assistTarget = locked;
+              }
             }
           }
         }
@@ -5526,7 +5557,8 @@ export class DinoManager {
     skipDinoId: string | null,
     playerPos: THREE.Vector3,
     skipPlayer: boolean,
-    onDamagePlayer: (amount: number, attackerName: string) => void
+    onDamagePlayer: (amount: number, attackerName: string) => void,
+    nowSec: number
   ): void {
     const stompRadius = titan.colliderRadius + 8.5;
     const cfg = DINO_SPECIES[titan.species];
@@ -5537,6 +5569,7 @@ export class DinoManager {
 
     if (!skipPlayer && titan.position.distanceTo(playerPos) <= stompRadius) {
       onDamagePlayer(aoeDmg, `${titan.displayName} (Dậm chân địa chấn)`);
+      this.recordPlayerAttacker(titan, nowSec);
     }
 
     for (const other of this.dinos) {
@@ -5554,6 +5587,9 @@ export class DinoManager {
         other.hp = Math.max(0, other.hp - aoeDmg);
         other.hitTimer = 0.28;
         this.spawnHitParticles(other.position, 0xf59e0b);
+        if (other.aiState === 'ridden') {
+          this.recordPlayerAttacker(titan, nowSec);
+        }
         if (!other.isBolaTrapped && other.hp > 0) {
           this.applyKnockback(other, titan.position, 16);
         }
@@ -6226,8 +6262,8 @@ export class DinoManager {
     this.playerTargetDinoId = null;
     this.lastAttackedDinoId = null;
     this.lastAttackedDinoTimer = 0;
-    this.lastPlayerAttackerId = null;
-    this.lastPlayerAttackerTimer = 0;
+    this.lastAttackerDinoId = null;
+    this.lastAttackedPlayerTime = -Infinity;
     for (let i = this.dinos.length - 1; i >= 0; i--) {
       this.removeDinoOnly(this.dinos[i]);
     }

@@ -592,7 +592,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
 
                 <button
                   type="button"
-                  title="Đi theo & đánh phụ khi bạn tấn công"
+                  title="Đi theo, đánh phụ khi bạn tấn công hoặc bị đánh"
                   onClick={() => onSetBehavior(dino.id, 'tamed_follow')}
                   className={`flex min-h-[46px] flex-col items-center justify-center rounded-2xl border px-2 py-1.5 text-xs font-extrabold transition cursor-pointer active:scale-95 ${
                     dino.tamedBehavior === 'tamed_follow'
@@ -602,7 +602,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                 >
                   <span>👣 Đi theo</span>
                   <span className="text-[9px] font-medium opacity-80 leading-tight hidden sm:inline">
-                    Đánh phụ khi bạn đánh
+                    Đánh phụ &amp; bảo vệ chủ
                   </span>
                 </button>
               </div>
@@ -615,7 +615,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
 
               {dino.tamedBehavior === 'tamed_follow' && (
                 <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] text-emerald-200">
-                  Đi theo &amp; đánh phụ khi bạn tấn công • Giữ khoảng cách an toàn né camera, tự ngừng khi mục tiêu ngất/chết/quá 50m.
+                  Đi theo, đánh phụ khi bạn tấn công hoặc bị đánh • Giữ khoảng cách an toàn né camera, tự ngừng khi mục tiêu ngất/chết/quá 50m.
                 </div>
               )}
 
