@@ -185,7 +185,7 @@ export type CreatureSkillType =
   | 'shell_fortress'
   | 'water_surge';
 
-export type CreatureScaleAxis = 'height' | 'length';
+export type CreatureScaleAxis = 'height' | 'length' | 'wingspan';
 
 export interface CreatureAccessories {
   horns?: boolean;

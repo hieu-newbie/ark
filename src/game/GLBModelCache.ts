@@ -3,10 +3,14 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CreatureScaleAxis, DinoSpecies } from '../types/game';
 
+/** Hệ số điều chỉnh kích thước tổng toàn bộ sinh vật 3D (so với chiều cao Nhân vật = 1.8) */
+export const GLOBAL_DINO_SCALE = 1.0;
+
 /**
  * Tính hệ số scale đồng nhất theo trục chuẩn của loài:
- * - 'height': căn theo chiều cao trục Y (Theropod, Sauropod, Mammal, Bird, Dragon...)
- * - 'length': căn theo chiều dài lớn nhất trục X/Z (Cá sấu, Rùa, Cá mập, Bọc giáp...)
+ * - 'height': căn theo chiều cao trục Y (Theropod, Sauropod, Quadruped, Mammal, Thú vai...)
+ * - 'length': căn theo chiều dài lớn nhất trục Z/X (Cá sấu, Rùa, Cá mập, Mực khổng lồ...)
+ * - 'wingspan': căn theo sải cánh ngang trục X (Thú bay, Wyvern, 12 Rồng Dragontopia...)
  */
 export function computeBoxScaleFactor(
   box: THREE.Box3,
@@ -16,9 +20,14 @@ export function computeBoxScaleFactor(
   if (box.isEmpty()) return 1;
   const size = new THREE.Vector3();
   box.getSize(size);
-  const refDim = scaleAxis === 'length' ? Math.max(size.x, size.z) : size.y;
+  const refDim =
+    scaleAxis === 'wingspan'
+      ? Math.max(size.x, size.z)
+      : scaleAxis === 'length'
+      ? Math.max(size.z, size.x)
+      : size.y;
   if (refDim < 0.0001) return 1;
-  return targetSize / refDim;
+  return (targetSize * GLOBAL_DINO_SCALE) / refDim;
 }
 
 export interface CachedGLBAsset {

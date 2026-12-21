@@ -6,8 +6,11 @@ import {
   DinoSpecies,
   DinoVariant,
 } from '../types/game';
-import { computeBoxScaleFactor } from './GLBModelCache';
+import { computeBoxScaleFactor, GLOBAL_DINO_SCALE } from './GLBModelCache';
 import { getProceduralTextures } from './TextureGenerator';
+
+export { GLOBAL_DINO_SCALE };
+export const PLAYER_HEIGHT = 1.8;
 
 export interface PlayerAvatarRig {
   avatar: THREE.Group;
@@ -62,38 +65,47 @@ export interface GLBModelOverride {
 export const GLB_OVERRIDES: Partial<
   Record<DinoSpecies | 'spino' | 'ankylo' | 'doed' | 'theri' | 'giga', GLBModelOverride>
 > = {
-  rex: { targetSize: 4.8, scaleAxis: 'height', rotationY: 0 },
-  spinosaurus: { targetSize: 5.5, scaleAxis: 'height', rotationY: 0 },
-  raptor: { targetSize: 1.8, scaleAxis: 'height', rotationY: 0 },
-  trike: { targetSize: 3.2, scaleAxis: 'length', rotationY: 0 },
-  stegosaurus: { targetSize: 3.6, scaleAxis: 'length', rotationY: 0 },
-  parasaur: { targetSize: 2.3, scaleAxis: 'height', rotationY: 0 },
-  ankylosaurus: { targetSize: 3.0, scaleAxis: 'length', rotationY: 0 },
-  doedicurus: { targetSize: 2.6, scaleAxis: 'length', rotationY: 0 },
-  therizinosaurus: { targetSize: 3.8, scaleAxis: 'height', rotationY: 0 },
-  giganotosaurus: { targetSize: 7.5, scaleAxis: 'height', rotationY: 0 },
-  carcharodontosaurus: { targetSize: 7.2, scaleAxis: 'height', rotationY: 0 },
-  mammoth: { targetSize: 4.5, scaleAxis: 'height', rotationY: 0 },
-  deinotherium: { targetSize: 5.2, scaleAxis: 'height', rotationY: 0 },
-  argentavis: { targetSize: 3.2, scaleAxis: 'height', rotationY: 0 },
-  pteranodon: { targetSize: 2.2, scaleAxis: 'height', rotationY: 0 },
-  quetzal: { targetSize: 6.0, scaleAxis: 'height', rotationY: 0 },
-  dodo: { targetSize: 0.7, scaleAxis: 'height', rotationY: 0 },
-  cat: { targetSize: 0.5, scaleAxis: 'height', rotationY: 0 },
-  megalodon: { targetSize: 5.0, scaleAxis: 'length', rotationY: 0 },
-  mosasaurus: { targetSize: 9.0, scaleAxis: 'length', rotationY: 0 },
-  sarco: { targetSize: 4.5, scaleAxis: 'length', rotationY: 0 },
-  deinosuchus: { targetSize: 6.5, scaleAxis: 'length', rotationY: 0 },
-  carbonemys: { targetSize: 2.0, scaleAxis: 'length', rotationY: 0 },
-  grand_tortugar: { targetSize: 6.5, scaleAxis: 'length', rotationY: 0 },
-  brontosaurus: { targetSize: 9.5, scaleAxis: 'height', rotationY: 0 },
-  dreadnoughtus: { targetSize: 11.0, scaleAxis: 'height', rotationY: 0 },
-  allosaurus: { targetSize: 3.5, scaleAxis: 'height', rotationY: 0 },
-  carnotaurus: { targetSize: 3.0, scaleAxis: 'height', rotationY: 0 },
-  fire_wyvern: { targetSize: 5.8, scaleAxis: 'height', rotationY: 0 },
-  lightning_wyvern: { targetSize: 5.8, scaleAxis: 'height', rotationY: 0 },
-  ice_wyvern: { targetSize: 5.8, scaleAxis: 'height', rotationY: 0 },
-  drathorak: { targetSize: 7.0, scaleAxis: 'height', rotationY: 0 },
+  rex: { targetSize: 6.5, scaleAxis: 'height', rotationY: 0 },
+  spinosaurus: { targetSize: 7.5, scaleAxis: 'height', rotationY: 0 },
+  raptor: { targetSize: 2.2, scaleAxis: 'height', rotationY: 0 },
+  trike: { targetSize: 3.2, scaleAxis: 'height', rotationY: 0 },
+  stegosaurus: { targetSize: 3.8, scaleAxis: 'height', rotationY: 0 },
+  parasaur: { targetSize: 3.0, scaleAxis: 'height', rotationY: 0 },
+  ankylosaurus: { targetSize: 2.6, scaleAxis: 'height', rotationY: 0 },
+  doedicurus: { targetSize: 2.6, scaleAxis: 'height', rotationY: 0 },
+  therizinosaurus: { targetSize: 5.2, scaleAxis: 'height', rotationY: 0 },
+  giganotosaurus: { targetSize: 10.0, scaleAxis: 'height', rotationY: 0 },
+  carcharodontosaurus: { targetSize: 9.8, scaleAxis: 'height', rotationY: 0 },
+  mammoth: { targetSize: 5.6, scaleAxis: 'height', rotationY: 0 },
+  deinotherium: { targetSize: 6.4, scaleAxis: 'height', rotationY: 0 },
+  yutyrannus: { targetSize: 5.8, scaleAxis: 'height', rotationY: 0 },
+  cerberax: { targetSize: 6.2, scaleAxis: 'height', rotationY: 0 },
+  boaratos: { targetSize: 5.5, scaleAxis: 'height', rotationY: 0 },
+  argentavis: { targetSize: 6.0, scaleAxis: 'wingspan', rotationY: 0 },
+  griffin: { targetSize: 6.5, scaleAxis: 'wingspan', rotationY: 0 },
+  snow_owl: { targetSize: 5.5, scaleAxis: 'wingspan', rotationY: 0 },
+  pteranodon: { targetSize: 3.8, scaleAxis: 'wingspan', rotationY: 0 },
+  quetzal: { targetSize: 11.5, scaleAxis: 'wingspan', rotationY: 0 },
+  dodo: { targetSize: 0.9, scaleAxis: 'height', rotationY: 0 },
+  cat: { targetSize: 0.6, scaleAxis: 'height', rotationY: 0 },
+  megalodon: { targetSize: 8.0, scaleAxis: 'length', rotationY: 0 },
+  mosasaurus: { targetSize: 14.5, scaleAxis: 'length', rotationY: 0 },
+  tusoteuthis: { targetSize: 14.0, scaleAxis: 'length', rotationY: 0 },
+  sarco: { targetSize: 8.2, scaleAxis: 'length', rotationY: 0 },
+  deinosuchus: { targetSize: 10.0, scaleAxis: 'length', rotationY: 0 },
+  carbonemys: { targetSize: 2.8, scaleAxis: 'length', rotationY: 0 },
+  grand_tortugar: { targetSize: 12.5, scaleAxis: 'length', rotationY: 0 },
+  brontosaurus: { targetSize: 13.0, scaleAxis: 'height', rotationY: 0 },
+  dreadnoughtus: { targetSize: 15.0, scaleAxis: 'height', rotationY: 0 },
+  allosaurus: { targetSize: 4.4, scaleAxis: 'height', rotationY: 0 },
+  carnotaurus: { targetSize: 3.8, scaleAxis: 'height', rotationY: 0 },
+  baryonyx: { targetSize: 3.6, scaleAxis: 'height', rotationY: 0 },
+  megatherium: { targetSize: 4.2, scaleAxis: 'height', rotationY: 0 },
+  dire_bear: { targetSize: 3.6, scaleAxis: 'height', rotationY: 0 },
+  fire_wyvern: { targetSize: 10.0, scaleAxis: 'wingspan', rotationY: 0 },
+  lightning_wyvern: { targetSize: 10.0, scaleAxis: 'wingspan', rotationY: 0 },
+  ice_wyvern: { targetSize: 10.0, scaleAxis: 'wingspan', rotationY: 0 },
+  drathorak: { targetSize: 12.0, scaleAxis: 'wingspan', rotationY: 0 },
 };
 
 const GLB_OVERRIDE_ALIAS: Partial<Record<DinoSpecies, 'spino' | 'ankylo' | 'doed' | 'theri' | 'giga'>> = {
@@ -2320,15 +2332,23 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
     saddleSeatRawZ * scaleFactor
   );
 
-  const actualHeight = Math.max(0.35, scaledSize.y);
+  const actualHeight = Math.max(0.45, scaledSize.y);
+  const isWinged =
+    config.archetype === 'bird_flyer' ||
+    config.archetype === 'pterosaur' ||
+    config.archetype === 'dragon';
+  // Với loài có cánh xòe rộng, tính bán kính va chạm theo thân (Z) thay vì sải cánh X để không bị tường vô hình
+  const bodySpanX = isWinged ? Math.min(scaledSize.x * 0.34, scaledSize.z * 0.52) : scaledSize.x;
+  const bodySpanZ = scaledSize.z;
   const colliderRadius = THREE.MathUtils.clamp(
-    Math.min(scaledSize.x, scaledSize.z) * 0.36 + Math.max(scaledSize.x, scaledSize.z) * 0.12,
-    0.28,
-    3.3
+    Math.min(bodySpanX, bodySpanZ) * 0.38 + Math.max(bodySpanX, bodySpanZ) * 0.14,
+    0.34,
+    6.2
   );
 
-  const shadowRx = Math.max(0.32, Math.min(3.8, scaledSize.x * 0.42));
-  const shadowRz = Math.max(0.36, Math.min(4.6, scaledSize.z * 0.42));
+  // Bóng tròn mềm dưới chân (Blob Shadow) phóng to tương ứng kích thước thực của khủng long (kể cả Bronto/Giga/Rex)
+  const shadowRx = THREE.MathUtils.clamp(bodySpanX * 0.48, 0.38, 8.8);
+  const shadowRz = THREE.MathUtils.clamp(bodySpanZ * 0.44, 0.42, 10.5);
   const blobShadow = createBlobShadow(shadowRx, shadowRz);
   group.add(blobShadow, bodyPivot);
 
@@ -2527,17 +2547,24 @@ export function buildGlbDinoModel(
   bodyPivot.add(modelHolder);
   group.add(bodyPivot);
 
-  const actualHeight = Math.max(0.35, scaledSize.y || config.height);
-  const actualLength = Math.max(0.4, scaledSize.z || scaledSize.x || config.targetSize);
+  const actualHeight = Math.max(0.45, scaledSize.y || config.height);
+  const actualLength = Math.max(0.5, scaledSize.z || scaledSize.x || config.targetSize);
+  const isWingedGlb =
+    config.archetype === 'bird_flyer' ||
+    config.archetype === 'pterosaur' ||
+    config.archetype === 'dragon';
+  const glbSpanX = isWingedGlb
+    ? Math.min((scaledSize.x || config.radius * 2) * 0.36, actualLength * 0.55)
+    : scaledSize.x || config.radius * 2;
+  const glbSpanZ = scaledSize.z || config.radius * 2;
   const colliderRadius = THREE.MathUtils.clamp(
-    Math.min(scaledSize.x || config.radius * 2, scaledSize.z || config.radius * 2) * 0.36 +
-      Math.max(scaledSize.x || config.radius * 2, scaledSize.z || config.radius * 2) * 0.12,
-    0.28,
-    3.3
+    Math.min(glbSpanX, glbSpanZ) * 0.38 + Math.max(glbSpanX, glbSpanZ) * 0.14,
+    0.34,
+    6.2
   );
 
-  const shadowRx = Math.max(0.35, Math.min(3.8, (scaledSize.x || config.radius * 2) * 0.44));
-  const shadowRz = Math.max(0.38, Math.min(4.6, (scaledSize.z || config.radius * 2) * 0.44));
+  const shadowRx = THREE.MathUtils.clamp(glbSpanX * 0.48, 0.38, 8.8);
+  const shadowRz = THREE.MathUtils.clamp(glbSpanZ * 0.44, 0.42, 10.5);
   const blobShadow = createBlobShadow(shadowRx, shadowRz);
   group.add(blobShadow);
 

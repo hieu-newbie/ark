@@ -784,17 +784,26 @@ export class DinoManager {
   public findTargetDino(
     camPos: THREE.Vector3,
     camDir: THREE.Vector3,
-    maxDist = 16
+    maxDist = 24
   ): DinoEntity | null {
     let best: DinoEntity | null = null;
     let bestScore = Infinity;
 
     for (const dino of this.dinos) {
       if (dino.aiState === 'shoulder') continue;
+      const alphaScale = dino.variant === 'alpha' ? 1.25 : 1;
+      const effRadius = dino.colliderRadius * alphaScale;
+      const effHeight = dino.actualHeight * alphaScale;
+
+      // Tự căn độ cao điểm ngắm trong khoảng tầm mắt -> giữa thân để đứng sát chân Rex/Trike/Giga vẫn ngắm trúng
       const aimY =
         dino.aiState === 'unconscious' || dino.aiState === 'dead'
-          ? 0.45
-          : dino.actualHeight * 0.55;
+          ? Math.max(0.45, Math.min(1.6, effRadius * 0.45))
+          : THREE.MathUtils.clamp(
+              camPos.y - dino.position.y,
+              Math.min(1.2, effHeight * 0.45),
+              effHeight * 0.72
+            );
 
       this.tmpVec.set(
         dino.position.x - camPos.x,
@@ -802,14 +811,21 @@ export class DinoManager {
         dino.position.z - camPos.z
       );
       const dist = this.tmpVec.length();
-      if (dist > maxDist || dist < 0.2) continue;
+      if (dist > maxDist + effRadius || dist < 0.2) continue;
 
       this.tmpVec.divideScalar(dist);
       const dot = this.tmpVec.dot(camDir);
-      const minDot = dist > 22 ? 0.96 : dist < 4.5 ? 0.78 : 0.9;
+
+      // Mở rộng góc nhận diện tỷ lệ với bán kính cơ thể sinh vật (thú lớn dễ chỉ tâm vào thân/chân hơn)
+      const angularHalfSize = Math.asin(
+        THREE.MathUtils.clamp((effRadius * 1.1 + 0.55) / Math.max(dist, 0.5), 0, 0.92)
+      );
+      const baseMinDot = dist > 26 ? 0.965 : dist < 5.5 ? 0.76 : 0.9;
+      const minDot = Math.min(baseMinDot, Math.cos(Math.min(Math.PI * 0.36, angularHalfSize + 0.14)));
       if (dot < minDot) continue;
 
-      const score = dist + (1 - dot) * 24;
+      const surfaceDist = Math.max(0.1, dist - effRadius);
+      const score = surfaceDist + (1 - dot) * 24;
       if (score < bestScore) {
         bestScore = score;
         best = dino;
@@ -822,7 +838,7 @@ export class DinoManager {
   public findInteractableDino(
     playerPos: THREE.Vector3,
     preferredTarget: DinoEntity | null,
-    maxDist = 5.2
+    maxDist = 5.4
   ): DinoEntity | null {
     const isInteractable = (d: DinoEntity): boolean => {
       if (d.aiState === 'dead' || d.aiState === 'ridden' || d.aiState === 'shoulder') {
@@ -836,11 +852,15 @@ export class DinoManager {
       return false;
     };
 
+    const getInteractLimit = (d: DinoEntity): number => {
+      const alphaScale = d.variant === 'alpha' ? 1.25 : 1;
+      return maxDist + d.colliderRadius * alphaScale * 1.15;
+    };
+
     if (
       preferredTarget &&
       isInteractable(preferredTarget) &&
-      preferredTarget.position.distanceTo(playerPos) <=
-        maxDist + Math.max(0, preferredTarget.colliderRadius - 1.0)
+      preferredTarget.position.distanceTo(playerPos) <= getInteractLimit(preferredTarget)
     ) {
       return preferredTarget;
     }
@@ -850,7 +870,7 @@ export class DinoManager {
 
     for (const dino of this.dinos) {
       if (!isInteractable(dino)) continue;
-      const allowedDist = maxDist + Math.max(0, dino.colliderRadius - 1.0);
+      const allowedDist = getInteractLimit(dino);
       const dist = dino.position.distanceTo(playerPos);
       if (dist <= allowedDist && dist < closestDist) {
         closestDist = dist;
@@ -1693,7 +1713,13 @@ export class DinoManager {
       const dx = other.position.x - dino.position.x;
       const dz = other.position.z - dino.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > cfg.attackRange + DINO_SPECIES[other.species].radius + 1.4) continue;
+      const mountAlpha = dino.variant === 'alpha' ? 1.25 : 1;
+      const otherAlpha = other.variant === 'alpha' ? 1.25 : 1;
+      const hitReach = Math.max(
+        cfg.attackRange,
+        dino.colliderRadius * mountAlpha * 1.65 + 2.4
+      );
+      if (dist > hitReach + other.colliderRadius * otherAlpha + 1.2) continue;
 
       const dot = dist > 0.01 ? (dx * forwardX + dz * forwardZ) / dist : 1;
       if (dot > 0.2) {
@@ -1707,7 +1733,7 @@ export class DinoManager {
       const totalGains: Partial<Record<ResourceItemKey, number>> = {};
       const hitNodes = this.world.harvestAreaForMount(
         dino.position,
-        6.0,
+        Math.max(6.0, dino.colliderRadius * 1.8 + 3.2),
         cfg.harvestKinds,
         cfg.harvestMultiplier ?? 3,
         dino.species

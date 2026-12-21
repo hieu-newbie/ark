@@ -362,8 +362,9 @@ export class PlayerController {
     if (dino) {
       this.dinos.stopRiding(dino.id);
 
-      const sideX = Math.cos(dino.yaw) * (dino.colliderRadius + 1.35);
-      const sideZ = -Math.sin(dino.yaw) * (dino.colliderRadius + 1.35);
+      const dropDist = dino.colliderRadius * (dino.variant === 'alpha' ? 1.25 : 1) + 1.65;
+      const sideX = Math.cos(dino.yaw) * dropDist;
+      const sideZ = -Math.sin(dino.yaw) * dropDist;
       const dropX = dino.position.x + sideX;
       const dropZ = dino.position.z + sideZ;
       const groundY = this.world.getTerrainHeight(dropX, dropZ);
@@ -644,13 +645,13 @@ export class PlayerController {
 
     this.camera.getWorldDirection(this.camLookDir);
 
-    const dinoScanRange = isZoomed ? 80 : 16;
+    const dinoScanRange = isZoomed ? 95 : 24;
     const aimedDino = this.dinos.findTargetDino(
       this.camera.position,
       this.camLookDir,
       dinoScanRange
     );
-    const interactDino = this.dinos.findInteractableDino(this.position, aimedDino, 5.2);
+    const interactDino = this.dinos.findInteractableDino(this.position, aimedDino, 5.4);
     const nearestPoop = this.dinos.findNearestPoop(this.position, 3.5);
     const nearestBuilding = this.buildings.findNearestBuilding(this.position, 4.8);
     const nearestTrap = this.traps.findNearestTrap(this.position, 4.6);
@@ -996,10 +997,12 @@ export class PlayerController {
         } else {
           attackStaminaCost = 4;
 
+          const aimedEffRadius = aimedDino
+            ? Math.max(aimedDino.colliderRadius, DINO_SPECIES[aimedDino.species].radius) *
+              (aimedDino.variant === 'alpha' ? 1.25 : 1)
+            : 0;
           const meleeDino =
-            aimedDino &&
-            aimedDino.position.distanceTo(this.position) <=
-              reach + DINO_SPECIES[aimedDino.species].radius + 0.65
+            aimedDino && aimedDino.position.distanceTo(this.position) <= reach + aimedEffRadius + 1.2
               ? aimedDino
               : null;
 
@@ -1328,26 +1331,34 @@ export class PlayerController {
     this.rightArmPivot.rotation.x = -0.65;
     this.rightForearmPivot.rotation.x = -0.35;
 
-    // Góc nhìn thứ 3 rộng linh hoạt tự động theo kích thước thực (actualHeight & targetSize) của thú cưỡi
-    const mountSpan = Math.max(mount.actualHeight, cfg.targetSize * 0.72);
-    const dist = THREE.MathUtils.clamp(mountSpan * 1.85 + 3.4, 6.2, 19.5);
+    // Góc nhìn thứ 3 tự lùi xa theo chiều cao thực của thú cưỡi (cameraDistance = baseDistance + dinoHeight * 1.4)
+    const alphaScale = mount.variant === 'alpha' ? 1.25 : 1;
+    const dinoHeight = mount.actualHeight * alphaScale;
+    const baseDistance = 5.4;
+    const dist = THREE.MathUtils.clamp(
+      baseDistance + dinoHeight * 1.4 + mount.colliderRadius * alphaScale * 0.55,
+      6.8,
+      32.0
+    );
     const horiz = Math.cos(this.pitch) * dist;
     const vert = Math.sin(-this.pitch) * dist;
 
     const anchorY =
-      mount.position.y + Math.max(mount.riderSeatLocal.y + 0.65, mount.actualHeight * 0.68);
+      mount.position.y +
+      Math.max(mount.riderSeatLocal.y * alphaScale + 1.05, dinoHeight * 0.72);
     const camX = mount.position.x + Math.sin(this.yaw) * horiz;
     const camZ = mount.position.z + Math.cos(this.yaw) * horiz;
     const groundAtCam = this.world.getTerrainHeight(camX, camZ);
     const camY =
       cfg.habitat === 'aquatic'
-        ? Math.max(groundAtCam + 0.6, anchorY + 0.6 + vert)
-        : Math.max(groundAtCam + 0.75, anchorY + 0.7 + vert);
+        ? Math.max(groundAtCam + 0.8, anchorY + 0.9 + vert)
+        : Math.max(groundAtCam + 0.9, anchorY + 1.1 + vert);
 
     this.camera.position.set(camX, camY, camZ);
-    const lookX = mount.position.x - Math.sin(this.yaw) * 18 * Math.cos(this.pitch);
-    const lookY = anchorY + Math.sin(this.pitch) * 14;
-    const lookZ = mount.position.z - Math.cos(this.yaw) * 18 * Math.cos(this.pitch);
+    const lookAhead = 22 + dinoHeight * 1.4;
+    const lookX = mount.position.x - Math.sin(this.yaw) * lookAhead * Math.cos(this.pitch);
+    const lookY = anchorY + Math.sin(this.pitch) * (16 + dinoHeight * 0.8);
+    const lookZ = mount.position.z - Math.cos(this.yaw) * lookAhead * Math.cos(this.pitch);
     this.camera.lookAt(lookX, lookY, lookZ);
 
     this.torchLight.intensity = 0;
@@ -1356,7 +1367,11 @@ export class PlayerController {
     this.camera.getWorldDirection(this.camLookDir);
     if (this.elapsed - this.lastDinoHudSync >= 0.08) {
       this.lastDinoHudSync = this.elapsed;
-      const aimed = this.dinos.findTargetDino(this.camera.position, this.camLookDir, 18);
+      const aimed = this.dinos.findTargetDino(
+        this.camera.position,
+        this.camLookDir,
+        24 + dist
+      );
       store.setTargetDino(
         aimed && aimed.id !== mount.id
           ? this.dinos.toSnapshot(aimed, this.position)

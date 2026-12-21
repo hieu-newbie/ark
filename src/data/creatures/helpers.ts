@@ -78,11 +78,18 @@ const LENGTH_SCALED_ARCHETYPES: ReadonlySet<CreatureArchetype> = new Set([
   'turtle',
   'aquatic_shark',
   'aquatic_cephalopod',
-  'quadruped_armored',
+]);
+
+const WINGSPAN_SCALED_ARCHETYPES: ReadonlySet<CreatureArchetype> = new Set([
+  'bird_flyer',
+  'pterosaur',
+  'dragon',
 ]);
 
 export function getDefaultScaleAxis(archetype: CreatureArchetype): CreatureScaleAxis {
-  return LENGTH_SCALED_ARCHETYPES.has(archetype) ? 'length' : 'height';
+  if (WINGSPAN_SCALED_ARCHETYPES.has(archetype)) return 'wingspan';
+  if (LENGTH_SCALED_ARCHETYPES.has(archetype)) return 'length';
+  return 'height';
 }
 
 function computeSaddleOffset(
@@ -149,26 +156,42 @@ function computeNormalizedBounds(
   let height: number;
   let radius: number;
 
-  if (scaleAxis === 'height') {
+  if (scaleAxis === 'wingspan') {
+    // targetSize là sải cánh chuẩn (Pteranodon 3.8, Argentavis 6.0, Wyvern/Rồng 9.2–12.0)
+    if (archetype === 'dragon') {
+      height = targetSize * 0.46;
+      radius = targetSize * 0.24;
+    } else if (archetype === 'bird_flyer') {
+      height = targetSize * 0.44;
+      radius = targetSize * 0.24;
+    } else {
+      // pterosaur
+      height = targetSize * 0.4;
+      radius = targetSize * 0.22;
+    }
+  } else if (scaleAxis === 'height') {
     height = targetSize;
     if (archetype === 'sauropod') {
-      radius = targetSize * 0.27;
+      radius = targetSize * 0.28;
     } else if (archetype === 'dragon') {
-      radius = targetSize * 0.34;
+      radius = targetSize * 0.36;
+    } else if (archetype === 'quadruped_armored') {
+      // Thú 4 chân bọc giáp (Trike, Anky, Doed, Stego, Boaratos): chiều dài ~1.95× chiều cao
+      radius = targetSize * 0.56;
     } else if (archetype === 'theropod') {
-      radius = acc.quadrupedStance ? targetSize * 0.36 : targetSize * 0.33;
+      radius = acc.quadrupedStance ? targetSize * 0.42 : targetSize * 0.36;
     } else if (archetype === 'mammal_predator') {
-      radius = acc.trunk ? targetSize * 0.36 : targetSize * 0.38;
+      radius = acc.trunk ? targetSize * 0.42 : targetSize * 0.44;
     } else if (archetype === 'bird_flyer' || archetype === 'pterosaur') {
       radius = targetSize * 0.36;
     } else {
       // small_pet_insect (Dodo, Cat, Parrot, Bulbdog...)
-      radius = targetSize * 0.45;
+      radius = targetSize * 0.46;
     }
   } else {
-    // scaleAxis === 'length' (chiều dài lớn nhất trục X/Z = targetSize)
+    // scaleAxis === 'length' (chiều dài lớn nhất trục Z/X = targetSize)
     if (archetype === 'quadruped_armored') {
-      const hRatio = acc.stegoPlates ? 0.58 : acc.frill ? 0.56 : acc.tailClub && acc.spikes ? 0.42 : 0.52;
+      const hRatio = acc.stegoPlates ? 0.58 : acc.frill ? 0.56 : acc.tailClub && acc.spikes ? 0.48 : 0.54;
       height = targetSize * hRatio;
       radius = targetSize * 0.35;
     } else if (archetype === 'croc_amphibian') {
@@ -192,8 +215,8 @@ function computeNormalizedBounds(
   }
 
   return {
-    height: Number(Math.max(0.35, height).toFixed(2)),
-    radius: Number(Math.max(0.28, Math.min(3.3, radius)).toFixed(2)),
+    height: Number(Math.max(0.45, height).toFixed(2)),
+    radius: Number(Math.max(0.34, Math.min(6.2, radius)).toFixed(2)),
   };
 }
 
