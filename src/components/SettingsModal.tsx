@@ -358,7 +358,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </label>
           </div>
 
-          {/* 3. Đồ họa & Thiết bị điều khiển */}
+          {/* 3. Đồ họa, Độ nhạy Camera & Thiết bị điều khiển */}
+          <div className="rounded-2xl border border-white/10 bg-slate-950/65 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
+                Độ nhạy xoay Camera (Lưu tự động)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-md bg-sky-500/20 border border-sky-400/40 px-2 py-0.5 text-xs font-extrabold text-sky-200 tabular-nums">
+                  {settings.cameraSensitivity.toFixed(1)}x
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ cameraSensitivity: 1.0 })}
+                  className="min-h-[30px] rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 px-2 py-0.5 text-[10px] font-bold text-slate-300 active:scale-95 transition cursor-pointer"
+                >
+                  1.0x
+                </button>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={0.3}
+              max={2.0}
+              step={0.1}
+              value={settings.cameraSensitivity}
+              onChange={(e) =>
+                updateSettings({ cameraSensitivity: Number(e.target.value) })
+              }
+              aria-label="Độ nhạy xoay Camera"
+              className="w-full accent-sky-400 cursor-pointer h-2"
+            />
+            <div className="flex justify-between text-[10px] text-slate-400">
+              <span>0.3x (Chậm &amp; Chính xác)</span>
+              <span>1.0x (Chuẩn)</span>
+              <span>2.0x (Nhanh)</span>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-2xl border border-white/10 bg-slate-950/65 p-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">

@@ -33,6 +33,9 @@ const GRAVITY = 24;
 const JUMP_SPEED = 8.9;
 const ATTACK_COOLDOWN = 0.48;
 const SWING_DURATION = 0.3;
+const CAMERA_PITCH_MIN = -1.15;
+const CAMERA_PITCH_MAX = 1.15;
+const CAMERA_DAMP_SPEED = 22;
 
 interface SprintDustPuff {
   mesh: THREE.Mesh;
@@ -56,6 +59,8 @@ export class PlayerController {
   private velocity = new THREE.Vector3();
   private yaw = 0; // Hướng nhìn vào trung tâm hòn đảo (-Z) từ bãi cát phía Nam
   private pitch = -0.08;
+  private targetYaw = 0;
+  private targetPitch = -0.08;
   private isGrounded = true;
 
   private playerRig: PlayerAvatarRig;
@@ -111,6 +116,8 @@ export class PlayerController {
   private readonly arrowOrigin = new THREE.Vector3();
   private readonly torchWorldPos = new THREE.Vector3();
   private readonly seatPos = new THREE.Vector3();
+  private readonly _tempVec1 = new THREE.Vector3();
+  private readonly _tempVec2 = new THREE.Vector3();
 
   constructor(
     world: World,
@@ -387,7 +394,13 @@ export class PlayerController {
     const minY = Math.max(terrainY, supportY ?? -999, this.world.waterLevel - 0.65);
     this.position.set(pos.x, Math.max(pos.y, minY), pos.z);
     this.yaw = Number.isFinite(yaw) ? yaw : 0;
-    this.pitch = THREE.MathUtils.clamp(Number.isFinite(pitch) ? pitch : -0.08, -Math.PI * 0.44, Math.PI * 0.42);
+    this.pitch = THREE.MathUtils.clamp(
+      Number.isFinite(pitch) ? pitch : -0.08,
+      CAMERA_PITCH_MIN,
+      CAMERA_PITCH_MAX
+    );
+    this.targetYaw = this.yaw;
+    this.targetPitch = this.pitch;
     this.velocity.set(0, 0, 0);
     this.isGrounded = true;
     this.lastRespawnNonce = useGameStore.getState().respawnNonce;
@@ -436,6 +449,8 @@ export class PlayerController {
     this.velocity.set(0, 0, 0);
     this.yaw = 0;
     this.pitch = -0.08;
+    this.targetYaw = 0;
+    this.targetPitch = -0.08;
     this.isGrounded = true;
     this.attackCooldown = 0;
     this.swingTimer = 0;
@@ -518,14 +533,19 @@ export class PlayerController {
       this.camera.updateProjectionMatrix();
     }
 
-    // 1. Xoay camera (giảm độ nhạy khi đang soi Ống nhòm để ngắm ổn định)
+    // 1. Xoay camera mượt có damping + áp dụng Độ nhạy Camera (0.3x..2.0x) & kẹp pitch [-1.15, 1.15]
     const look = this.input.consumeLookDelta();
-    const lookSensitivity = isZoomed ? 0.00095 : 0.0026;
-    this.yaw -= look.dx * lookSensitivity;
-    this.pitch = Math.max(
-      -Math.PI * 0.44,
-      Math.min(Math.PI * 0.42, this.pitch - look.dy * lookSensitivity)
+    const sensScale = store.settings.cameraSensitivity || 1.0;
+    const lookSensitivity = (isZoomed ? 0.00095 : 0.0026) * sensScale;
+    this.targetYaw -= look.dx * lookSensitivity;
+    this.targetPitch = THREE.MathUtils.clamp(
+      this.targetPitch - look.dy * lookSensitivity,
+      CAMERA_PITCH_MIN,
+      CAMERA_PITCH_MAX
     );
+    const camDamp = 1 - Math.exp(-CAMERA_DAMP_SPEED * dt);
+    this.yaw += (this.targetYaw - this.yaw) * camDamp;
+    this.pitch += (this.targetPitch - this.pitch) * camDamp;
 
     // 2. Di chuyển đi bộ (áp dụng tốc độ Giáp Tek +30% & giảm mạnh nếu quá tải!)
     const currentWeight = store.getPlayerWeight();
@@ -850,7 +870,7 @@ export class PlayerController {
             : Math.max(relGround, this.world.waterLevel + 0.15);
         const released = this.dinos.releaseDinoFromCryopod(
           equippedHotbarItem.cryoData,
-          new THREE.Vector3(relX, relY, relZ),
+          this._tempVec1.set(relX, relY, relZ),
           this.yaw + Math.PI
         );
         if (released) {
@@ -1131,14 +1151,19 @@ export class PlayerController {
     const playerEffectiveWeight = store.getPlayerWeight();
     const mountEncumbered = dinoOwnWeight + playerEffectiveWeight > mount.maxWeight;
 
-    // Xoay camera
+    // Xoay camera mượt có damping + áp dụng Độ nhạy Camera & kẹp pitch [-1.15, 1.15]
     const look = this.input.consumeLookDelta();
-    const lookSensitivity = 0.0026;
-    this.yaw -= look.dx * lookSensitivity;
-    this.pitch = Math.max(
-      -Math.PI * 0.38,
-      Math.min(Math.PI * 0.32, this.pitch - look.dy * lookSensitivity)
+    const sensScale = store.settings.cameraSensitivity || 1.0;
+    const lookSensitivity = 0.0026 * sensScale;
+    this.targetYaw -= look.dx * lookSensitivity;
+    this.targetPitch = THREE.MathUtils.clamp(
+      this.targetPitch - look.dy * lookSensitivity,
+      CAMERA_PITCH_MIN,
+      CAMERA_PITCH_MAX
     );
+    const camDamp = 1 - Math.exp(-CAMERA_DAMP_SPEED * dt);
+    this.yaw += (this.targetYaw - this.yaw) * camDamp;
+    this.pitch += (this.targetPitch - this.pitch) * camDamp;
 
     const moveInput = this.input.getMoveVector();
     const isMoving = Math.hypot(moveInput.x, moveInput.y) > 0.06;
@@ -1409,12 +1434,17 @@ export class PlayerController {
     const camX = mount.position.x + Math.sin(this.yaw) * horiz;
     const camZ = mount.position.z + Math.cos(this.yaw) * horiz;
     const groundAtCam = this.world.getTerrainHeight(camX, camZ);
-    const camY =
-      cfg.habitat === 'aquatic'
-        ? Math.max(groundAtCam + 0.8, anchorY + 0.9 + vert)
-        : Math.max(groundAtCam + 0.9, anchorY + 1.1 + vert);
+    const midCamX = (mount.position.x + camX) * 0.5;
+    const midCamZ = (mount.position.z + camZ) * 0.5;
+    const groundAtMid = this.world.getTerrainHeight(midCamX, midCamZ);
+    const minSafeCamY = Math.max(groundAtCam + 0.65, groundAtMid + 0.45);
+    const camY = Math.max(
+      minSafeCamY,
+      anchorY + (cfg.habitat === 'aquatic' ? 0.9 : 1.1) + vert
+    );
 
     this.camera.position.set(camX, camY, camZ);
+    this.camera.position.y = Math.max(this.camera.position.y, groundAtCam + 0.65);
     const lookAhead = 22 + dinoHeight * 1.4;
     const lookX = mount.position.x - Math.sin(this.yaw) * lookAhead * Math.cos(this.pitch);
     const lookY = anchorY + Math.sin(this.pitch) * (16 + dinoHeight * 0.8);
@@ -1785,14 +1815,22 @@ export class PlayerController {
       const camX = headX + Math.sin(this.yaw) * horiz + Math.cos(this.yaw) * 0.55;
       const camZ = headZ + Math.cos(this.yaw) * horiz - Math.sin(this.yaw) * 0.55;
       const groundAtCam = this.world.getTerrainHeight(camX, camZ);
-      const camY = Math.max(groundAtCam + 0.55, headY + 0.45 + vert);
+      const groundAtMid = this.world.getTerrainHeight(
+        (headX + camX) * 0.5,
+        (headZ + camZ) * 0.5
+      );
+      const minSafeY = Math.max(groundAtCam + 0.65, groundAtMid + 0.45);
+      const camY = Math.max(minSafeY, headY + 0.45 + vert);
 
       this.camera.position.set(camX, camY, camZ);
+      this.camera.position.y = Math.max(this.camera.position.y, groundAtCam + 0.65);
 
-      const lookTargetX = headX - Math.sin(this.yaw) * 14 * Math.cos(this.pitch);
-      const lookTargetY = headY + Math.sin(this.pitch) * 14;
-      const lookTargetZ = headZ - Math.cos(this.yaw) * 14 * Math.cos(this.pitch);
-      this.camera.lookAt(lookTargetX, lookTargetY, lookTargetZ);
+      this._tempVec2.set(
+        headX - Math.sin(this.yaw) * 14 * Math.cos(this.pitch),
+        headY + Math.sin(this.pitch) * 14,
+        headZ - Math.cos(this.yaw) * 14 * Math.cos(this.pitch)
+      );
+      this.camera.lookAt(this._tempVec2);
     }
   }
 

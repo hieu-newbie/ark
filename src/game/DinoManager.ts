@@ -240,6 +240,10 @@ export class DinoManager {
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpSeat = new THREE.Vector3();
+  private readonly _tempVec1 = new THREE.Vector3();
+  private readonly _tempVec2 = new THREE.Vector3();
+  private readonly _tempVec3 = new THREE.Vector3();
+  private readonly _upAxis = new THREE.Vector3(0, 1, 0);
   private readonly raycaster = new THREE.Raycaster();
 
   private tagDinoMeshes(
@@ -1224,7 +1228,7 @@ export class DinoManager {
   public getRiderSeatWorldPosition(dino: DinoEntity, out: THREE.Vector3): THREE.Vector3 {
     const scale = dino.variant === 'alpha' ? 1.15 : 1;
     this.tmpSeat.copy(dino.riderSeatLocal).multiplyScalar(scale);
-    this.tmpSeat.applyAxisAngle(new THREE.Vector3(0, 1, 0), dino.yaw);
+    this.tmpSeat.applyAxisAngle(this._upAxis, dino.yaw);
     return out.copy(dino.position).add(this.tmpSeat);
   }
 
@@ -3288,8 +3292,8 @@ export class DinoManager {
     dino.skillCooldown = skill.cooldown;
     dino.attackAnimTimer = 0.45;
 
-    const dir = aimDir.clone().normalize();
-    const spawnOrigin = new THREE.Vector3(
+    const dir = this._tempVec1.copy(aimDir).normalize();
+    const spawnOrigin = this._tempVec2.set(
       dino.position.x + dir.x * (dino.colliderRadius + 1.4),
       dino.position.y + dino.actualHeight * 0.72,
       dino.position.z + dir.z * (dino.colliderRadius + 1.4)
@@ -3321,7 +3325,7 @@ export class DinoManager {
 
       for (let b = 0; b < count; b++) {
         const spread = (b - (count - 1) / 2) * 0.14;
-        const shotDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), spread);
+        const shotDir = this._tempVec3.copy(dir).applyAxisAngle(this._upAxis, spread);
         projectiles.fireElementalBolt(
           spawnOrigin,
           shotDir,
@@ -3354,7 +3358,7 @@ export class DinoManager {
           : [0xff4500, 0x38bdf8, 0x4ade80];
       palette.forEach((col, idx) => {
         const angle = (idx - (palette.length - 1) / 2) * 0.15;
-        const shotDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+        const shotDir = this._tempVec3.copy(dir).applyAxisAngle(this._upAxis, angle);
         projectiles.fireElementalBolt(
           spawnOrigin,
           shotDir,
@@ -3375,7 +3379,7 @@ export class DinoManager {
     // 3. Loạt gai liên thanh Velonasaur
     if (skill.type === 'spine_barrage') {
       for (let k = -2; k <= 2; k++) {
-        const shotDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), k * 0.08);
+        const shotDir = this._tempVec3.copy(dir).applyAxisAngle(this._upAxis, k * 0.08);
         projectiles.fireElementalBolt(
           spawnOrigin,
           shotDir,
@@ -3458,8 +3462,8 @@ export class DinoManager {
       const dashDist = cfg.canFly ? 12 : 8.5;
       const fx = Math.sin(dino.yaw);
       const fz = Math.cos(dino.yaw);
-      const startPos = dino.position.clone();
-      const midPos = new THREE.Vector3(
+      const startPos = this._tempVec1.copy(dino.position);
+      const midPos = this._tempVec2.set(
         startPos.x + fx * (dashDist * 0.45),
         startPos.y,
         startPos.z + fz * (dashDist * 0.45)

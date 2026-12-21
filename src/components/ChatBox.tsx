@@ -79,10 +79,22 @@ export const ChatBox: React.FC<ChatBoxProps> = ({ isMobileMode, onSendChat }) =>
 
   return (
     <div
+      style={
+        isMobileMode
+          ? {
+              left: 'calc(12px + env(safe-area-inset-left, 0px))',
+              bottom: 'calc(154px + env(safe-area-inset-bottom, 0px))',
+            }
+          : {
+              left: 'calc(12px + env(safe-area-inset-left, 0px))',
+            }
+      }
+      onPointerDown={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}
       className={`pointer-events-none fixed z-20 flex flex-col gap-1.5 transition-opacity duration-500 ${
         isMobileMode
-          ? 'left-2 bottom-[162px] w-[240px] sm:w-[270px]'
-          : 'left-3 top-[112px] xl:top-[76px] w-[285px] sm:w-[310px]'
+          ? 'w-[220px] sm:w-[260px]'
+          : 'top-[112px] xl:top-[76px] w-[285px] sm:w-[310px]'
       } ${dimmed ? 'opacity-55 hover:opacity-100' : 'opacity-100'}`}
     >
       {/* Nút mở Chat nhanh */}

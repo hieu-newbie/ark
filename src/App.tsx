@@ -52,8 +52,17 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onResize = () => setHasTouch(detectTouchDevice());
+    const blockGesture = (e: Event) => e.preventDefault();
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    document.addEventListener('gesturestart', blockGesture, { passive: false });
+    document.addEventListener('gesturechange', blockGesture, { passive: false });
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      document.removeEventListener('gesturestart', blockGesture);
+      document.removeEventListener('gesturechange', blockGesture);
+    };
   }, []);
 
   useEffect(() => {
@@ -378,7 +387,7 @@ export const App: React.FC = () => {
 
   return (
     <main
-      className="relative h-screen w-screen overflow-hidden bg-slate-950 touch-none select-none"
+      className="relative h-[100dvh] w-screen overflow-hidden bg-slate-950 touch-none select-none"
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Khung chứa Canvas 3D Three.js */}

@@ -1672,7 +1672,10 @@ export class World {
 
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    this.cullRadius = quality === 'high' ? 175 : 105;
+    const isMobile =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+    this.cullRadius = quality === 'high' ? (isMobile ? 135 : 175) : isMobile ? 92 : 105;
     const enableShadows = quality === 'high';
 
     this.terrainMesh.receiveShadow = enableShadows;

@@ -44,7 +44,11 @@ interface MobileControlsProps {
   onUseSkill: () => void;
 }
 
-const JOYSTICK_MAX_RADIUS = 44;
+const JOYSTICK_MAX_RADIUS = 40;
+
+const stopTouchPropagation = (e: React.SyntheticEvent) => {
+  e.stopPropagation();
+};
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
   input,
@@ -97,10 +101,30 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const lookPointerIdRef = useRef<number | null>(null);
   const lookLastRef = useRef({ x: 0, y: 0 });
 
+  const harvestPointerIdRef = useRef<number | null>(null);
+
   const stopHarvestHold = useCallback(() => {
+    harvestPointerIdRef.current = null;
     setHarvestHeld(false);
     input?.setMobileHarvestHeld(false);
   }, [input]);
+
+  const releaseAllPointers = useCallback(() => {
+    if (joyPointerIdRef.current !== null) {
+      input?.releaseJoystickPointer(joyPointerIdRef.current);
+      joyPointerIdRef.current = null;
+    }
+    if (lookPointerIdRef.current !== null) {
+      input?.releaseLookPointer(lookPointerIdRef.current);
+      lookPointerIdRef.current = null;
+    }
+    setJoyActive(false);
+    setKnobOffset({ x: 0, y: 0 });
+    input?.setJoystick(0, 0);
+    input?.setMobileAscend(false);
+    input?.setMobileDescend(false);
+    stopHarvestHold();
+  }, [input, stopHarvestHold]);
 
   const isOverlayBlocked =
     isDead ||
@@ -115,15 +139,15 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   useEffect(() => {
     if (isOverlayBlocked) {
-      stopHarvestHold();
+      releaseAllPointers();
     }
-  }, [isOverlayBlocked, stopHarvestHold]);
+  }, [isOverlayBlocked, releaseAllPointers]);
 
   useEffect(() => {
     return () => {
-      input?.setMobileHarvestHeld(false);
+      releaseAllPointers();
     };
-  }, [input]);
+  }, [releaseAllPointers]);
 
   if (isOverlayBlocked) return null;
 
@@ -159,36 +183,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       interactableDino.acceptedFoods.includes(activeItem.itemId)
   );
 
-  const handleJoystickDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerIdRef.current !== null) return;
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    joyPointerIdRef.current = e.pointerId;
-
-    const rect = e.currentTarget.getBoundingClientRect();
-    joyOriginRef.current = {
-      x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2,
-    };
-    setJoyActive(true);
-    updateJoystickFromPoint(e.clientX, e.clientY);
-  };
-
-  const handleJoystickMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerIdRef.current !== e.pointerId) return;
-    e.stopPropagation();
-    updateJoystickFromPoint(e.clientX, e.clientY);
-  };
-
-  const handleJoystickEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerIdRef.current !== e.pointerId) return;
-    e.stopPropagation();
-    joyPointerIdRef.current = null;
-    setJoyActive(false);
-    setKnobOffset({ x: 0, y: 0 });
-    input?.setJoystick(0, 0);
-  };
-
+  // === JOYSTICK CẢM ỨNG ĐỘC LẬP THEO pointerId (NỬA TRÁI) ===
   const updateJoystickFromPoint = (clientX: number, clientY: number) => {
     const rawDx = clientX - joyOriginRef.current.x;
     const rawDy = clientY - joyOriginRef.current.y;
@@ -205,9 +200,63 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     input?.setJoystick(normX, normY);
   };
 
+  const handleJoystickDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (joyPointerIdRef.current !== null) return;
+    if (input && !input.claimJoystickPointer(e.pointerId)) return;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Một số trình duyệt cũ không hỗ trợ capture cho synthetic event
+    }
+    joyPointerIdRef.current = e.pointerId;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    joyOriginRef.current = {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
+    setJoyActive(true);
+    updateJoystickFromPoint(e.clientX, e.clientY);
+  };
+
+  const handleJoystickMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (joyPointerIdRef.current !== e.pointerId) return;
+    updateJoystickFromPoint(e.clientX, e.clientY);
+  };
+
+  const handleJoystickEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (joyPointerIdRef.current !== e.pointerId) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Bỏ qua nếu đã tự nhả capture
+    }
+    joyPointerIdRef.current = null;
+    input?.releaseJoystickPointer(e.pointerId);
+    setJoyActive(false);
+    setKnobOffset({ x: 0, y: 0 });
+    input?.setJoystick(0, 0);
+  };
+
+  // === VÙNG VUỐT XOAY CAMERA ĐỘC LẬP THEO pointerId (NỬA PHẢI) ===
   const handleLookDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (lookPointerIdRef.current !== null) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    if (joyPointerIdRef.current === e.pointerId || harvestPointerIdRef.current === e.pointerId) {
+      return;
+    }
+    if (input && !input.claimLookPointer(e.pointerId)) return;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Bỏ qua nếu capture không khả dụng
+    }
     lookPointerIdRef.current = e.pointerId;
     lookLastRef.current = { x: e.clientX, y: e.clientY };
   };
@@ -217,405 +266,304 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     const dx = e.clientX - lookLastRef.current.x;
     const dy = e.clientY - lookLastRef.current.y;
     lookLastRef.current = { x: e.clientX, y: e.clientY };
-    input?.addTouchLook(dx * 1.85, dy * 1.65);
+    input?.addTouchLook(dx * 1.65, dy * 1.45, e.pointerId);
   };
 
   const handleLookEnd = (e: React.PointerEvent<HTMLDivElement>) => {
     if (lookPointerIdRef.current !== e.pointerId) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Bỏ qua nếu capture đã được nhả
+    }
     lookPointerIdRef.current = null;
+    input?.releaseLookPointer(e.pointerId);
   };
+
+  // === XÁC ĐỊNH TRẠNG THÁI NÚT TƯƠNG TÁC [E] THÔNG MINH (CHỈ SÁNG NỔI BẬT KHI GẦN MỤC TIÊU HỢP LỆ) ===
+  let interactActive = false;
+  let interactLabel = 'Tương tác';
+  let interactClass =
+    'border-white/15 bg-slate-950/45 text-slate-400 opacity-45';
+  let interactIcon: React.ReactNode = <Hand className="w-4 h-4" />;
+  let interactAction: (() => void) | null = null;
+
+  if (riddenDino) {
+    interactActive = true;
+    interactLabel = 'Xuống thú';
+    interactClass =
+      'border-amber-300 bg-amber-500/55 text-white shadow-amber-900/60';
+    interactIcon = <LogOut className="w-4 h-4" />;
+    interactAction = onDismount;
+  } else if (interactableDino) {
+    interactActive = true;
+    if (holdingSoothingBalm && isWildTameable) {
+      interactLabel = 'Thuốc x10';
+      interactClass =
+        'border-amber-200 bg-gradient-to-br from-amber-500 to-yellow-400 text-slate-950 shadow-amber-900/70 ring-2 ring-amber-200/75';
+      interactIcon = <FlaskConical className="w-4 h-4" />;
+      interactAction = onUseSoothingBalm;
+    } else if (holdingPassiveFood) {
+      interactLabel = 'Cho ăn';
+      interactClass =
+        'border-emerald-300 bg-emerald-500/70 text-white shadow-emerald-900/70 ring-2 ring-emerald-300/65';
+      interactIcon = <Hand className="w-4 h-4" />;
+      interactAction = onFeedPassiveInteractable;
+    } else if (holdingCryopod && interactableDino.tamed) {
+      interactLabel = 'Thu Cryo';
+      interactClass =
+        'border-cyan-300 bg-cyan-500/65 text-white shadow-cyan-900/70 ring-2 ring-cyan-300/65';
+      interactIcon = <Snowflake className="w-4 h-4" />;
+      interactAction = onCaptureCryopod;
+    } else if (interactableDino.tamed) {
+      interactLabel = 'Thú [E]';
+      interactClass =
+        'border-emerald-300 bg-emerald-500/65 text-white shadow-emerald-900/70 ring-2 ring-emerald-300/60';
+      interactIcon = <Hand className="w-4 h-4" />;
+      interactAction = onOpenDinoModal;
+    } else if (interactableDino.isUnclaimed) {
+      interactLabel = 'Nhận nuôi';
+      interactClass =
+        'border-amber-300 bg-amber-500/70 text-slate-950 shadow-amber-900/70 ring-2 ring-amber-300/65';
+      interactIcon = <Hand className="w-4 h-4" />;
+      interactAction = onOpenDinoModal;
+    } else if (interactableDino.tameType === 'passive') {
+      interactLabel = 'Cho ăn';
+      interactClass =
+        'border-amber-300 bg-amber-500/70 text-slate-950 shadow-amber-900/70 ring-2 ring-amber-300/65';
+      interactIcon = <Hand className="w-4 h-4" />;
+      interactAction = onOpenDinoModal;
+    } else {
+      interactLabel = 'Thuần hóa';
+      interactClass =
+        'border-fuchsia-300 bg-fuchsia-500/65 text-white shadow-fuchsia-900/70 ring-2 ring-fuchsia-300/65';
+      interactIcon = <Hand className="w-4 h-4" />;
+      interactAction = onOpenDinoModal;
+    }
+  } else if (interactablePoop) {
+    interactActive = true;
+    interactLabel = 'Nhặt';
+    interactClass =
+      'border-amber-400 bg-amber-600/65 text-white shadow-amber-950/70 ring-2 ring-amber-300/60';
+    interactIcon = <Hand className="w-4 h-4" />;
+    interactAction = onCollectPoop;
+  } else if (interactableBuilding?.isDoor) {
+    interactActive = true;
+    interactLabel = interactableBuilding.isOpen ? 'Đóng cửa' : 'Mở cửa';
+    interactClass =
+      'border-emerald-300 bg-emerald-500/60 text-white shadow-emerald-900/70 ring-2 ring-emerald-300/60';
+    interactIcon = <DoorOpen className="w-4 h-4" />;
+    interactAction = onInteractBuilding;
+  } else if (interactableBuilding?.hasStationUI) {
+    interactActive = true;
+    interactLabel = 'Mở trạm';
+    interactClass =
+      'border-orange-300 bg-orange-500/65 text-white shadow-orange-900/70 ring-2 ring-orange-300/60';
+    interactIcon = <Box className="w-4 h-4" />;
+    interactAction = onInteractBuilding;
+  } else if (interactableBuilding && !interactableBuilding.hasStationUI) {
+    interactActive = true;
+    interactLabel = 'Phá dỡ';
+    interactClass =
+      'border-amber-300 bg-amber-500/55 text-amber-50 shadow-amber-900/60';
+    interactIcon = <Wrench className="w-4 h-4" />;
+    interactAction = onDismantleBuilding;
+  } else if (interactableTrap?.canCook) {
+    interactActive = true;
+    interactLabel = 'Nướng';
+    interactClass =
+      'border-orange-300 bg-orange-500/65 text-white shadow-orange-900/70 ring-2 ring-orange-300/60';
+    interactIcon = <Flame className="w-4 h-4" />;
+    interactAction = onCookCampfire;
+  } else if (interactableTrap) {
+    interactActive = true;
+    interactLabel = 'Thu hồi';
+    interactClass =
+      'border-amber-300 bg-amber-500/55 text-amber-50 shadow-amber-900/60';
+    interactIcon = <Wrench className="w-4 h-4" />;
+    interactAction = onDismantleTrap;
+  } else if (isNearWater) {
+    interactActive = true;
+    interactLabel = 'Uống';
+    interactClass =
+      'border-sky-300 bg-sky-500/60 text-white shadow-sky-900/70 ring-2 ring-sky-300/60';
+    interactIcon = <Droplets className="w-4 h-4" />;
+    interactAction = () => input?.triggerDrink();
+  }
 
   return (
     <>
-      {/* Vùng vuốt xoay camera nửa phải (z-10: nằm dưới HUD z-20, Hotbar z-20 và cụm nút cảm ứng z-30) */}
+      {/* Vùng vuốt xoay camera cảm ứng nửa phải (z-10, tách hoàn toàn pointerId với Joystick & các nút z-30) */}
       <div
         onPointerDown={handleLookDown}
         onPointerMove={handleLookMove}
         onPointerUp={handleLookEnd}
         onPointerCancel={handleLookEnd}
-        className="pointer-events-auto fixed top-14 right-0 bottom-0 left-1/2 z-10 select-none touch-none"
+        onContextMenu={(e) => e.preventDefault()}
+        className="pointer-events-auto fixed top-0 right-0 bottom-0 left-1/2 z-10 select-none touch-none"
         aria-label="Vùng xoay camera cảm ứng"
       />
 
       <div className="pointer-events-none fixed inset-0 z-30 select-none touch-none">
-        {/* Joystick ảo nửa trái */}
-        <div className="pointer-events-auto fixed bottom-5 left-4 sm:bottom-7 sm:left-7 z-20 touch-none">
+        {/* === JOYSTICK DI CHUYỂN GÓC DƯỚI TRÁI (CÓ SAFE AREA CHO TAI THỎ / THANH VUỐT ĐÁY) === */}
         <div
-          onPointerDown={handleJoystickDown}
-          onPointerMove={handleJoystickMove}
-          onPointerUp={handleJoystickEnd}
-          onPointerCancel={handleJoystickEnd}
-          className={`relative flex h-32 w-32 items-center justify-center rounded-full border-2 backdrop-blur-md transition-colors touch-none ${
-            joyActive
-              ? 'border-emerald-400/70 bg-slate-900/55'
-              : 'border-white/25 bg-slate-950/40'
-          }`}
+          style={{
+            left: 'calc(14px + env(safe-area-inset-left, 0px))',
+            bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
+          }}
+          onTouchStart={stopTouchPropagation}
+          onTouchMove={stopTouchPropagation}
+          onContextMenu={(e) => e.preventDefault()}
+          className="pointer-events-auto fixed z-30 touch-none"
         >
-          <div className="h-16 w-16 rounded-full border border-white/10" />
           <div
-            style={{ transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)` }}
-            className={`absolute h-14 w-14 rounded-full border-2 shadow-lg transition-colors ${
+            onPointerDown={handleJoystickDown}
+            onPointerMove={handleJoystickMove}
+            onPointerUp={handleJoystickEnd}
+            onPointerCancel={handleJoystickEnd}
+            className={`relative flex h-[124px] w-[124px] items-center justify-center rounded-full border-2 backdrop-blur-md transition-colors touch-none ${
               joyActive
-                ? 'border-emerald-300 bg-emerald-400/80'
-                : 'border-white/40 bg-white/30'
+                ? 'border-emerald-400/80 bg-slate-900/55 shadow-[0_0_20px_rgba(52,211,153,0.28)]'
+                : 'border-white/25 bg-slate-950/40'
             }`}
-          />
+          >
+            <div className="h-[60px] w-[60px] rounded-full border border-white/10" />
+            <div
+              style={{ transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)` }}
+              className={`absolute h-[52px] w-[52px] rounded-full border-2 shadow-lg transition-colors ${
+                joyActive
+                  ? 'border-emerald-300 bg-emerald-400/85'
+                  : 'border-white/40 bg-white/30'
+              }`}
+            />
+          </div>
         </div>
-      </div>
 
-      {/* Cụm nút hành động góc dưới phải (>= 48x48px, z-20 nổi trên vùng vuốt & Hotbar) */}
-      <div className="pointer-events-auto fixed bottom-5 right-4 sm:bottom-7 sm:right-7 z-20 flex flex-col items-end gap-2 touch-none">
-        {/* Hàng phụ phía trên */}
-        <div className="flex items-center gap-2">
-          {riddenDino?.skillName && (
-            <button
-              type="button"
-              disabled={riddenDino.skillCooldown > 0}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                if (riddenDino.skillCooldown <= 0) onUseSkill();
-              }}
-              aria-label="Kỹ năng đặc biệt"
-              className={`flex min-w-[54px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md active:scale-90 transition ${
-                riddenDino.skillCooldown > 0
-                  ? 'border-white/20 bg-slate-900/70 text-slate-400'
-                  : 'border-fuchsia-400 bg-gradient-to-br from-fuchsia-600/60 to-amber-500/50 text-white'
-              }`}
-            >
-              <Flame className="w-4 h-4 text-amber-200" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">
-                {riddenDino.skillCooldown > 0
-                  ? `${Math.ceil(riddenDino.skillCooldown)}s`
-                  : 'Kỹ năng'}
-              </span>
-            </button>
-          )}
-
-          {riddenDino?.canCarry && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onToggleCarry();
-              }}
-              aria-label="Cắp thú"
-              className={`flex min-w-[52px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md active:scale-90 transition ${
-                riddenDino.carriedDinoName
-                  ? 'border-fuchsia-400 bg-fuchsia-500/40 text-fuchsia-100'
-                  : 'border-sky-400/75 bg-sky-500/35 text-sky-100'
-              }`}
-            >
-              <Bird className="w-4 h-4" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">
-                {riddenDino.carriedDinoName ? 'Thả thú' : 'Cắp thú'}
-              </span>
-            </button>
-          )}
-
-          {riddenDino && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onDismount();
-              }}
-              aria-label="Xuống thú"
-              className="flex min-w-[52px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border border-amber-400/75 bg-amber-500/35 text-amber-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-            >
-              <LogOut className="w-4 h-4" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">Xuống thú</span>
-            </button>
-          )}
-
-          {!riddenDino && holdingBuilding && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onRotateBuilding();
-              }}
-              aria-label="Xoay công trình 90 độ"
-              className="flex min-w-[54px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border border-emerald-400/80 bg-emerald-500/35 text-emerald-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-            >
-              <RotateCw className="w-4 h-4" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">Xoay 90°</span>
-            </button>
-          )}
-
-          {!riddenDino && holdingSpyglass && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                toggleSpyglassZoom();
-              }}
-              aria-label="Nhắm Ống nhòm"
-              className={`flex min-w-[52px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md active:scale-90 transition ${
-                isSpyglassZoomed
-                  ? 'border-amber-300 bg-amber-500/45 text-amber-100'
-                  : 'border-amber-400/70 bg-slate-950/70 text-amber-200'
-              }`}
-            >
-              <Binoculars className="w-4 h-4" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">Nhắm</span>
-            </button>
-          )}
-
-          {!riddenDino && interactableDino && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                if (holdingSoothingBalm && isWildTameable) {
-                  onUseSoothingBalm();
-                } else if (holdingPassiveFood) {
-                  onFeedPassiveInteractable();
-                } else if (holdingCryopod && interactableDino.tamed) {
-                  onCaptureCryopod();
-                } else {
-                  onOpenDinoModal();
+        {/* === CỤM NÚT VÒNG CUNG NGÓN CÁI BÊN PHẢI (THUMB ARC, KHOẢNG CÁCH >=12px, CÓ SAFE AREA) === */}
+        <div
+          style={{
+            right: 'calc(12px + env(safe-area-inset-right, 0px))',
+            bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+          }}
+          onPointerDown={stopTouchPropagation}
+          onTouchStart={stopTouchPropagation}
+          onTouchMove={stopTouchPropagation}
+          onContextMenu={(e) => e.preventDefault()}
+          className="pointer-events-none fixed z-30 h-[204px] w-[206px] touch-none"
+        >
+          {/* 1. NÚT CHÍNH (64x64px) — Góc dưới phải: Thu thập / ⚔️ Tấn công (Hỗ trợ nhấn giữ liên tục) */}
+          <button
+            type="button"
+            style={{ right: 4, bottom: 4 }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onTouchStart={stopTouchPropagation}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              harvestPointerIdRef.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Bỏ qua nếu không hỗ trợ capture
+              }
+              input?.triggerAttack();
+              if (!holdingPlaceable && !holdingSpyglass && !holdingCryopodFilled && !holdingBola) {
+                setHarvestHeld(true);
+                input?.setMobileHarvestHeld(true);
+              }
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              if (harvestPointerIdRef.current === e.pointerId) {
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Bỏ qua
                 }
-              }}
-              aria-label="Tương tác sinh vật"
-              className={`flex min-w-[58px] min-h-[52px] h-[52px] px-3 flex-col items-center justify-center rounded-2xl border-2 shadow-xl backdrop-blur-md active:scale-90 transition ${
-                holdingSoothingBalm && isWildTameable
-                  ? 'border-amber-200 bg-gradient-to-br from-amber-500 to-yellow-400 text-slate-950 shadow-amber-900/60'
-                  : holdingPassiveFood
-                  ? 'border-emerald-300 bg-emerald-500/65 text-white shadow-emerald-900/60'
-                  : holdingCryopod && interactableDino.tamed
-                  ? 'border-cyan-300 bg-cyan-500/55 text-white shadow-cyan-900/60'
-                  : interactableDino.tamed
-                  ? 'border-emerald-300 bg-emerald-500/55 text-white shadow-emerald-900/60'
-                  : interactableDino.isUnclaimed || interactableDino.tameType === 'passive'
-                  ? 'border-amber-300 bg-amber-500/55 text-slate-950 shadow-amber-900/60'
-                  : 'border-fuchsia-300 bg-fuchsia-500/55 text-white shadow-fuchsia-900/60'
-              }`}
-            >
-              {holdingSoothingBalm && isWildTameable ? (
-                <FlaskConical className="w-5 h-5" />
-              ) : holdingCryopod && interactableDino.tamed ? (
-                <Snowflake className="w-5 h-5" />
-              ) : (
-                <Hand className="w-5 h-5" />
-              )}
-              <span className="text-[10px] font-extrabold leading-none mt-0.5">
-                {holdingSoothingBalm && isWildTameable
-                  ? 'Thuốc x10'
-                  : holdingPassiveFood
-                  ? 'Cho ăn'
-                  : holdingCryopod && interactableDino.tamed
-                  ? 'Thu Cryo'
-                  : interactableDino.isUnclaimed
-                  ? 'Nhận nuôi'
-                  : 'Tương tác'}
-              </span>
-            </button>
-          )}
-
-          {!riddenDino && !interactableDino && interactablePoop && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onCollectPoop();
-              }}
-              aria-label="Nhặt Phân khủng long"
-              className="flex min-w-[52px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border border-amber-500/80 bg-amber-600/40 text-amber-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-            >
-              <Hand className="w-4 h-4" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">Nhặt</span>
-            </button>
-          )}
-
-          {!riddenDino && !interactableDino && !interactablePoop && interactableBuilding?.isDoor && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onInteractBuilding();
-              }}
-              aria-label="Mở hoặc đóng cửa"
-              className="flex min-w-[56px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border border-emerald-400/85 bg-emerald-500/40 text-emerald-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-            >
-              <DoorOpen className="w-4 h-4" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">
-                {interactableBuilding.isOpen ? 'Đóng' : 'Mở/Đóng'}
-              </span>
-            </button>
-          )}
-
-          {!riddenDino &&
-            !interactableDino &&
-            !interactablePoop &&
-            interactableBuilding?.hasStationUI && (
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onInteractBuilding();
-                }}
-                aria-label="Tương tác công trình"
-                className="flex min-w-[56px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border border-orange-400/85 bg-orange-500/40 text-orange-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-              >
-                <Box className="w-4 h-4" />
-                <span className="text-[9px] font-bold leading-none mt-0.5">Tương tác</span>
-              </button>
-            )}
-
-          {!riddenDino &&
-            !interactableDino &&
-            !interactablePoop &&
-            interactableBuilding &&
-            !interactableBuilding.hasStationUI && (
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onDismantleBuilding();
-                }}
-                aria-label="Phá dỡ công trình"
-                className="flex min-w-[52px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border border-amber-400/80 bg-amber-500/35 text-amber-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-              >
-                <Wrench className="w-4 h-4" />
-                <span className="text-[9px] font-bold leading-none mt-0.5">Phá dỡ</span>
-              </button>
-            )}
-
-          {!riddenDino &&
-            !interactableDino &&
-            !interactablePoop &&
-            !interactableBuilding &&
-            interactableTrap?.canCook && (
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onCookCampfire();
-                }}
-                aria-label="Nướng thịt trên Lửa trại"
-                className="flex min-w-[52px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border border-orange-400/80 bg-orange-500/40 text-orange-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-              >
-                <Flame className="w-4 h-4" />
-                <span className="text-[9px] font-bold leading-none mt-0.5">Nướng</span>
-              </button>
-            )}
-
-          {!riddenDino &&
-            !interactableDino &&
-            !interactablePoop &&
-            !interactableBuilding &&
-            interactableTrap && (
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onDismantleTrap();
-                }}
-                aria-label="Thu hồi bẫy"
-                className="flex min-w-[52px] min-h-[48px] h-12 px-2.5 flex-col items-center justify-center rounded-2xl border border-amber-400/80 bg-amber-500/35 text-amber-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-              >
-                <Wrench className="w-4 h-4" />
-                <span className="text-[9px] font-bold leading-none mt-0.5">Thu hồi</span>
-              </button>
-            )}
-
-          {!riddenDino &&
-            !interactableDino &&
-            !interactablePoop &&
-            !interactableBuilding &&
-            !interactableTrap &&
-            isNearWater && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                input?.triggerDrink();
-              }}
-              aria-label="Uống nước"
-              className="flex min-w-[48px] min-h-[48px] h-12 w-12 flex-col items-center justify-center rounded-2xl border border-sky-400/70 bg-sky-500/35 text-sky-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-            >
-              <Droplets className="w-5 h-5" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">Uống</span>
-            </button>
-          )}
-
-          {/* Nút Huýt sáo ra lệnh nhanh 3 chế độ AI cho thú đã thuần quanh đây */}
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              input?.triggerWhistle();
+                stopHarvestHold();
+              }
             }}
-            aria-label="Huýt sáo ra lệnh thú"
-            className="flex min-w-[48px] min-h-[48px] h-12 px-2 flex-col items-center justify-center rounded-2xl border border-cyan-400/60 bg-cyan-500/25 text-cyan-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-          >
-            <Megaphone className="w-4 h-4 text-cyan-200" />
-            <span className="text-[9px] font-bold leading-none mt-0.5">Huýt sáo</span>
-          </button>
-
-          {!riddenDino && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                toggleCameraMode();
-              }}
-              aria-label="Đổi góc nhìn"
-              className="flex min-w-[48px] min-h-[48px] h-12 w-12 flex-col items-center justify-center rounded-2xl border border-white/25 bg-slate-950/60 text-slate-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-            >
-              <Eye className="w-4 h-4 text-emerald-300" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">
-                {cameraMode === 'first' ? '1P' : '3P'}
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onPointerDown={(e) => {
+            onPointerCancel={(e) => {
               e.stopPropagation();
-              input?.toggleMobileSprint();
+              if (harvestPointerIdRef.current === e.pointerId) {
+                stopHarvestHold();
+              }
             }}
-            aria-label="Chạy nhanh"
-            className={`flex min-w-[48px] min-h-[48px] h-12 w-12 flex-col items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md active:scale-90 transition ${
-              isSprinting
-                ? 'border-amber-300 bg-amber-500/40 text-amber-100'
-                : 'border-white/25 bg-slate-950/60 text-slate-200'
+            aria-label={
+              riddenDino
+                ? 'Tấn công thú cưỡi'
+                : holdingCryopodFilled
+                ? 'Thả thú từ Cryopod'
+                : holdingSpyglass
+                ? 'Phóng đại Ống nhòm'
+                : holdingPlaceable
+                ? 'Đặt công trình hoặc bẫy'
+                : holdingBola
+                ? 'Ném Bola'
+                : 'Thu thập hoặc Đánh'
+            }
+            className={`pointer-events-auto absolute flex h-[64px] w-[64px] flex-col items-center justify-center rounded-full border-2 shadow-xl backdrop-blur-md select-none touch-none transition ${
+              harvestHeld
+                ? riddenDino
+                  ? 'scale-95 ring-4 ring-rose-300/85 brightness-110'
+                  : 'scale-95 ring-4 ring-emerald-300/80 brightness-110'
+                : 'active:scale-90'
+            } ${
+              riddenDino
+                ? 'border-rose-300 bg-gradient-to-br from-rose-500/85 to-orange-500/85 text-white shadow-rose-950/70'
+                : holdingCryopodFilled
+                ? 'border-cyan-300 bg-cyan-500/75 text-slate-950 shadow-cyan-900/60'
+                : hasTarget || holdingPlaceable
+                ? 'border-emerald-300 bg-emerald-500/75 text-slate-950 shadow-emerald-900/60'
+                : holdingBola || holdingSpyglass
+                ? 'border-yellow-300 bg-yellow-500/65 text-slate-950'
+                : 'border-amber-300/70 bg-amber-500/40 text-amber-100'
             }`}
           >
-            <Footprints className="w-4 h-4" />
-            <span className="text-[9px] font-bold leading-none mt-0.5">Chạy</span>
+            {riddenDino ? (
+              <Swords className="w-6 h-6" />
+            ) : holdingCryopodFilled ? (
+              <Snowflake className="w-6 h-6" />
+            ) : holdingSpyglass ? (
+              <Binoculars className="w-6 h-6" />
+            ) : holdingBuilding ? (
+              <Hammer className="w-6 h-6" />
+            ) : holdingTrap ? (
+              <Columns3 className="w-6 h-6" />
+            ) : holdingBola ? (
+              <Orbit className="w-6 h-6" />
+            ) : (
+              <Pickaxe className="w-6 h-6" />
+            )}
+            <span className="text-[9px] font-extrabold leading-none mt-0.5">
+              {riddenDino
+                ? 'Tấn công'
+                : holdingCryopodFilled
+                ? 'Thả thú'
+                : holdingSpyglass
+                ? 'Nhắm 3x'
+                : holdingBuilding
+                ? 'Xây'
+                : holdingTrap
+                ? 'Đặt'
+                : holdingBola
+                ? 'Ném'
+                : 'Thu thập'}
+            </span>
           </button>
-        </div>
 
-        {/* Hàng chính phía dưới: Bay lên / Hạ cánh (hoặc Nhảy) & Thu thập / Đánh */}
-        <div className="flex items-end gap-2.5">
-          {showVerticalControls && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                input?.setMobileDescend(true);
-              }}
-              onPointerUp={(e) => {
-                e.stopPropagation();
-                input?.setMobileDescend(false);
-              }}
-              onPointerLeave={() => input?.setMobileDescend(false)}
-              onPointerCancel={() => input?.setMobileDescend(false)}
-              aria-label={isFlyer ? 'Hạ cánh' : 'Lặn xuống'}
-              className="flex min-w-[54px] min-h-[54px] h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-amber-300/60 bg-slate-950/75 text-amber-200 shadow-xl backdrop-blur-md active:scale-90 transition"
-            >
-              <ArrowDown className="w-5 h-5" />
-              <span className="text-[9px] font-bold leading-none">
-                {isFlyer ? 'Hạ cánh' : 'Lặn'}
-              </span>
-            </button>
-          )}
-
+          {/* 2. VÒNG CUNG TRONG — Trái nút chính (50x50px, cách 16px): Nhảy / Bay lên / Nổi lên */}
           <button
             type="button"
+            style={{ right: 84, bottom: 4 }}
+            onTouchStart={stopTouchPropagation}
             onPointerDown={(e) => {
               e.stopPropagation();
               if (showVerticalControls) {
@@ -635,7 +583,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               if (showVerticalControls) input?.setMobileAscend(false);
             }}
             aria-label={isFlyer ? 'Bay lên' : isAquatic ? 'Nổi lên' : 'Nhảy'}
-            className="flex min-w-[54px] min-h-[54px] h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-sky-300/60 bg-slate-950/70 text-white shadow-xl backdrop-blur-md active:scale-90 transition"
+            className="pointer-events-auto absolute flex h-[50px] w-[50px] flex-col items-center justify-center rounded-full border-2 border-sky-300/70 bg-slate-950/72 text-white shadow-xl backdrop-blur-md active:scale-90 transition"
           >
             <ArrowUp className="w-5 h-5" />
             <span className="text-[9px] font-bold leading-none">
@@ -643,86 +591,194 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </span>
           </button>
 
+          {/* 3. VÒNG CUNG TRONG — Chéo trên trái (48x48px, cách 22px & 16px): Tương tác [E] (Chỉ sáng nổi bật khi gần mục tiêu hợp lệ) */}
           <button
             type="button"
-            onContextMenu={(e) => e.preventDefault()}
+            style={{ right: 66, bottom: 68 }}
+            disabled={!interactActive}
+            onTouchStart={stopTouchPropagation}
             onPointerDown={(e) => {
               e.stopPropagation();
               e.preventDefault();
-              input?.triggerAttack();
-              if (!holdingPlaceable && !holdingSpyglass && !holdingCryopodFilled && !holdingBola) {
-                setHarvestHeld(true);
-                input?.setMobileHarvestHeld(true);
+              if (interactActive && interactAction) {
+                interactAction();
               }
             }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              stopHarvestHold();
-            }}
-            onPointerLeave={stopHarvestHold}
-            onPointerCancel={stopHarvestHold}
-            aria-label={
-              riddenDino
-                ? 'Tấn công thú cưỡi'
-                : holdingCryopodFilled
-                ? 'Thả thú từ Cryopod'
-                : holdingSpyglass
-                ? 'Phóng đại Ống nhòm'
-                : holdingPlaceable
-                ? 'Đặt công trình hoặc bẫy'
-                : holdingBola
-                ? 'Ném Bola'
-                : 'Thu thập hoặc Đánh'
-            }
-            className={`flex min-w-[68px] min-h-[68px] h-[68px] w-[68px] flex-col items-center justify-center rounded-full border-2 shadow-xl backdrop-blur-md select-none touch-none transition ${
-              harvestHeld
-                ? riddenDino
-                  ? 'scale-95 ring-4 ring-rose-300/85 brightness-110'
-                  : 'scale-95 ring-4 ring-emerald-300/80 brightness-110'
-                : 'active:scale-90'
-            } ${
-              riddenDino
-                ? 'border-rose-300 bg-gradient-to-br from-rose-500/85 to-orange-500/85 text-white shadow-rose-950/70'
-                : holdingCryopodFilled
-                ? 'border-cyan-300 bg-cyan-500/75 text-slate-950 shadow-cyan-900/60'
-                : hasTarget || holdingPlaceable
-                ? 'border-emerald-300 bg-emerald-500/75 text-slate-950 shadow-emerald-900/60'
-                : holdingBola || holdingSpyglass
-                ? 'border-yellow-300 bg-yellow-500/65 text-slate-950'
-                : 'border-amber-300/60 bg-amber-500/35 text-amber-100'
-            }`}
+            aria-label={interactLabel}
+            className={`pointer-events-auto absolute flex h-[48px] w-[48px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md transition ${
+              interactActive ? 'active:scale-90' : 'cursor-default'
+            } ${interactClass}`}
           >
-            {riddenDino ? (
-              <Swords className="w-6 h-6" />
-            ) : holdingCryopodFilled ? (
-              <Snowflake className="w-6 h-6" />
-            ) : holdingSpyglass ? (
-              <Binoculars className="w-6 h-6" />
-            ) : holdingBuilding ? (
-              <Hammer className="w-6 h-6" />
-            ) : holdingTrap ? (
-              <Columns3 className="w-6 h-6" />
-            ) : holdingBola ? (
-              <Orbit className="w-6 h-6" />
-            ) : (
-              <Pickaxe className="w-6 h-6" />
-            )}
-            <span className="text-[10px] font-extrabold leading-none mt-0.5">
-              {riddenDino
-                ? 'Tấn công'
-                : holdingCryopodFilled
-                ? 'Thả thú'
-                : holdingSpyglass
-                ? 'Nhắm'
-                : holdingPlaceable
-                ? 'Đặt'
-                : holdingBola
-                ? 'Ném'
-                : 'Thu thập'}
+            {interactIcon}
+            <span className="text-[8.5px] font-extrabold leading-none mt-0.5 max-w-[44px] truncate">
+              {interactLabel}
             </span>
           </button>
+
+          {/* 4. VÒNG CUNG TRONG — Ngay trên nút chính (46x46px, cách 16px): Chạy nhanh */}
+          <button
+            type="button"
+            style={{ right: 6, bottom: 84 }}
+            onTouchStart={stopTouchPropagation}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              input?.toggleMobileSprint();
+            }}
+            aria-label="Chạy nhanh"
+            className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+              isSprinting
+                ? 'border-amber-300 bg-amber-500/45 text-amber-100 ring-2 ring-amber-300/50'
+                : 'border-white/25 bg-slate-950/65 text-slate-200'
+            }`}
+          >
+            <Footprints className="w-4 h-4" />
+            <span className="text-[9px] font-bold leading-none mt-0.5">Chạy</span>
+          </button>
+
+          {/* 5. VÒNG CUNG NGOÀI — Trên cùng bên phải (46x46px, cách Chạy 12px): Kỹ năng [F] (khi cưỡi) hoặc Góc nhìn 3P/1P (khi đi bộ) */}
+          {riddenDino?.skillName ? (
+            <button
+              type="button"
+              style={{ right: 6, bottom: 142 }}
+              disabled={riddenDino.skillCooldown > 0}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (riddenDino.skillCooldown <= 0) onUseSkill();
+              }}
+              aria-label="Kỹ năng đặc biệt"
+              className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+                riddenDino.skillCooldown > 0
+                  ? 'border-white/20 bg-slate-900/75 text-slate-400'
+                  : 'border-fuchsia-300 bg-gradient-to-br from-fuchsia-600/70 to-amber-500/60 text-white shadow-fuchsia-950/60'
+              }`}
+            >
+              <Flame className="w-4 h-4 text-amber-200" />
+              <span className="text-[8.5px] font-extrabold leading-none mt-0.5">
+                {riddenDino.skillCooldown > 0
+                  ? `${Math.ceil(riddenDino.skillCooldown)}s`
+                  : 'Kỹ năng'}
+              </span>
+            </button>
+          ) : !riddenDino ? (
+            <button
+              type="button"
+              style={{ right: 6, bottom: 142 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                toggleCameraMode();
+              }}
+              aria-label="Đổi góc nhìn"
+              className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-white/25 bg-slate-950/65 text-slate-100 shadow-lg backdrop-blur-md active:scale-90 transition"
+            >
+              <Eye className="w-4 h-4 text-emerald-300" />
+              <span className="text-[9px] font-bold leading-none mt-0.5">
+                {cameraMode === 'first' ? '1P' : '3P'}
+              </span>
+            </button>
+          ) : null}
+
+          {/* 6. VÒNG CUNG NGOÀI — Trên Tương tác (46x46px, cách 12px): Huýt sáo ra lệnh đàn thú */}
+          <button
+            type="button"
+            style={{ right: 66, bottom: 128 }}
+            onTouchStart={stopTouchPropagation}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              input?.triggerWhistle();
+            }}
+            aria-label="Huýt sáo ra lệnh thú"
+            className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-cyan-400/65 bg-cyan-500/30 text-cyan-100 shadow-lg backdrop-blur-md active:scale-90 transition"
+          >
+            <Megaphone className="w-4 h-4 text-cyan-200" />
+            <span className="text-[8.5px] font-bold leading-none mt-0.5">Huýt sáo</span>
+          </button>
+
+          {/* 7. VÒNG CUNG NGOÀI — Trái Tương tác (46x46px, cách 12px): Cắp thú / Xoay 90° / Nhắm 3x */}
+          {riddenDino?.canCarry ? (
+            <button
+              type="button"
+              style={{ right: 126, bottom: 68 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleCarry();
+              }}
+              aria-label="Cắp thú"
+              className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+                riddenDino.carriedDinoName
+                  ? 'border-fuchsia-300 bg-fuchsia-500/50 text-fuchsia-100'
+                  : 'border-sky-300/80 bg-sky-500/40 text-sky-100'
+              }`}
+            >
+              <Bird className="w-4 h-4" />
+              <span className="text-[8.5px] font-bold leading-none mt-0.5">
+                {riddenDino.carriedDinoName ? 'Thả thú' : 'Cắp thú'}
+              </span>
+            </button>
+          ) : !riddenDino && holdingBuilding ? (
+            <button
+              type="button"
+              style={{ right: 126, bottom: 68 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onRotateBuilding();
+              }}
+              aria-label="Xoay công trình 90 độ"
+              className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-emerald-400/80 bg-emerald-500/40 text-emerald-100 shadow-lg backdrop-blur-md active:scale-90 transition"
+            >
+              <RotateCw className="w-4 h-4" />
+              <span className="text-[8.5px] font-bold leading-none mt-0.5">Xoay 90°</span>
+            </button>
+          ) : !riddenDino && holdingSpyglass ? (
+            <button
+              type="button"
+              style={{ right: 126, bottom: 68 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                toggleSpyglassZoom();
+              }}
+              aria-label="Nhắm Ống nhòm"
+              className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+                isSpyglassZoomed
+                  ? 'border-amber-300 bg-amber-500/50 text-amber-100'
+                  : 'border-amber-400/75 bg-slate-950/75 text-amber-200'
+              }`}
+            >
+              <Binoculars className="w-4 h-4" />
+              <span className="text-[8.5px] font-bold leading-none mt-0.5">Nhắm</span>
+            </button>
+          ) : null}
+
+          {/* 8. VÒNG CUNG NGOÀI — Trái nút Nhảy (46x46px, cách 12px): Hạ cánh / Lặn xuống (chỉ hiện khi cưỡi thú bay/bơi) */}
+          {showVerticalControls && (
+            <button
+              type="button"
+              style={{ right: 146, bottom: 6 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                input?.setMobileDescend(true);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                input?.setMobileDescend(false);
+              }}
+              onPointerLeave={() => input?.setMobileDescend(false)}
+              onPointerCancel={() => input?.setMobileDescend(false)}
+              aria-label={isFlyer ? 'Hạ cánh' : 'Lặn xuống'}
+              className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-amber-300/70 bg-slate-950/75 text-amber-200 shadow-xl backdrop-blur-md active:scale-90 transition"
+            >
+              <ArrowDown className="w-5 h-5" />
+              <span className="text-[8.5px] font-bold leading-none">
+                {isFlyer ? 'Hạ cánh' : 'Lặn'}
+              </span>
+            </button>
+          )}
         </div>
-      </div>
       </div>
     </>
   );

@@ -6,17 +6,35 @@
   html,
   body,
   #root {
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
     touch-action: none;
-    overscroll-behavior: none;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+    overflow: hidden;
+    height: 100dvh;
+    width: 100vw;
+    margin: 0;
+    padding: 0;
+    position: fixed;
+    inset: 0;
     font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  /* Giữ khả năng nhập liệu mượt trên điện thoại cho ô Chat / Tên nhân vật / Mã phòng Co-op */
+  input,
+  textarea {
+    user-select: text;
+    -webkit-user-select: text;
+    touch-action: auto;
+  }
+
+  /* Cho phép cuộn dọc mượt bên trong các bảng Modal (Túi đồ, DinoModal, Cài đặt, Đàn thú) */
+  .overflow-y-auto {
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
 }
 

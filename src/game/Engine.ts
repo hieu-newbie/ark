@@ -30,6 +30,11 @@ import { GraphicsQuality } from '../types/game';
 
 const REAL_SECONDS_PER_GAME_DAY = 180; // 1 ngày trong game = 3 phút thực tế
 
+function detectTouchPlatform(): boolean {
+  if (typeof window === 'undefined') return false;
+  return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+}
+
 interface FireflyDatum {
   offsetX: number;
   offsetZ: number;
@@ -123,14 +128,23 @@ export class Engine {
   private readonly tmpMidCol = new THREE.Color();
   private readonly tmpHorCol = new THREE.Color();
   private readonly tmpSunCol = new THREE.Color();
+  private readonly sunDayColor = new THREE.Color(0xfff7e0);
+  private readonly sunSunsetColor = new THREE.Color(0xff924c);
+  private readonly hemiSkyDay = new THREE.Color(0xc4ebff);
+  private readonly hemiSkyNight = new THREE.Color(0x648fc9);
+  private readonly hemiGroundDay = new THREE.Color(0x47663a);
+  private readonly hemiGroundNight = new THREE.Color(0x2a4056);
+  private readonly _tempVec1 = new THREE.Vector3();
   private readonly shadowDir = new THREE.Vector3();
   private readonly shadowRight = new THREE.Vector3();
   private readonly shadowUp = new THREE.Vector3();
   private readonly shadowWorldUp = new THREE.Vector3(0, 1, 0);
   private readonly shadowAnchor = new THREE.Vector3();
 
+  private readonly clock = new THREE.Clock();
+  private readonly isMobilePlatform: boolean;
+  private currentShadowRes = 2048;
   private rafId = 0;
-  private lastFrameTime = 0;
   private elapsed = 0;
   private gameHours = 8.5;
   private dayCount = 1;
@@ -145,13 +159,14 @@ export class Engine {
 
   constructor(container: HTMLElement) {
     this.container = container;
+    this.isMobilePlatform = detectTouchPlatform();
     this.currentQuality = useGameStore.getState().settings.quality;
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: this.currentQuality === 'high',
+      antialias: this.currentQuality === 'high' && !this.isMobilePlatform,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(width, height);
@@ -199,7 +214,8 @@ export class Engine {
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xfff4d6, 1.95);
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.currentShadowRes = this.isMobilePlatform ? 512 : 2048;
+    this.sunLight.shadow.mapSize.set(this.currentShadowRes, this.currentShadowRes);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 260;
     const d = 60;
@@ -412,11 +428,13 @@ export class Engine {
 
     this.onResizeBound = this.handleResize.bind(this);
     window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('orientationchange', this.onResizeBound);
+    window.visualViewport?.addEventListener('resize', this.onResizeBound);
     this.resizeObserver = new ResizeObserver(this.onResizeBound);
     this.resizeObserver.observe(this.container);
 
-    this.lastFrameTime = performance.now();
-    this.loop(this.lastFrameTime);
+    this.clock.start();
+    this.loop(performance.now());
   }
 
   private createStarField(): THREE.Points {
@@ -528,14 +546,33 @@ export class Engine {
   public applyQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality;
     const isHigh = quality === 'high';
+    const isMobile = this.isMobilePlatform;
 
-    this.renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio || 1, isHigh ? 2 : 1.15)
-    );
+    // Trên điện thoại/cảm ứng khóa pixelRatio tối đa 1.5 (mức Thấp 1.15); trên PC tối đa 2.0
+    const maxPixelRatio = isMobile ? (isHigh ? 1.5 : 1.15) : isHigh ? 2 : 1.25;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
+
+    // Trên Mobile: mức Cao dùng shadowMap 512x512 để giữ mượt 60 FPS, mức Thấp tắt bóng động hoàn toàn
+    const desiredShadowRes = isMobile ? 512 : 2048;
+    if (this.currentShadowRes !== desiredShadowRes) {
+      this.currentShadowRes = desiredShadowRes;
+      this.sunLight.shadow.mapSize.set(desiredShadowRes, desiredShadowRes);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+
     this.renderer.shadowMap.enabled = isHigh;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.sunLight.castShadow = isHigh;
-    this.fog.density = isHigh ? 0.0044 : 0.0072;
+    this.fog.density = isHigh
+      ? isMobile
+        ? 0.0052
+        : 0.0044
+      : isMobile
+      ? 0.0082
+      : 0.0072;
 
     this.world.applyQuality(quality);
     this.traps.applyQuality(quality);
@@ -610,6 +647,7 @@ export class Engine {
       settings: {
         quality: store.settings.quality,
         controlMode: store.settings.controlMode,
+        cameraSensitivity: store.settings.cameraSensitivity,
         multipliers: { ...store.settings.multipliers },
       },
       player: {
@@ -774,12 +812,11 @@ export class Engine {
     const store = useGameStore.getState();
     let target = store.interactableDino;
     if (!target) {
-      const lookDir = new THREE.Vector3();
-      this.camera.getWorldDirection(lookDir);
+      this.camera.getWorldDirection(this._tempVec1);
       const found = this.dinos.findInteractableDino(
         this.player.position,
         this.camera.position,
-        lookDir
+        this._tempVec1
       );
       if (found) {
         target = this.dinos.toSnapshot(found, this.player.position);
@@ -796,12 +833,11 @@ export class Engine {
     const store = useGameStore.getState();
     let targetId = store.interactableDino?.id ?? null;
     if (!targetId) {
-      const lookDir = new THREE.Vector3();
-      this.camera.getWorldDirection(lookDir);
+      this.camera.getWorldDirection(this._tempVec1);
       const found = this.dinos.findInteractableDino(
         this.player.position,
         this.camera.position,
-        lookDir
+        this._tempVec1
       );
       targetId = found?.id ?? null;
     }
@@ -824,12 +860,11 @@ export class Engine {
     const store = useGameStore.getState();
     let targetId = store.interactableDino?.id ?? null;
     if (!targetId) {
-      const lookDir = new THREE.Vector3();
-      this.camera.getWorldDirection(lookDir);
+      this.camera.getWorldDirection(this._tempVec1);
       const found = this.dinos.findInteractableDino(
         this.player.position,
         this.camera.position,
-        lookDir
+        this._tempVec1
       );
       targetId = found?.id ?? null;
     }
@@ -984,7 +1019,7 @@ export class Engine {
     this.shadowRight.crossVectors(this.shadowWorldUp, this.shadowDir).normalize();
     this.shadowUp.crossVectors(this.shadowDir, this.shadowRight).normalize();
 
-    const texelWorldSize = (60 * 2) / 2048;
+    const texelWorldSize = (60 * 2) / this.currentShadowRes;
     const snapStep = texelWorldSize * 4;
     const projRight = Math.round(shadowFocus.dot(this.shadowRight) / snapStep) * snapStep;
     const projUp = Math.round(shadowFocus.dot(this.shadowUp) / snapStep) * snapStep;
@@ -1067,7 +1102,14 @@ export class Engine {
       dt > 0 ? Math.min(1, dt * 2.5) : 1
     );
 
-    const baseFogDensity = this.currentQuality === 'high' ? 0.0044 : 0.0072;
+    const baseFogDensity =
+      this.currentQuality === 'high'
+        ? this.isMobilePlatform
+          ? 0.0052
+          : 0.0044
+        : this.isMobilePlatform
+        ? 0.0082
+        : 0.0072;
     const biomeDensityMult =
       biomeId === 'swamp'
         ? 1.48
@@ -1092,9 +1134,7 @@ export class Engine {
     this.scene.background = this.blendedAtmosphereColor;
     this.fog.color.copy(this.blendedAtmosphereColor);
 
-    const sunDayColor = new THREE.Color(0xfff7e0);
-    const sunSunsetColor = new THREE.Color(0xff924c);
-    this.sunLight.color.copy(sunDayColor).lerp(sunSunsetColor, twilightFactor);
+    this.sunLight.color.copy(this.sunDayColor).lerp(this.sunSunsetColor, twilightFactor);
     this.sunLight.intensity = THREE.MathUtils.lerp(0, 1.92, dayFactor);
 
     // Ánh trăng xanh bạc cường độ vừa phải giúp ban đêm có chiều sâu & nhìn rõ địa hình, cây cối, khủng long
@@ -1102,13 +1142,9 @@ export class Engine {
     (this.moonHalo.material as THREE.MeshBasicMaterial).opacity =
       THREE.MathUtils.lerp(0.04, 0.24, nightFactor);
 
-    const hemiSkyDay = new THREE.Color(0xc4ebff);
-    const hemiSkyNight = new THREE.Color(0x648fc9);
-    this.hemiLight.color.copy(hemiSkyNight).lerp(hemiSkyDay, dayFactor);
+    this.hemiLight.color.copy(this.hemiSkyNight).lerp(this.hemiSkyDay, dayFactor);
 
-    const hemiGroundDay = new THREE.Color(0x47663a);
-    const hemiGroundNight = new THREE.Color(0x2a4056);
-    this.hemiLight.groundColor.copy(hemiGroundNight).lerp(hemiGroundDay, dayFactor);
+    this.hemiLight.groundColor.copy(this.hemiGroundNight).lerp(this.hemiGroundDay, dayFactor);
     this.hemiLight.intensity = THREE.MathUtils.lerp(0.86, 1.05, dayFactor);
 
     (this.starPoints.material as THREE.PointsMaterial).opacity =
@@ -1132,8 +1168,8 @@ export class Engine {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
-    this.lastFrameTime = now;
+    // Chống nhảy khung hình (Lag Spike): luôn kẹp delta <= 0.05s để nhân vật & khủng long không xuyên tường/rơi đất
+    const dt = Math.min(Math.max(this.clock.getDelta(), 0.001), 0.05);
     this.elapsed += dt;
 
     const store = useGameStore.getState();
@@ -1323,6 +1359,8 @@ export class Engine {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('orientationchange', this.onResizeBound);
+    window.visualViewport?.removeEventListener('resize', this.onResizeBound);
     this.resizeObserver.disconnect();
     this.input.exitPointerLock();
     this.input.dispose();

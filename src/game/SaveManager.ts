@@ -17,7 +17,37 @@ import {
 import { SerializedBuilding } from './BuildingManager';
 
 export const SAVE_STORAGE_KEY = 'ark_pocket_3d_save_v1';
+export const CAMERA_SENSITIVITY_STORAGE_KEY = 'ark_pocket_3d_camera_sensitivity';
 export const CURRENT_SAVE_VERSION = 1;
+export const DEFAULT_CAMERA_SENSITIVITY = 1.0;
+
+export function clampCameraSensitivity(raw: unknown): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? raw : DEFAULT_CAMERA_SENSITIVITY;
+  return Math.max(0.3, Math.min(2.0, Number(n.toFixed(2))));
+}
+
+export function loadCameraSensitivity(): number {
+  if (typeof window === 'undefined') return DEFAULT_CAMERA_SENSITIVITY;
+  try {
+    const raw = window.localStorage.getItem(CAMERA_SENSITIVITY_STORAGE_KEY);
+    if (raw === null) return DEFAULT_CAMERA_SENSITIVITY;
+    return clampCameraSensitivity(Number(raw));
+  } catch {
+    return DEFAULT_CAMERA_SENSITIVITY;
+  }
+}
+
+export function saveCameraSensitivity(value: number): number {
+  const clamped = clampCameraSensitivity(value);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(CAMERA_SENSITIVITY_STORAGE_KEY, String(clamped));
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }
+  return clamped;
+}
 
 export const DEFAULT_MULTIPLIERS: GameMultipliers = {
   harvestRate: 1,
@@ -223,6 +253,10 @@ export function validateSaveData(
     settings: {
       quality,
       controlMode,
+      cameraSensitivity:
+        typeof rawSettings.cameraSensitivity === 'number'
+          ? clampCameraSensitivity(rawSettings.cameraSensitivity)
+          : loadCameraSensitivity(),
       multipliers: clampMultipliers(rawSettings.multipliers),
     },
     player: {

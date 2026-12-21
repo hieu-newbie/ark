@@ -323,6 +323,7 @@ export class FoliageSystem {
   private branchInstanced!: THREE.InstancedMesh;
 
   private quality: GraphicsQuality;
+  private readonly isMobileDevice: boolean;
   private lastCenterX = 99999;
   private lastCenterZ = 99999;
   private readonly dummy = new THREE.Object3D();
@@ -330,6 +331,9 @@ export class FoliageSystem {
 
   constructor(quality: GraphicsQuality) {
     this.quality = quality;
+    this.isMobileDevice =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0);
     this.buildMeshes();
     this.applyQuality(quality);
   }
@@ -449,12 +453,13 @@ export class FoliageSystem {
   public applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
     const isHigh = quality === 'high';
-    this.grassInstanced.receiveShadow = isHigh;
-    this.fernInstanced.castShadow = isHigh;
-    this.fernInstanced.receiveShadow = isHigh;
-    this.pebbleInstanced.receiveShadow = isHigh;
-    this.shellInstanced.receiveShadow = isHigh;
-    this.branchInstanced.receiveShadow = isHigh;
+    const shadowsOk = isHigh && !this.isMobileDevice;
+    this.grassInstanced.receiveShadow = shadowsOk;
+    this.fernInstanced.castShadow = shadowsOk;
+    this.fernInstanced.receiveShadow = shadowsOk;
+    this.pebbleInstanced.receiveShadow = shadowsOk;
+    this.shellInstanced.receiveShadow = shadowsOk;
+    this.branchInstanced.receiveShadow = shadowsOk;
 
     if (this.lastCenterX < 50000) {
       this.rebuildAround(this.lastCenterX, this.lastCenterZ);
@@ -466,16 +471,17 @@ export class FoliageSystem {
     this.lastCenterZ = centerZ;
 
     const isHigh = this.quality === 'high';
-    // Chế độ Thấp (Mobile) tự động giảm mật độ xuống đúng 50% để luôn mượt FPS
-    const maxGrass = isHigh ? MAX_GRASS_HIGH : Math.floor(MAX_GRASS_HIGH * 0.5);
-    const maxFerns = isHigh ? MAX_FERN_HIGH : Math.floor(MAX_FERN_HIGH * 0.5);
-    const maxFlowers = isHigh ? MAX_FLOWER_HIGH : Math.floor(MAX_FLOWER_HIGH * 0.5);
-    const maxPebbles = isHigh ? MAX_PEBBLE_HIGH : Math.floor(MAX_PEBBLE_HIGH * 0.5);
-    const maxShells = isHigh ? MAX_SHELL_HIGH : Math.floor(MAX_SHELL_HIGH * 0.5);
-    const maxBranches = isHigh ? MAX_BRANCH_HIGH : Math.floor(MAX_BRANCH_HIGH * 0.5);
+    // Trên thiết bị Mobile/cảm ứng hoặc chế độ Thấp: giảm mật độ InstancedMesh còn 45% để giữ mượt 60 FPS
+    const densityMult = isHigh && !this.isMobileDevice ? 1.0 : 0.45;
+    const maxGrass = Math.floor(MAX_GRASS_HIGH * densityMult);
+    const maxFerns = Math.floor(MAX_FERN_HIGH * densityMult);
+    const maxFlowers = Math.floor(MAX_FLOWER_HIGH * densityMult);
+    const maxPebbles = Math.floor(MAX_PEBBLE_HIGH * densityMult);
+    const maxShells = Math.floor(MAX_SHELL_HIGH * densityMult);
+    const maxBranches = Math.floor(MAX_BRANCH_HIGH * densityMult);
 
-    const grassRadius = isHigh ? 64 : 46;
-    const grassStep = isHigh ? 1.56 : 1.72;
+    const grassRadius = isHigh && !this.isMobileDevice ? 64 : 44;
+    const grassStep = isHigh && !this.isMobileDevice ? 1.56 : 1.78;
     const radSq = grassRadius * grassRadius;
 
     const minGx = Math.floor((centerX - grassRadius) / grassStep);

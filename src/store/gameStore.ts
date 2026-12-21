@@ -47,7 +47,14 @@ import {
   TemperatureStatus,
   TrapHint,
 } from '../types/game';
-import { ArkSaveData, clampMultipliers, DEFAULT_MULTIPLIERS } from '../game/SaveManager';
+import {
+  ArkSaveData,
+  clampCameraSensitivity,
+  clampMultipliers,
+  DEFAULT_MULTIPLIERS,
+  loadCameraSensitivity,
+  saveCameraSensitivity,
+} from '../game/SaveManager';
 import { getSavedPlayerName } from '../network/MultiplayerManager';
 
 const INITIAL_STATS: PlayerStats = {
@@ -102,7 +109,7 @@ function makeToast(
 function detectInitialQuality(): 'low' | 'high' {
   if (typeof window === 'undefined') return 'high';
   const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  return isTouch && window.innerWidth < 1024 ? 'low' : 'high';
+  return isTouch ? 'low' : 'high';
 }
 
 function applyXpGain(
@@ -397,6 +404,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   settings: {
     quality: detectInitialQuality(),
     controlMode: 'auto',
+    cameraSensitivity: loadCameraSensitivity(),
     multipliers: { ...DEFAULT_MULTIPLIERS },
   },
   stats: { ...INITIAL_STATS },
@@ -541,15 +549,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   clearChatMessages: () => set({ chatMessages: [] }),
 
   updateSettings: (partial) =>
-    set((state) => ({
-      settings: {
-        ...state.settings,
-        ...partial,
-        multipliers: partial.multipliers
-          ? clampMultipliers(partial.multipliers)
-          : state.settings.multipliers,
-      },
-    })),
+    set((state) => {
+      const nextSensitivity =
+        typeof partial.cameraSensitivity === 'number'
+          ? saveCameraSensitivity(partial.cameraSensitivity)
+          : state.settings.cameraSensitivity;
+      return {
+        settings: {
+          ...state.settings,
+          ...partial,
+          cameraSensitivity: clampCameraSensitivity(nextSensitivity),
+          multipliers: partial.multipliers
+            ? clampMultipliers(partial.multipliers)
+            : state.settings.multipliers,
+        },
+      };
+    }),
 
   updateMultipliers: (partial) =>
     set((state) => ({
@@ -743,10 +758,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       new Set([...DEFAULT_UNLOCKED_ENGRAMS, ...save.player.unlockedEngrams])
     );
 
+    const restoredSens =
+      typeof save.settings.cameraSensitivity === 'number'
+        ? saveCameraSensitivity(save.settings.cameraSensitivity)
+        : loadCameraSensitivity();
+
     set({
       settings: {
         quality: save.settings.quality,
         controlMode: save.settings.controlMode,
+        cameraSensitivity: clampCameraSensitivity(restoredSens),
         multipliers: clampMultipliers(save.settings.multipliers),
       },
       stats: { ...save.player.stats },

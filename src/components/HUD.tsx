@@ -301,7 +301,14 @@ export const HUD: React.FC<HUDProps> = ({
   const hasTarget = Boolean(targetHint || targetDino);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 select-none">
+    <div
+      style={{
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
+      }}
+      className="pointer-events-none fixed inset-0 z-20 select-none"
+    >
       {/* Khung kính Ống nhòm phóng đại 3x (tầm soi 80m) */}
       {isSpyglassZoomed && !isDead && !anyModalOpen && (
         <div
@@ -327,7 +334,11 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Thanh trên cùng */}
       <div className="flex flex-wrap items-start justify-between gap-1.5 sm:gap-2 p-2 sm:p-3.5">
         {/* Góc trên trái */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto flex flex-wrap items-center gap-1.5"
+        >
           <button
             type="button"
             onClick={onOpenMenu}
@@ -482,7 +493,11 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
 
         {/* Góc trên phải: Tài nguyên nhanh */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-slate-950/65 px-2 py-1.5 backdrop-blur-md">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto flex flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-slate-950/65 px-2 py-1.5 backdrop-blur-md"
+        >
           {resourceItems.map((res) => {
             const Icon = res.icon;
             const qty = countItemInList(items, res.key);
@@ -781,7 +796,11 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
 
           {/* Góc trên phải: Minimap tròn + Huy hiệu trạng thái */}
-          <div className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0"
+          >
             <Minimap onOpenMap={onToggleWorldMap} />
 
             {riddenDino && riddenDino.waterBuffTimer > 0 && (
@@ -917,9 +936,14 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Gợi ý tương tác Khủng long (Thuốc x10 / Cho ăn thụ động / Thu Cryopod / Thuần bất tỉnh / Quản lý thú) */}
       {!isDead && !anyModalOpen && !riddenDino && interactableDino && (
         <div
-          className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 max-w-[92vw] ${
-            isMobileMode ? 'bottom-[152px]' : 'bottom-28'
-          }`}
+          style={{
+            bottom: isMobileMode
+              ? 'calc(146px + env(safe-area-inset-bottom, 0px))'
+              : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 max-w-[90vw]"
         >
           <button
             type="button"
@@ -1015,9 +1039,14 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Gợi ý Nhặt Phân khủng long trên đất */}
       {!isDead && !anyModalOpen && !riddenDino && !interactableDino && interactablePoop && (
         <div
-          className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 ${
-            isMobileMode ? 'bottom-24' : 'bottom-28'
-          }`}
+          style={{
+            bottom: isMobileMode
+              ? 'calc(96px + env(safe-area-inset-bottom, 0px))'
+              : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30"
         >
           <button
             type="button"
@@ -1042,9 +1071,14 @@ export const HUD: React.FC<HUDProps> = ({
         !interactablePoop &&
         interactableBuilding && (
           <div
-            className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 ${
-              isMobileMode ? 'bottom-24' : 'bottom-28'
-            }`}
+            style={{
+              bottom: isMobileMode
+                ? 'calc(96px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2"
           >
             {interactableBuilding.isDoor && (
               <button
@@ -1133,9 +1167,14 @@ export const HUD: React.FC<HUDProps> = ({
         !interactableBuilding &&
         interactableTrap && (
         <div
-          className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 ${
-            isMobileMode ? 'bottom-24' : 'bottom-28'
-          }`}
+          style={{
+            bottom: isMobileMode
+              ? 'calc(96px + env(safe-area-inset-bottom, 0px))'
+              : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2"
         >
           {interactableTrap.canCook && (
             <button
@@ -1184,9 +1223,14 @@ export const HUD: React.FC<HUDProps> = ({
         !interactableTrap &&
         isNearWater && (
         <div
-          className={`pointer-events-auto fixed left-1/2 -translate-x-1/2 ${
-            isMobileMode ? 'bottom-24' : 'bottom-28'
-          }`}
+          style={{
+            bottom: isMobileMode
+              ? 'calc(96px + env(safe-area-inset-bottom, 0px))'
+              : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30"
         >
           <button
             type="button"

@@ -63,7 +63,12 @@ export const Hotbar: React.FC<HotbarProps> = ({
       : 'Di chuyển tốc độ cao & tấn công mạnh';
 
     return (
-      <div className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-emerald-400/45 bg-slate-950/82 px-3.5 py-2 backdrop-blur-md shadow-2xl max-w-[94vw]">
+      <div
+        style={{ bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))' }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-emerald-400/45 bg-slate-950/82 px-3.5 py-2 backdrop-blur-md shadow-2xl max-w-[94vw]"
+      >
         <div className="text-xs leading-tight">
           <div className="font-extrabold text-emerald-300">
             Đang cưỡi: {riddenDino.displayName} (Cấp {riddenDino.level})
@@ -162,7 +167,10 @@ export const Hotbar: React.FC<HotbarProps> = ({
       : preferredRifleAmmo;
 
   return (
-    <div className="pointer-events-none fixed bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 select-none max-w-[96vw]">
+    <div
+      style={{ bottom: 'calc(10px + env(safe-area-inset-bottom, 0px))' }}
+      className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 select-none max-w-[96vw]"
+    >
       {activeHotbarIndex === null && (
         <div className="pointer-events-none flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/70 px-3 py-0.5 text-[10px] font-semibold text-slate-300 backdrop-blur-md shadow">
           <span>Tay không (Fist)</span>
@@ -170,7 +178,11 @@ export const Hotbar: React.FC<HotbarProps> = ({
         </div>
       )}
       {activeDef && activeItem && (
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-slate-950/80 px-3 py-0.5 text-[11px] font-semibold text-slate-100 backdrop-blur-md shadow">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-slate-950/80 px-3 py-0.5 text-[11px] font-semibold text-slate-100 backdrop-blur-md shadow"
+        >
           <span>
             {activeItem.cryoData
               ? `Cryopod: ${activeItem.cryoData.displayName} (Lv ${activeItem.cryoData.level})`
@@ -286,7 +298,11 @@ export const Hotbar: React.FC<HotbarProps> = ({
         </div>
       )}
 
-      <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 rounded-2xl border border-white/15 bg-slate-950/70 p-1.5 backdrop-blur-md shadow-2xl">
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 rounded-2xl border border-white/15 bg-slate-950/70 p-1.5 backdrop-blur-md shadow-2xl"
+      >
         {hotbar.map((uid, idx) => {
           const item = uid ? items.find((it) => it.uid === uid) ?? null : null;
           const isSelected = activeHotbarIndex !== null && idx === activeHotbarIndex;

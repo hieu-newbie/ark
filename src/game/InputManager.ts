@@ -17,6 +17,12 @@ export class InputManager {
 
   private joystick: MoveVector = { x: 0, y: 0 };
   private lookDelta: LookDelta = { dx: 0, dy: 0 };
+  private readonly moveOut: MoveVector = { x: 0, y: 0 };
+  private readonly lookOut: LookDelta = { dx: 0, dy: 0 };
+
+  // Tách biệt hoàn toàn pointerId giữa Joystick nửa trái và Vùng xoay Camera nửa phải
+  private joystickPointerId: number | null = null;
+  private lookPointerId: number | null = null;
 
   private jumpQueued = false;
   private attackQueued = false;
@@ -365,6 +371,8 @@ export class InputManager {
   private handleWindowBlur(): void {
     this.keys.clear();
     this.joystick = { x: 0, y: 0 };
+    this.joystickPointerId = null;
+    this.lookPointerId = null;
     this.isMouseDraggingFallback = false;
     this.isPrimaryMouseHeld = false;
     this.mobileHarvestHeld = false;
@@ -405,15 +413,55 @@ export class InputManager {
     }
   }
 
+  public claimJoystickPointer(pointerId: number): boolean {
+    if (this.joystickPointerId !== null && this.joystickPointerId !== pointerId) return false;
+    if (this.lookPointerId === pointerId) return false;
+    this.joystickPointerId = pointerId;
+    return true;
+  }
+
+  public releaseJoystickPointer(pointerId: number): void {
+    if (this.joystickPointerId === pointerId) {
+      this.joystickPointerId = null;
+      this.joystick.x = 0;
+      this.joystick.y = 0;
+    }
+  }
+
+  public isJoystickPointer(pointerId: number): boolean {
+    return this.joystickPointerId === pointerId;
+  }
+
+  public claimLookPointer(pointerId: number): boolean {
+    if (this.lookPointerId !== null && this.lookPointerId !== pointerId) return false;
+    if (this.joystickPointerId === pointerId) return false;
+    this.lookPointerId = pointerId;
+    return true;
+  }
+
+  public releaseLookPointer(pointerId: number): void {
+    if (this.lookPointerId === pointerId) {
+      this.lookPointerId = null;
+    }
+  }
+
+  public isLookPointer(pointerId: number): boolean {
+    return this.lookPointerId === pointerId;
+  }
+
   public setJoystick(x: number, y: number): void {
     this.joystick.x = Math.max(-1, Math.min(1, x));
     this.joystick.y = Math.max(-1, Math.min(1, y));
   }
 
-  public addTouchLook(dx: number, dy: number): void {
+  public addTouchLook(dx: number, dy: number, pointerId?: number): void {
     if (!this.isActivelyPlaying()) return;
-    this.lookDelta.dx += dx;
-    this.lookDelta.dy += dy;
+    if (pointerId !== undefined && this.lookPointerId !== pointerId) return;
+    // Chặn bước nhảy đột ngột khi ngón tay rời/chạm lại hoặc đổi điểm cảm ứng
+    const clampedDx = Math.max(-85, Math.min(85, dx));
+    const clampedDy = Math.max(-85, Math.min(85, dy));
+    this.lookDelta.dx += clampedDx;
+    this.lookDelta.dy += clampedDy;
   }
 
   public triggerJump(): void {
@@ -521,7 +569,11 @@ export class InputManager {
   }
 
   public getMoveVector(): MoveVector {
-    if (!this.isActivelyPlaying()) return { x: 0, y: 0 };
+    if (!this.isActivelyPlaying()) {
+      this.moveOut.x = 0;
+      this.moveOut.y = 0;
+      return this.moveOut;
+    }
 
     let kbX = 0;
     let kbY = 0;
@@ -540,7 +592,9 @@ export class InputManager {
       y /= len;
     }
 
-    return { x, y };
+    this.moveOut.x = x;
+    this.moveOut.y = y;
+    return this.moveOut;
   }
 
   public isSprinting(): boolean {
@@ -553,10 +607,11 @@ export class InputManager {
   }
 
   public consumeLookDelta(): LookDelta {
-    const out = { dx: this.lookDelta.dx, dy: this.lookDelta.dy };
+    this.lookOut.dx = this.lookDelta.dx;
+    this.lookOut.dy = this.lookDelta.dy;
     this.lookDelta.dx = 0;
     this.lookDelta.dy = 0;
-    return out;
+    return this.lookOut;
   }
 
   public consumeJump(): boolean {
@@ -579,8 +634,12 @@ export class InputManager {
 
   public reset(): void {
     this.keys.clear();
-    this.joystick = { x: 0, y: 0 };
-    this.lookDelta = { dx: 0, dy: 0 };
+    this.joystick.x = 0;
+    this.joystick.y = 0;
+    this.lookDelta.dx = 0;
+    this.lookDelta.dy = 0;
+    this.joystickPointerId = null;
+    this.lookPointerId = null;
     this.jumpQueued = false;
     this.attackQueued = false;
     this.drinkQueued = false;

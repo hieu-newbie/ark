@@ -519,6 +519,7 @@ export interface GameMultipliers {
 export interface GameSettings {
   quality: GraphicsQuality;
   controlMode: ControlMode;
+  cameraSensitivity: number; // 0.3..2.0 (lưu vào localStorage)
   multipliers: GameMultipliers;
 }
 
