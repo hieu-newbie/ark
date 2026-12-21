@@ -345,6 +345,9 @@ export class Engine {
       applyRemoteDinoTamed: (dino, tamerName) => {
         this.dinos.applyRemoteDinoTamed(dino, tamerName);
       },
+      applyRemoteDinoState: (dino) => {
+        this.dinos.applyRemoteDinoState(dino);
+      },
       onNetworkRoleChanged: (role) => {
         this.dinos.setNetworkClientMode(role === 'client');
       },
@@ -362,6 +365,7 @@ export class Engine {
       this.multiplayer.emitResourceHit(resId, dmg, depleted);
     this.dinos.onClientDinoHit = (hit) => this.multiplayer.emitDinoHit(hit);
     this.dinos.onDinoTamed = (dino) => this.multiplayer.emitDinoTamed(dino);
+    this.dinos.onDinoStateChanged = (dino) => this.multiplayer.emitDinoState(dino);
 
     this.applyQuality(this.currentQuality);
     this.updateDayNight(0);

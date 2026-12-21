@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Skull,
   Sparkles,
+  Sprout,
 } from 'lucide-react';
 import { HABITAT_LABELS, RARITY_LABELS } from '../data/dinos';
 import { useGameStore } from '../store/gameStore';
@@ -53,7 +54,15 @@ export const TargetHUD: React.FC = () => {
   const statusLabel = isDeadDino
     ? `Xác sinh vật (${targetDino.corpseRemaining ?? 0}s)`
     : isTamed
-    ? 'Đã thuần hóa'
+    ? targetDino.aiState === 'tamed_forage'
+      ? targetDino.isForageBagFull
+        ? 'Đã thuần hóa • Tạm nghỉ (Túi đầy)'
+        : targetDino.isGrazing
+        ? 'Đã thuần hóa • Đang hái bụi quả'
+        : 'Đã thuần hóa • Đang tự tìm hoa quả'
+      : targetDino.aiState === 'tamed_stay'
+      ? 'Đã thuần hóa • Đứng yên'
+      : 'Đã thuần hóa'
     : isAlpha
     ? 'Biến thể Alpha • Không thể thuần hóa'
     : isUnconscious
@@ -141,15 +150,29 @@ export const TargetHUD: React.FC = () => {
           </div>
         </div>
 
-        {/* Cảnh báo Phase 3.6 & 3.8: Đang ngấm độc / Đang hoảng loạn bỏ chạy / Bị trói Bola / Kẹt bẫy gấu / Cuộn tròn / Buff Nước */}
+        {/* Cảnh báo Phase 3.6, 3.8 & Gia súc: Túi đồ đầy / Đang tự tìm quả / Đang ngấm độc / Bỏ chạy / Bola / Bẫy gấu / Cuộn tròn / Buff Nước */}
         {(targetDino.poisonRemaining > 0 ||
           targetDino.aiState === 'torpor_flee' ||
           targetDino.isBolaTrapped ||
           targetDino.bearTrapRemaining > 0 ||
           targetDino.isCurled ||
-          targetDino.waterBuffTimer > 0) &&
+          targetDino.waterBuffTimer > 0 ||
+          (isTamed && targetDino.isForageBagFull) ||
+          (isTamed && targetDino.aiState === 'tamed_forage' && !targetDino.isForageBagFull)) &&
           !isDeadDino && (
             <div className="mt-1.5 flex flex-wrap gap-1">
+              {isTamed && targetDino.isForageBagFull && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/30 border border-amber-400/80 px-2 py-0.5 text-[10px] font-extrabold text-amber-100 animate-pulse">
+                  <AlertTriangle className="w-3 h-3 text-amber-300" />
+                  Túi đồ đầy — Cần thu hoạch!
+                </span>
+              )}
+              {isTamed && targetDino.aiState === 'tamed_forage' && !targetDino.isForageBagFull && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-lime-500/20 border border-lime-400/50 px-2 py-0.5 text-[10px] font-bold text-lime-200">
+                  <Sprout className="w-3 h-3 text-lime-300" />
+                  {targetDino.isGrazing ? 'Đang ăn bụi quả...' : 'Tự tìm hoa quả'}
+                </span>
+              )}
               {targetDino.poisonRemaining > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-fuchsia-500/30 to-emerald-500/30 border border-emerald-400/70 px-2 py-0.5 text-[10px] font-extrabold text-emerald-100 animate-pulse">
                   <Sparkles className="w-3 h-3 text-fuchsia-300" />

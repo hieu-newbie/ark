@@ -82,6 +82,9 @@ export const GLB_OVERRIDES: Partial<
   pteranodon: { targetSize: 3.8, scaleAxis: 'wingspan', rotationY: 0 },
   quetzal: { targetSize: 11.5, scaleAxis: 'wingspan', rotationY: 0 },
   dodo: { targetSize: 0.9, scaleAxis: 'height', rotationY: 0 },
+  moschops: { targetSize: 1.55, scaleAxis: 'height', rotationY: 0 },
+  phiomia: { targetSize: 1.75, scaleAxis: 'height', rotationY: 0 },
+  ovis: { targetSize: 1.35, scaleAxis: 'height', rotationY: 0 },
   cat: { targetSize: 0.6, scaleAxis: 'height', rotationY: 0 },
   megalodon: { targetSize: 8.0, scaleAxis: 'length', rotationY: 0 },
   mosasaurus: { targetSize: 14.5, scaleAxis: 'length', rotationY: 0 },
@@ -2438,6 +2441,25 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
           tuft.scale.set(1.05, 0.95, 1.22);
           tuft.position.set(Math.cos(a) * 0.34, 0.2 + Math.sin(a) * 0.28, 0.84);
           bodyPivot.add(tuft);
+        }
+      }
+
+      if (acc.woollyBody) {
+        // Bộ lông cừu trắng dày xốp bo tròn bồng bềnh quanh thân cho Ovis
+        const woolCoords: Array<[number, number, number, number]> = [
+          [0, 0.24, 0.36, 0.56],
+          [0, 0.22, -0.22, 0.58],
+          [0, 0.16, -0.72, 0.44],
+          [0.36, 0.12, 0.18, 0.42],
+          [-0.36, 0.12, 0.18, 0.42],
+          [0.34, 0.1, -0.36, 0.42],
+          [-0.34, 0.1, -0.36, 0.42],
+          [0, 0.32, 0.72, 0.38],
+        ];
+        for (const [wx, wy, wz, wr] of woolCoords) {
+          const puff = new THREE.Mesh(new THREE.SphereGeometry(wr, 12, 10), primaryMat);
+          puff.position.set(wx, wy, wz);
+          bodyPivot.add(puff);
         }
       }
 

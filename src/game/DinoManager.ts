@@ -13,6 +13,7 @@ import {
   ItemId,
   PoopHint,
   ResourceItemKey,
+  TamedBehaviorMode,
   TamedDinoMarker,
   ToolItemKey,
 } from '../types/game';
@@ -50,7 +51,14 @@ export interface DinoEntity {
   hasSaddle: boolean;
   inventory: InventoryItem[];
   aiState: DinoAIState;
-  tamedPreference: 'tamed_follow' | 'tamed_stay';
+  tamedPreference: TamedBehaviorMode;
+
+  // Chế độ Gia súc Tự tìm hoa quả (Auto-Foraging)
+  forageAnchor: { x: number; z: number } | null;
+  forageTargetBushId: string | null;
+  forageGrazeTimer: number;
+  forageSearchCooldown: number;
+  forageBagFull: boolean;
 
   // Trạng thái chuyên biệt Phase 3.5, 3.6 & 60+ Loài
   isFlying: boolean;
@@ -160,6 +168,7 @@ export class DinoManager {
   private poops: PoopEntity[] = [];
   public onClientDinoHit?: (hit: NetDinoHitPayload) => void;
   public onDinoTamed?: (dino: SerializedTamedDino) => void;
+  public onDinoStateChanged?: (dino: SerializedTamedDino) => void;
 
   private networkClientMode = false;
   private remoteTargets = new Map<string, { pos: THREE.Vector3; yaw: number }>();
@@ -203,6 +212,8 @@ export class DinoManager {
     }> = [
       { species: 'dodo', dx: -10, dz: -14, level: 3 },
       { species: 'cat', dx: -6, dz: -8, level: 4 },
+      { species: 'moschops', dx: 16, dz: -12, level: 4 },
+      { species: 'phiomia', dx: -16, dz: -20, level: 5 },
       { species: 'parasaur', dx: 14, dz: -18, level: 5 },
       { species: 'pteranodon', dx: 10, dz: -28, level: 6, altOffset: 10 },
       { species: 'trike', dx: -22, dz: -32, level: 7 },
@@ -427,6 +438,11 @@ export class DinoManager {
       inventory: [],
       aiState: 'wander',
       tamedPreference: 'tamed_follow',
+      forageAnchor: null,
+      forageTargetBushId: null,
+      forageGrazeTimer: 0,
+      forageSearchCooldown: 0,
+      forageBagFull: false,
 
       isFlying: startsFlying,
       isCurled: false,
@@ -443,7 +459,7 @@ export class DinoManager {
       poisonTimer: 0,
       poisonRate: 0,
       poisonParticleAcc: 0,
-      poopTimer: 20 + Math.random() * 45,
+      poopTimer: (20 + Math.random() * 45) / (cfg.poopRateMultiplier ?? 1.0),
       regenTimer: 0,
       warningTimer: 0,
       passiveFeedCooldown: 0,
@@ -733,9 +749,23 @@ export class DinoManager {
     return computeItemsWeight(dino.inventory, cfg.weightReductions, 1.0);
   }
 
+  public getEffectiveForageRate(dino: DinoEntity): number {
+    const cfg = DINO_SPECIES[dino.species];
+    if (dino.species === 'parasaur' && dino.variant === 'tek') {
+      return 1.3;
+    }
+    return cfg.forageRate ?? 1.0;
+  }
+
+  public isDinoForageBagFull(dino: DinoEntity): boolean {
+    return this.getDinoWeight(dino) >= dino.maxWeight * 0.95;
+  }
+
   public toSnapshot(dino: DinoEntity, playerPos: THREE.Vector3): DinoSnapshot {
     const cfg = DINO_SPECIES[dino.species];
     const carriedDino = dino.carriedDinoId ? this.getDinoById(dino.carriedDinoId) : null;
+    const weight = this.getDinoWeight(dino);
+    const bagFull = dino.tamed && (dino.forageBagFull || weight >= dino.maxWeight * 0.95);
 
     return {
       id: dino.id,
@@ -755,7 +785,7 @@ export class DinoManager {
       maxTorpor: dino.maxTorpor,
       stamina: Math.ceil(dino.stamina),
       maxStamina: dino.maxStamina,
-      weight: this.getDinoWeight(dino),
+      weight,
       maxWeight: dino.maxWeight,
       rage: Math.round(dino.rage),
       hasRage: Boolean(cfg.hasRage),
@@ -767,6 +797,10 @@ export class DinoManager {
       canFly: Boolean(cfg.canFly),
       canSwim: Boolean(cfg.canSwim),
       canCarry: Boolean(cfg.canCarry),
+      canAutoForage: Boolean(cfg.canAutoForage),
+      forageRate: this.getEffectiveForageRate(dino),
+      isForageBagFull: bagFull,
+      isGrazing: dino.forageGrazeTimer > 0,
       isFlying: dino.isFlying,
       isCurled: dino.isCurled,
       isBolaTrapped: dino.isBolaTrapped,
@@ -1414,18 +1448,38 @@ export class DinoManager {
     return true;
   }
 
-  public setTamedBehavior(dinoId: string, mode: 'tamed_follow' | 'tamed_stay'): void {
+  public setTamedBehavior(dinoId: string, mode: TamedBehaviorMode): void {
     const dino = this.getDinoById(dinoId);
     if (!dino || !dino.tamed || dino.aiState === 'ridden' || dino.aiState === 'shoulder') return;
+    const cfg = DINO_SPECIES[dino.species];
+    if (mode === 'tamed_forage' && !cfg.canAutoForage) return;
+
     dino.tamedPreference = mode;
     dino.aiState = mode;
-    useGameStore
-      .getState()
-      .pushNotice(
-        mode === 'tamed_follow'
-          ? `${dino.displayName} đang đi theo bạn`
-          : `${dino.displayName} đã đứng yên tại chỗ`
-      );
+    dino.forageTargetBushId = null;
+    dino.forageGrazeTimer = 0;
+    dino.forageSearchCooldown = 0;
+
+    if (mode === 'tamed_forage') {
+      dino.forageAnchor = { x: dino.position.x, z: dino.position.z };
+      dino.forageBagFull = this.isDinoForageBagFull(dino);
+      useGameStore
+        .getState()
+        .pushNotice(
+          `${dino.displayName} bắt đầu tự tìm hoa quả quanh khu vực này (bán kính 35m)!`,
+          'levelup'
+        );
+    } else {
+      useGameStore
+        .getState()
+        .pushNotice(
+          mode === 'tamed_follow'
+            ? `${dino.displayName} đang đi theo bạn`
+            : `${dino.displayName} đã đứng yên tại chỗ`
+        );
+    }
+
+    this.onDinoStateChanged?.(this.serializeSingleDino(dino));
   }
 
   public equipSaddle(dinoId: string): boolean {
@@ -1469,15 +1523,17 @@ export class DinoManager {
       dino.inventory.push(extracted);
     }
 
+    dino.forageBagFull = this.isDinoForageBagFull(dino);
     const reduction = DINO_SPECIES[dino.species].weightReductions[extracted.itemId];
     const note = reduction
       ? ` (giảm ${Math.round(reduction * 100)}% trọng lượng!)`
       : '';
     store.pushNotice(`Đã chuyển ${def.name} x${extracted.quantity} vào ${dino.displayName}${note}`);
+    this.onDinoStateChanged?.(this.serializeSingleDino(dino));
     return true;
   }
 
-  // Lấy đồ từ Túi thú -> Túi người chơi
+  // Lấy 1 vật phẩm từ Túi thú -> Túi người chơi
   public transferFromDino(dinoId: string, dinoItemUid: string): boolean {
     const dino = this.getDinoById(dinoId);
     if (!dino || !dino.tamed) return false;
@@ -1486,9 +1542,94 @@ export class DinoManager {
     if (idx === -1) return false;
 
     const [taken] = dino.inventory.splice(idx, 1);
+    dino.forageBagFull = this.isDinoForageBagFull(dino);
     const store = useGameStore.getState();
     store.addInventoryItemSilent(taken);
     store.pushNotice(`Đã lấy ${ITEMS[taken.itemId].name} x${taken.quantity} về túi đồ`);
+    this.onDinoStateChanged?.(this.serializeSingleDino(dino));
+    return true;
+  }
+
+  /**
+   * Lấy toàn bộ vật phẩm từ túi của thú về túi người chơi theo sức chứa trọng lượng cho phép.
+   */
+  public transferAllFromDino(dinoId: string): boolean {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || !dino.tamed || dino.inventory.length === 0) return false;
+
+    const store = useGameStore.getState();
+    const shoulderMult = store.shoulderPetSpecies
+      ? DINO_SPECIES[store.shoulderPetSpecies]?.shoulderWeightMult ?? 1.0
+      : 1.0;
+
+    let remainingCap = Math.max(0, store.stats.maxWeight - store.getPlayerWeight());
+    if (remainingCap <= 0.01) {
+      store.pushNotice(
+        'Túi đồ của bạn đã đạt giới hạn trọng lượng! Hãy cất bớt đồ trước khi lấy thêm.',
+        'warning'
+      );
+      return false;
+    }
+
+    let movedUnits = 0;
+    let partialStop = false;
+    const leftover: InventoryItem[] = [];
+
+    for (let i = 0; i < dino.inventory.length; i++) {
+      const it = dino.inventory[i];
+      const def = ITEMS[it.itemId];
+      const unitWeight = Math.max(0.01, def.weight * shoulderMult);
+      const totalWeight = unitWeight * it.quantity;
+
+      if (totalWeight <= remainingCap + 0.001) {
+        store.addInventoryItemSilent({ ...it });
+        remainingCap = Math.max(0, remainingCap - totalWeight);
+        movedUnits += it.quantity;
+      } else if (def.stackable) {
+        const canTake = Math.floor((remainingCap + 0.001) / unitWeight);
+        if (canTake > 0) {
+          store.addInventoryItemSilent({
+            ...it,
+            uid: nextItemUid(it.itemId),
+            quantity: canTake,
+          });
+          remainingCap = Math.max(0, remainingCap - canTake * unitWeight);
+          movedUnits += canTake;
+          leftover.push({ ...it, quantity: it.quantity - canTake });
+        } else {
+          leftover.push(it);
+        }
+        partialStop = true;
+      } else {
+        leftover.push(it);
+        partialStop = true;
+      }
+    }
+
+    dino.inventory = leftover;
+    dino.forageBagFull = this.isDinoForageBagFull(dino);
+
+    if (movedUnits <= 0) {
+      store.pushNotice(
+        'Không đủ sức chứa trọng lượng trong túi để lấy thêm vật phẩm!',
+        'warning'
+      );
+      return false;
+    }
+
+    if (partialStop && leftover.length > 0) {
+      store.pushNotice(
+        `Đã lấy ${movedUnits} vật phẩm từ ${dino.displayName} (túi bạn đã đầy sức chứa).`,
+        'warning'
+      );
+    } else {
+      store.pushNotice(
+        `Đã lấy toàn bộ ${movedUnits} vật phẩm từ ${dino.displayName} về túi!`,
+        'levelup'
+      );
+    }
+
+    this.onDinoStateChanged?.(this.serializeSingleDino(dino));
     return true;
   }
 
@@ -1597,7 +1738,10 @@ export class DinoManager {
 
   public startRiding(dinoId: string): DinoEntity | null {
     const dino = this.getDinoById(dinoId);
-    if (!dino || !dino.tamed || !dino.hasSaddle) return null;
+    if (!dino || !dino.tamed) return null;
+    const cfg = DINO_SPECIES[dino.species];
+    if (!cfg.canMount) return null;
+    if (cfg.saddleItemId && !dino.hasSaddle) return null;
     dino.aiState = 'ridden';
     dino.isCurled = false;
     dino.velocityY = 0;
@@ -1645,6 +1789,7 @@ export class DinoManager {
       maxWeight: dino.maxWeight,
       hasSaddle: dino.hasSaddle,
       tamedPreference: dino.tamedPreference,
+      forageAnchor: dino.forageAnchor ? { ...dino.forageAnchor } : null,
       inventory: dino.inventory.map((it) => ({ ...it })),
     };
 
@@ -1692,7 +1837,14 @@ export class DinoManager {
     }
     spawned.tamedPreference = cryoData.tamedPreference;
     spawned.aiState = cryoData.tamedPreference;
+    spawned.forageAnchor =
+      cryoData.tamedPreference === 'tamed_forage'
+        ? { x: spawnPos.x, z: spawnPos.z }
+        : cryoData.forageAnchor
+        ? { ...cryoData.forageAnchor }
+        : null;
     spawned.inventory = cryoData.inventory.map((it) => ({ ...it }));
+    spawned.forageBagFull = this.isDinoForageBagFull(spawned);
     spawned.yaw = yaw;
     spawned.group.rotation.y = yaw;
     spawned.group.position.copy(spawnPos);
@@ -2040,6 +2192,81 @@ export class DinoManager {
     }
   }
 
+  /** Cộng vật phẩm gia súc tự thu hoạch vào túi đồ riêng của thú (chặn tại giới hạn maxWeight) */
+  private addForagedLootToDino(
+    dino: DinoEntity,
+    loot: Partial<Record<ItemId, number>>
+  ): number {
+    const cfg = DINO_SPECIES[dino.species];
+    let currentWeight = this.getDinoWeight(dino);
+    let addedTotal = 0;
+
+    for (const [rawId, rawQty] of Object.entries(loot)) {
+      const itemId = rawId as ItemId;
+      const qty = Math.floor(rawQty ?? 0);
+      if (qty <= 0) continue;
+
+      const def = ITEMS[itemId];
+      const reduction = cfg.weightReductions[itemId] ?? 0;
+      const unitW = Math.max(0.01, def.weight * (1 - reduction));
+      const room = Math.max(0, dino.maxWeight - currentWeight);
+      const fitQty = Math.min(qty, Math.floor((room + 0.001) / unitW));
+      if (fitQty <= 0) continue;
+
+      this.addItemToDinoInventory(dino, itemId, fitQty);
+      currentWeight += fitQty * unitW;
+      addedTotal += fitQty;
+    }
+
+    dino.forageBagFull = this.isDinoForageBagFull(dino);
+    return addedTotal;
+  }
+
+  /** Hoàn tất 1 lượt ăn bụi quả của Gia súc Tự tìm hoa quả (2 giây) */
+  private completeLivestockForage(dino: DinoEntity): void {
+    const randInt = (min: number, max: number) =>
+      Math.floor(Math.random() * (max - min + 1)) + min;
+
+    if (dino.forageTargetBushId) {
+      this.world.triggerBushForageShake(dino.forageTargetBushId, 15);
+    }
+
+    const rate = this.getEffectiveForageRate(dino);
+    const isMoschops = dino.species === 'moschops';
+    const isOvis = dino.species === 'ovis';
+
+    const berries = Math.max(1, Math.round(randInt(3, 8) * rate));
+    const narcos = Math.max(
+      1,
+      Math.round(randInt(1, 3) * (isMoschops ? rate * 1.4 : rate))
+    );
+    const fibers = Math.max(
+      1,
+      Math.round(randInt(2, 5) * (isMoschops ? rate * 1.3 : isOvis ? rate * 1.35 : rate))
+    );
+
+    const loot: Partial<Record<ItemId, number>> = {
+      berry: berries,
+      narcoberry: narcos,
+      fiber: fibers,
+    };
+
+    // Sản phẩm phụ đặc trưng theo loài gia súc!
+    if (dino.species === 'dodo' && Math.random() < 0.25) {
+      loot.egg = 1;
+    } else if (dino.species === 'giant_bison' && Math.random() < 0.2) {
+      loot.bison_milk = 1;
+    } else if (dino.species === 'phiomia') {
+      // Phiomia ăn bụi quả xong càng nhanh thải Phân khủng long hơn!
+      dino.poopTimer = Math.min(dino.poopTimer, 6 + Math.random() * 6);
+    }
+
+    this.addForagedLootToDino(dino, loot);
+    this.spawnHitParticles(dino.position, 0x4ade80);
+    dino.forageTargetBushId = null;
+    dino.forageSearchCooldown = 0.6;
+  }
+
   public addItemToDinoInventory(dino: DinoEntity, itemId: ItemId, qty: number): void {
     const def = ITEMS[itemId];
     if (def.stackable) {
@@ -2197,7 +2424,7 @@ export class DinoManager {
         }
       }
 
-      // Khủng long định kỳ 45–90 giây thải ra 1 cục Phân khủng long trên mặt đất
+      // Khủng long định kỳ 45–90 giây thải ra 1 cục Phân khủng long (Phiomia nhanh gấp 3 lần!)
       if (
         dino.aiState !== 'dead' &&
         dino.aiState !== 'shoulder' &&
@@ -2207,7 +2434,8 @@ export class DinoManager {
       ) {
         dino.poopTimer -= dt;
         if (dino.poopTimer <= 0) {
-          dino.poopTimer = 45 + Math.random() * 45;
+          const poopMult = cfg.poopRateMultiplier ?? 1.0;
+          dino.poopTimer = (45 + Math.random() * 45) / poopMult;
           const distP = Math.hypot(
             dino.position.x - playerPos.x,
             dino.position.z - playerPos.z
@@ -2461,6 +2689,110 @@ export class DinoManager {
       } else if (dino.aiState === 'tamed_stay') {
         moveSpeed = 0;
         if (cfg.canFly) dino.isFlying = false;
+      } else if (dino.aiState === 'tamed_forage') {
+        // === CHẾ ĐỘ GIA SÚC TỰ TÌM HOA QUẢ QUANH CĂN CỨ (BÁN KÍNH 35M) ===
+        if (cfg.canFly) dino.isFlying = false;
+        if (!dino.forageAnchor) {
+          dino.forageAnchor = { x: dino.position.x, z: dino.position.z };
+        }
+
+        const bagFull = this.isDinoForageBagFull(dino);
+        dino.forageBagFull = bagFull;
+
+        if (bagFull) {
+          // Đạt >= 95% maxWeight -> tạm ngừng tìm kiếm, đứng nghỉ chờ chủ thu hoạch!
+          moveSpeed = 0;
+          dino.forageGrazeTimer = 0;
+          dino.forageTargetBushId = null;
+        } else {
+          const anchor = dino.forageAnchor;
+          const dxA = anchor.x - dino.position.x;
+          const dzA = anchor.z - dino.position.z;
+          const distAnchor = Math.hypot(dxA, dzA);
+
+          if (distAnchor > 35) {
+            // Quá 35 đơn vị khỏi điểm neo -> tự quay đầu trở về gần căn cứ, không bao giờ đi lạc!
+            dino.forageTargetBushId = null;
+            dino.forageGrazeTimer = 0;
+            moveX = dxA / Math.max(0.01, distAnchor);
+            moveZ = dzA / Math.max(0.01, distAnchor);
+            moveSpeed = cfg.walkSpeed * 1.4;
+          } else if (dino.forageGrazeTimer > 0) {
+            // Đang cúi đầu ăn / húc bụi quả trong 2 giây
+            moveSpeed = 0;
+            const prevTimer = dino.forageGrazeTimer;
+            dino.forageGrazeTimer = Math.max(0, dino.forageGrazeTimer - dt);
+            if (prevTimer > 1.05 && dino.forageGrazeTimer <= 1.05 && dino.forageTargetBushId) {
+              this.world.triggerBushForageShake(dino.forageTargetBushId, 0);
+            }
+            if (dino.forageGrazeTimer <= 0) {
+              this.completeLivestockForage(dino);
+            }
+          } else {
+            // Tìm hoặc di chuyển tới bụi quả gần nhất trong bán kính 35m quanh điểm neo
+            let targetBush = dino.forageTargetBushId
+              ? this.world.getResourceById(dino.forageTargetBushId) ?? null
+              : null;
+
+            if (targetBush && (targetBush.depleted || targetBush.forageCooldown > 0)) {
+              targetBush = null;
+              dino.forageTargetBushId = null;
+            }
+
+            dino.forageSearchCooldown = Math.max(0, dino.forageSearchCooldown - dt);
+            if (!targetBush && dino.forageSearchCooldown <= 0) {
+              targetBush = this.world.findNearestForageableBush(
+                anchor.x,
+                anchor.z,
+                dino.position.x,
+                dino.position.z,
+                35
+              );
+              dino.forageTargetBushId = targetBush ? targetBush.id : null;
+              dino.forageSearchCooldown = targetBush ? 0.4 : 1.1;
+            }
+
+            if (targetBush) {
+              const bx = targetBush.x - dino.position.x;
+              const bz = targetBush.z - dino.position.z;
+              const bDist = Math.hypot(bx, bz);
+              const reachDist = Math.max(2.5, dino.colliderRadius * 0.6 + 1.8);
+
+              if (bDist <= reachDist) {
+                dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(bx, bz), dt * 10);
+                dino.forageGrazeTimer = 2.0;
+                this.world.triggerBushForageShake(targetBush.id, 0);
+                moveSpeed = 0;
+              } else {
+                moveX = bx / Math.max(0.01, bDist);
+                moveZ = bz / Math.max(0.01, bDist);
+                moveSpeed = cfg.walkSpeed * 1.25;
+              }
+            } else {
+              // Tạm hết bụi quả sẵn sàng -> đi dạo nhẹ quanh điểm neo chờ hồi 15s
+              dino.wanderTimer -= dt;
+              if (dino.wanderTimer <= 0) {
+                if (Math.random() < 0.45) {
+                  dino.wanderDirX = 0;
+                  dino.wanderDirZ = 0;
+                  dino.wanderTimer = 1.6 + Math.random() * 1.8;
+                } else {
+                  const angleToAnchor = Math.atan2(dxA, dzA);
+                  const chosen =
+                    distAnchor > 18
+                      ? angleToAnchor + (Math.random() - 0.5) * 0.9
+                      : Math.random() * Math.PI * 2;
+                  dino.wanderDirX = Math.sin(chosen);
+                  dino.wanderDirZ = Math.cos(chosen);
+                  dino.wanderTimer = 2.4 + Math.random() * 2.2;
+                }
+              }
+              moveX = dino.wanderDirX;
+              moveZ = dino.wanderDirZ;
+              moveSpeed = Math.hypot(moveX, moveZ) > 0.1 ? cfg.walkSpeed * 0.85 : 0;
+            }
+          }
+        }
       } else {
         // Wander theo tầng sinh thái
         dino.wanderTimer -= dt;
@@ -2832,22 +3164,28 @@ export class DinoManager {
         Math.sin(elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.35) * tailAmp;
     }
 
-    // Cổ vươn nhẹ theo nhịp thở khi đứng yên & chồm tới khi tấn công
+    // Cổ vươn nhẹ theo nhịp thở khi đứng yên, cúi xuống khi gặm bụi quả & chồm tới khi tấn công
+    const isGrazingNow = dino.forageGrazeTimer > 0;
     if (dino.neckPivot) {
       const neckBreath = Math.sin(elapsed * 2.55 + dino.animSeed) * 0.055;
       const lungePitch =
         dino.attackAnimTimer > 0
           ? Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI) * 0.26
+          : isGrazingNow
+          ? 0.36 + Math.sin(elapsed * 7.5 + dino.animSeed) * 0.1
           : 0;
       dino.neckPivot.rotation.x = neckBreath + lungePitch;
     }
 
-    // Đầu quay nhìn xung quanh tự nhiên khi đứng yên & cúi mạnh khi cắn/húc
+    // Đầu quay nhìn xung quanh tự nhiên khi đứng yên, cúi gặm bụi quả hoặc cúi mạnh khi cắn/húc
     if (dino.headPivot) {
       if (dino.attackAnimTimer > 0) {
         const p = Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI);
         dino.headPivot.rotation.x = p * 0.42;
         dino.headPivot.rotation.y *= 0.8;
+      } else if (isGrazingNow) {
+        dino.headPivot.rotation.x = 0.48 + Math.sin(elapsed * 8.2 + dino.animSeed) * 0.16;
+        dino.headPivot.rotation.y = Math.sin(elapsed * 4.5 + dino.animSeed) * 0.16;
       } else {
         dino.headPivot.rotation.x = Math.sin(elapsed * 2.1 + dino.animSeed) * 0.06;
         const lookYaw =
@@ -2859,12 +3197,14 @@ export class DinoManager {
       }
     }
 
-    // Hàm dưới há rộng khi cắn / gầm / phun nguyên tố & hơi hé gầm gừ khi đuổi đánh!
+    // Hàm dưới há rộng khi cắn / gầm / phun nguyên tố, nhai nhẹ khi ăn bụi quả & hơi hé gầm gừ khi đuổi đánh!
     const animateJaw = (jaw: THREE.Group, phaseOffset: number) => {
       let targetOpen = 0.02 + Math.max(0, Math.sin(elapsed * 2.55 + dino.animSeed + phaseOffset)) * 0.04;
       if (dino.attackAnimTimer > 0) {
         const p = Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI);
         targetOpen = 0.08 + p * 0.56;
+      } else if (isGrazingNow) {
+        targetOpen = 0.06 + Math.abs(Math.sin(elapsed * 8.5 + phaseOffset)) * 0.24;
       } else if (dino.aiState === 'chase' || dino.aiState === 'warning') {
         targetOpen = 0.16 + Math.sin(elapsed * 7.5 + phaseOffset) * 0.08;
       }
@@ -2980,6 +3320,8 @@ export class DinoManager {
       maxWeight: d.maxWeight,
       hasSaddle: d.hasSaddle,
       tamedPreference: d.tamedPreference,
+      behavior: d.tamedPreference,
+      forageAnchor: d.forageAnchor ? { ...d.forageAnchor } : null,
       isShoulder: d.aiState === 'shoulder',
       position: { x: d.position.x, y: d.position.y, z: d.position.z },
       yaw: d.yaw,
@@ -3049,6 +3391,10 @@ export class DinoManager {
         tamingProgress: Math.round(d.tamingProgress),
         hasSaddle: d.hasSaddle,
         isFlying: d.isFlying,
+        isForageBagFull: d.tamed ? this.isDinoForageBagFull(d) : false,
+        isGrazing: d.forageGrazeTimer > 0,
+        forageAnchor: d.tamed && d.forageAnchor ? { ...d.forageAnchor } : null,
+        inventory: d.tamed ? d.inventory.map((it) => ({ ...it })) : undefined,
       });
       if (out.length >= 34) break;
     }
@@ -3076,8 +3422,23 @@ export class DinoManager {
       dino.tamingProgress = st.tamingProgress;
       dino.hasSaddle = st.hasSaddle;
       if (dino.saddleMesh) dino.saddleMesh.visible = st.hasSaddle;
+      if (st.tamed && Array.isArray(st.inventory)) {
+        dino.inventory = st.inventory.map((it) => ({ ...it }));
+      }
+      if (st.tamed && st.forageAnchor !== undefined) {
+        dino.forageAnchor = st.forageAnchor ? { ...st.forageAnchor } : null;
+      }
+      dino.forageBagFull = Boolean(st.isForageBagFull);
+      dino.forageGrazeTimer = st.isGrazing ? 0.5 : 0;
       if (dino.aiState !== 'ridden' && dino.aiState !== 'shoulder') {
         dino.aiState = st.aiState;
+        if (
+          st.aiState === 'tamed_follow' ||
+          st.aiState === 'tamed_stay' ||
+          st.aiState === 'tamed_forage'
+        ) {
+          dino.tamedPreference = st.aiState;
+        }
         dino.isFlying = st.isFlying;
         const existingTarget = this.remoteTargets.get(st.id);
         if (existingTarget) {
@@ -3113,6 +3474,26 @@ export class DinoManager {
       hit.torporDot ?? 0,
       hit.torporDotDuration ?? 0
     );
+  }
+
+  public applyRemoteDinoState(sd: SerializedTamedDino): void {
+    const existing = this.getDinoById(sd.id);
+    if (!existing) return;
+    const resolvedPref: TamedBehaviorMode =
+      sd.behavior === 'tamed_forage' || sd.tamedPreference === 'tamed_forage'
+        ? 'tamed_forage'
+        : sd.behavior === 'tamed_stay' || sd.tamedPreference === 'tamed_stay'
+        ? 'tamed_stay'
+        : 'tamed_follow';
+    existing.tamedPreference = resolvedPref;
+    if (existing.aiState !== 'ridden' && existing.aiState !== 'shoulder') {
+      existing.aiState = resolvedPref;
+    }
+    existing.forageAnchor = sd.forageAnchor ? { ...sd.forageAnchor } : existing.forageAnchor;
+    if (Array.isArray(sd.inventory)) {
+      existing.inventory = sd.inventory.map((it) => ({ ...it }));
+    }
+    existing.forageBagFull = this.isDinoForageBagFull(existing);
   }
 
   public applyRemoteDinoTamed(sd: SerializedTamedDino, tamerName: string): void {
@@ -3179,10 +3560,25 @@ export class DinoManager {
       spawned.tamed = true;
       spawned.tamingProgress = 100;
       spawned.hasSaddle = Boolean(sd.hasSaddle);
-      spawned.tamedPreference = sd.tamedPreference === 'tamed_stay' ? 'tamed_stay' : 'tamed_follow';
+      const rawPref = sd.behavior ?? sd.tamedPreference;
+      spawned.tamedPreference =
+        rawPref === 'tamed_forage' && DINO_SPECIES[sd.species].canAutoForage
+          ? 'tamed_forage'
+          : rawPref === 'tamed_stay'
+          ? 'tamed_stay'
+          : 'tamed_follow';
+      spawned.forageAnchor =
+        sd.forageAnchor &&
+        typeof sd.forageAnchor.x === 'number' &&
+        typeof sd.forageAnchor.z === 'number'
+          ? { x: sd.forageAnchor.x, z: sd.forageAnchor.z }
+          : spawned.tamedPreference === 'tamed_forage'
+          ? { x: sd.position.x, z: sd.position.z }
+          : null;
       spawned.inventory = Array.isArray(sd.inventory)
         ? sd.inventory.map((it) => ({ ...it }))
         : [];
+      spawned.forageBagFull = this.isDinoForageBagFull(spawned);
       spawned.yaw = sd.yaw ?? 0;
       spawned.group.rotation.y = spawned.yaw;
       if (spawned.saddleMesh) {

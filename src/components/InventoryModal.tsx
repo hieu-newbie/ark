@@ -1353,6 +1353,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                                 <span className="font-semibold text-emerald-300">
                                   {saddleName
                                     ? saddleName
+                                    : sp.canMount
+                                    ? 'Không cần yên (Cưỡi thẳng)'
                                     : sp.isShoulderPet
                                     ? 'Đeo lên vai'
                                     : 'Thú cưng'}

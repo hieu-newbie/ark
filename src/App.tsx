@@ -13,6 +13,7 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { Engine } from './game/Engine';
 import { InputManager } from './game/InputManager';
 import { useGameStore } from './store/gameStore';
+import { TamedBehaviorMode } from './types/game';
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -267,7 +268,7 @@ export const App: React.FC = () => {
     engineRef.current?.dinos.feedTamedDino(dinoId);
   };
 
-  const handleSetBehavior = (dinoId: string, mode: 'tamed_follow' | 'tamed_stay') => {
+  const handleSetBehavior = (dinoId: string, mode: TamedBehaviorMode) => {
     engineRef.current?.dinos.setTamedBehavior(dinoId, mode);
   };
 
@@ -305,6 +306,10 @@ export const App: React.FC = () => {
 
   const handleTransferFromDino = (dinoId: string, dinoItemUid: string) => {
     engineRef.current?.dinos.transferFromDino(dinoId, dinoItemUid);
+  };
+
+  const handleTransferAllFromDino = (dinoId: string) => {
+    engineRef.current?.dinos.transferAllFromDino(dinoId);
   };
 
   const handleRequestLock = () => {
@@ -419,6 +424,7 @@ export const App: React.FC = () => {
               onCaptureCryopod={handleCaptureDinoById}
               onTransferToDino={handleTransferToDino}
               onTransferFromDino={handleTransferFromDino}
+              onTransferAllFromDino={handleTransferAllFromDino}
             />
           )}
         </>

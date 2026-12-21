@@ -1537,6 +1537,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const toastMsg =
       target.itemId === 'medical_brew'
         ? `Đã uống ${def.name} (+${hpAdd} Máu, +${waterAdd} Nước)`
+        : target.itemId === 'bison_milk'
+        ? `Đã uống ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước, +${hpAdd} Máu)`
+        : target.itemId === 'egg'
+        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
         : target.itemId === 'cooked_meat'
         ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
         : target.itemId === 'narcoberry'

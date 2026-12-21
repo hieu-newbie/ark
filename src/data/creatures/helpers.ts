@@ -37,6 +37,9 @@ export interface CreatureInput {
   canSwim?: boolean;
   canJump?: boolean;
   canCarry?: boolean;
+  canAutoForage?: boolean;
+  forageRate?: number;
+  poopRateMultiplier?: number;
   hasRage?: boolean;
   shoulderWeightMult?: number;
   shoulderInsulates?: boolean;
@@ -295,6 +298,9 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
     canSwim: isSwim,
     canJump: Boolean(c.canJump),
     canCarry: Boolean(c.canCarry),
+    canAutoForage: Boolean(c.canAutoForage),
+    forageRate: c.forageRate ?? 1.0,
+    poopRateMultiplier: c.poopRateMultiplier ?? 1.0,
     hasRage: Boolean(c.hasRage),
     shoulderWeightMult: c.shoulderWeightMult,
     shoulderInsulates: c.shoulderInsulates,

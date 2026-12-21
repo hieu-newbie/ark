@@ -19,6 +19,8 @@ export type ResourceItemKey =
   | 'raw_meat'
   | 'cooked_meat'
   | 'raw_fish'
+  | 'egg'
+  | 'bison_milk'
   | 'spoiled_meat'
   | 'dino_poop'
   | 'poison_narcotic'
@@ -213,6 +215,7 @@ export interface CreatureAccessories {
   birdPet?: boolean; // Dáng chim 2 chân + mỏ cong (Dodo, Parrot)
   frogBody?: boolean; // Dáng ếch không đuôi (Beelzebufo)
   beaverTail?: boolean; // Đuôi dẹt rộng (Castoroides)
+  woollyBody?: boolean; // Bộ lông cừu trắng dày xốp (Ovis)
 }
 
 export interface CreatureSkillConfig {
@@ -263,6 +266,9 @@ export type DinoSpecies =
   | 'brontosaurus'
   | 'parasaur'
   | 'dodo'
+  | 'moschops'
+  | 'phiomia'
+  | 'ovis'
   | 'yutyrannus'
   | 'daeodon'
   | 'maewing'
@@ -339,6 +345,8 @@ export type DinoVariant = 'normal' | 'tek' | 'alpha';
 
 export type DinoSizeClass = 'small' | 'medium' | 'large';
 
+export type TamedBehaviorMode = 'tamed_follow' | 'tamed_stay' | 'tamed_forage';
+
 export type DinoAIState =
   | 'wander'
   | 'flee'
@@ -350,6 +358,7 @@ export type DinoAIState =
   | 'dead'
   | 'tamed_follow'
   | 'tamed_stay'
+  | 'tamed_forage'
   | 'ridden'
   | 'shoulder'
   | 'carried';
@@ -366,7 +375,8 @@ export interface CryopodDinoData {
   maxStamina: number;
   maxWeight: number;
   hasSaddle: boolean;
-  tamedPreference: 'tamed_follow' | 'tamed_stay';
+  tamedPreference: TamedBehaviorMode;
+  forageAnchor?: { x: number; z: number } | null;
   inventory: InventoryItem[];
 }
 
@@ -566,6 +576,9 @@ export interface CreatureConfig {
   canSwim?: boolean;
   canJump?: boolean;
   canCarry?: boolean;
+  canAutoForage?: boolean; // Có thể bật chế độ Tự tìm hoa quả (Gia súc/Ăn cỏ)
+  forageRate?: number; // Hệ số năng suất tìm hoa quả (mặc định 1.0)
+  poopRateMultiplier?: number; // Hệ số tốc độ thải Phân khủng long (Phiomia = 3.0)
   hasRage?: boolean; // Thanh Cuồng nộ cho Giganotosaurus
   shoulderWeightMult?: number; // vd: 0.5 cho Cat (-50%), 0.75 cho Drakeling/Sinomacrops
   shoulderInsulates?: boolean; // Otter điều hòa nhiệt độ
@@ -653,6 +666,10 @@ export interface DinoSnapshot {
   canFly: boolean;
   canSwim: boolean;
   canCarry: boolean;
+  canAutoForage: boolean;
+  forageRate: number;
+  isForageBagFull: boolean;
+  isGrazing: boolean;
   isFlying: boolean;
   isCurled: boolean;
   isBolaTrapped: boolean;

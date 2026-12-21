@@ -6,6 +6,7 @@ import {
   DinoSpecies,
   DinoVariant,
   GameMultipliers,
+  InventoryItem,
   LobbyMember,
   MultiplayerRole,
   RemotePlayerMarker,
@@ -56,6 +57,10 @@ export interface NetDinoState {
   tamingProgress: number;
   hasSaddle: boolean;
   isFlying: boolean;
+  isForageBagFull?: boolean;
+  isGrazing?: boolean;
+  forageAnchor?: { x: number; z: number } | null;
+  inventory?: InventoryItem[];
 }
 
 export interface NetDinoHitPayload {
@@ -127,6 +132,7 @@ type NetPacket =
   | { type: 'resource_hit'; resourceId: string; damage: number; depleted: boolean }
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
   | { type: 'dino_tamed'; dino: SerializedTamedDino; tamerName: string }
+  | { type: 'dino_state'; dino: SerializedTamedDino }
   | { type: 'chat'; message: ChatMessage };
 
 export interface MultiplayerHandlers {
@@ -143,6 +149,7 @@ export interface MultiplayerHandlers {
   applyRemoteResourceHit: (resourceId: string, damage: number, depleted: boolean) => void;
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
   applyRemoteDinoTamed: (dino: SerializedTamedDino, tamerName: string) => void;
+  applyRemoteDinoState: (dino: SerializedTamedDino) => void;
   onNetworkRoleChanged: (role: MultiplayerRole) => void;
 }
 
@@ -720,6 +727,12 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'dino_state') {
+      this.handlers.applyRemoteDinoState(packet.dino);
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
     if (packet.type === 'chat') {
       const sender = this.members.find((m) => m.peerId === conn.peer);
       const cleanMsg: ChatMessage = {
@@ -804,6 +817,11 @@ export class MultiplayerManager {
 
     if (packet.type === 'dino_tamed') {
       this.handlers.applyRemoteDinoTamed(packet.dino, packet.tamerName);
+      return;
+    }
+
+    if (packet.type === 'dino_state') {
+      this.handlers.applyRemoteDinoState(packet.dino);
       return;
     }
 
@@ -979,6 +997,11 @@ export class MultiplayerManager {
       useGameStore.getState().pushChatMessage(msg);
       this.broadcastFromHost({ type: 'chat', message: msg });
     }
+  }
+
+  public emitDinoState(dino: SerializedTamedDino): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({ type: 'dino_state', dino });
   }
 
   public sendChat(rawText: string): void {

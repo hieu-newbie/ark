@@ -28,6 +28,7 @@ export interface WorldResourceNode extends ResourceNodeData {
   baseScale: number;
   shakeTimer: number;
   respawnAnim: number;
+  forageCooldown: number;
 }
 
 interface HitParticle {
@@ -1169,6 +1170,7 @@ export class World {
       baseScale: kind === 'fish' ? 1 : baseScale,
       shakeTimer: 0,
       respawnAnim: 1,
+      forageCooldown: 0,
     };
 
     this.resources.push(node);
@@ -1994,6 +1996,70 @@ export class World {
     return gains;
   }
 
+  public getResourceById(id: string): WorldResourceNode | undefined {
+    return this.resources.find((r) => r.id === id);
+  }
+
+  /**
+   * Tìm bụi quả (`bush`) gần nhất nằm trong bán kính `maxAnchorRadius` (35m) quanh điểm neo `anchor`
+   * mà chưa bị phá và đã hết thời gian hồi 15 giây cho chế độ Gia súc Tự tìm hoa quả.
+   */
+  public findNearestForageableBush(
+    anchorX: number,
+    anchorZ: number,
+    dinoX: number,
+    dinoZ: number,
+    maxAnchorRadius = 35
+  ): WorldResourceNode | null {
+    const maxAnchorSq = maxAnchorRadius * maxAnchorRadius;
+    const minCx = Math.floor((anchorX - maxAnchorRadius) / GRID_CELL_SIZE);
+    const maxCx = Math.floor((anchorX + maxAnchorRadius) / GRID_CELL_SIZE);
+    const minCz = Math.floor((anchorZ - maxAnchorRadius) / GRID_CELL_SIZE);
+    const maxCz = Math.floor((anchorZ + maxAnchorRadius) / GRID_CELL_SIZE);
+
+    let best: WorldResourceNode | null = null;
+    let bestDinoDistSq = Infinity;
+
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const list = this.spatialGrid.get(cellKey(cx, cz));
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const node = list[i];
+          if (node.kind !== 'bush' || node.depleted || node.forageCooldown > 0) continue;
+
+          const dax = node.x - anchorX;
+          const daz = node.z - anchorZ;
+          if (dax * dax + daz * daz > maxAnchorSq) continue;
+
+          const ddx = node.x - dinoX;
+          const ddz = node.z - dinoZ;
+          const dSq = ddx * ddx + ddz * ddz;
+          if (dSq < bestDinoDistSq) {
+            bestDinoDistSq = dSq;
+            best = node;
+          }
+        }
+      }
+    }
+
+    return best;
+  }
+
+  /** Rung nhẹ bụi quả khi gia súc ăn & đặt cooldown (15s) mà KHÔNG phá hủy bụi quả của người chơi */
+  public triggerBushForageShake(bushId: string, cooldownSec = 15): boolean {
+    const node = this.resources.find((r) => r.id === bushId);
+    if (!node || node.kind !== 'bush' || node.depleted) return false;
+    node.shakeTimer = Math.max(node.shakeTimer, 0.36);
+    if (cooldownSec > 0) {
+      node.forageCooldown = cooldownSec;
+    }
+    if (node.group.visible) {
+      this.spawnHitParticles(node);
+    }
+    return true;
+  }
+
   public getDepletedResourceIds(): string[] {
     const out: string[] = [];
     for (const node of this.resources) {
@@ -2104,6 +2170,10 @@ export class World {
 
     for (let i = 0; i < this.resources.length; i++) {
       const node = this.resources[i];
+
+      if (node.forageCooldown > 0) {
+        node.forageCooldown = Math.max(0, node.forageCooldown - dt);
+      }
 
       if (node.depleted) {
         node.respawnTimer -= dt;

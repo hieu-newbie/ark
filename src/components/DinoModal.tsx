@@ -1,5 +1,7 @@
 import React from 'react';
 import {
+  AlertTriangle,
+  ArrowDownToLine,
   ArrowLeftRight,
   Cat,
   Cherry,
@@ -13,13 +15,14 @@ import {
   ShieldCheck,
   Snowflake,
   Sparkles,
+  Sprout,
   X,
   Zap,
 } from 'lucide-react';
 import { DINO_SPECIES, HABITAT_LABELS } from '../data/dinos';
 import { ITEMS } from '../data/items';
 import { countItemInList, useGameStore } from '../store/gameStore';
-import { DinoSnapshot, ItemId } from '../types/game';
+import { DinoSnapshot, ItemId, TamedBehaviorMode } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
 interface DinoModalProps {
@@ -29,13 +32,14 @@ interface DinoModalProps {
   onForceNarco: (dinoId: string) => void;
   onForceNarcotic: (dinoId: string) => void;
   onFeedHeal: (dinoId: string) => void;
-  onSetBehavior: (dinoId: string, mode: 'tamed_follow' | 'tamed_stay') => void;
+  onSetBehavior: (dinoId: string, mode: TamedBehaviorMode) => void;
   onEquipSaddle: (dinoId: string) => void;
   onMount: (dinoId: string) => void;
   onEquipShoulder: (dinoId: string) => void;
   onCaptureCryopod: (dinoId: string) => void;
   onTransferToDino: (dinoId: string, playerItemUid: string) => void;
   onTransferFromDino: (dinoId: string, dinoItemUid: string) => void;
+  onTransferAllFromDino: (dinoId: string) => void;
 }
 
 export const DinoModal: React.FC<DinoModalProps> = ({
@@ -52,6 +56,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
   onCaptureCryopod,
   onTransferToDino,
   onTransferFromDino,
+  onTransferAllFromDino,
 }) => {
   const playerItems = useGameStore((s) => s.items);
   const cfg = DINO_SPECIES[dino.species];
@@ -337,8 +342,14 @@ export const DinoModal: React.FC<DinoModalProps> = ({
           {/* BẢNG QUẢN LÝ THÚ (Đã thuần hóa) */}
           {dino.tamed && (
             <div className="space-y-3">
-              {/* Hành vi & hồi máu */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {/* Hành vi AI: Đi theo tôi / Đứng yên / Tự tìm hoa quả (+ Hồi máu) */}
+              <div
+                className={`grid gap-2 ${
+                  dino.canAutoForage
+                    ? 'grid-cols-2 sm:grid-cols-4'
+                    : 'grid-cols-2 sm:grid-cols-3'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => onSetBehavior(dino.id, 'tamed_follow')}
@@ -348,7 +359,7 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                       : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <Footprints className="w-4 h-4" />
+                  <Footprints className="w-4 h-4 shrink-0" />
                   <span>Đi theo tôi</span>
                 </button>
 
@@ -361,24 +372,64 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                       : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <Hand className="w-4 h-4" />
+                  <Hand className="w-4 h-4 shrink-0" />
                   <span>Đứng yên</span>
                 </button>
+
+                {dino.canAutoForage && (
+                  <button
+                    type="button"
+                    onClick={() => onSetBehavior(dino.id, 'tamed_forage')}
+                    className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition cursor-pointer active:scale-95 ${
+                      dino.aiState === 'tamed_forage'
+                        ? 'border-lime-400 bg-lime-500/25 text-lime-100 shadow-[0_0_12px_rgba(163,230,53,0.3)]'
+                        : 'border-lime-400/30 bg-lime-500/10 text-lime-200 hover:bg-lime-500/20'
+                    }`}
+                  >
+                    <span>🌾 Tự tìm hoa quả</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
                   disabled={acceptedFoodOwned <= 0 || dino.hp >= dino.maxHp}
                   onClick={() => onFeedHeal(dino.id)}
-                  className={`col-span-2 sm:col-span-1 flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition ${
+                  className={`${
+                    dino.canAutoForage ? '' : 'col-span-2 sm:col-span-1'
+                  } flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition ${
                     acceptedFoodOwned > 0 && dino.hp < dino.maxHp
                       ? 'border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/30 text-white cursor-pointer active:scale-95'
                       : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
                   }`}
                 >
-                  <Heart className="w-4 h-4 text-rose-400" />
+                  <Heart className="w-4 h-4 text-rose-400 shrink-0" />
                   <span>{dino.hp >= dino.maxHp ? 'Đầy máu' : 'Hồi máu (+45)'}</span>
                 </button>
               </div>
+
+              {/* Trạng thái Gia súc Tự tìm hoa quả */}
+              {dino.canAutoForage && dino.aiState === 'tamed_forage' && (
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-xs font-semibold ${
+                    dino.isForageBagFull
+                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
+                      : 'border-lime-400/40 bg-lime-500/12 text-lime-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {dino.isForageBagFull ? (
+                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                    ) : (
+                      <Sprout className="w-4 h-4 text-lime-300 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {dino.isForageBagFull
+                        ? 'Túi đồ đầy — Cần thu hoạch để thú tiếp tục đi tìm ăn!'
+                        : `Đang tự tìm hoa quả quanh căn cứ (35m) • Năng suất x${dino.forageRate.toFixed(1)}`}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Đeo lên vai (Thú vai / Pyromane) & Lắp yên + Cưỡi ngay */}
               {dino.isShoulderPet && (
@@ -392,8 +443,8 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                 </button>
               )}
 
-              {dino.canMount && saddleDef ? (
-                dino.hasSaddle ? (
+              {dino.canMount ? (
+                !saddleDef || dino.hasSaddle ? (
                   <button
                     type="button"
                     onClick={() => onMount(dino.id)}
@@ -405,6 +456,8 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                         ? 'Cưỡi bay ngay'
                         : dino.habitat === 'aquatic'
                         ? 'Cưỡi bơi ngay'
+                        : !saddleDef
+                        ? 'Cưỡi ngay (Không cần yên)'
                         : 'Cưỡi ngay'}
                     </span>
                   </button>
@@ -488,32 +541,49 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                   )}
                 </div>
 
-                <div className="rounded-2xl border border-white/10 bg-slate-950/55 p-3">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-emerald-300 mb-2">
-                    <span>Túi của {dino.displayName} (Chạm để lấy)</span>
-                    <span className="tabular-nums text-slate-300">
-                      {dino.weight}/{dino.maxWeight}
-                    </span>
+                <div className="rounded-2xl border border-white/10 bg-slate-950/55 p-3 flex flex-col justify-between gap-2.5">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] font-bold text-emerald-300 mb-2">
+                      <span>Túi của {dino.displayName} (Chạm lấy lẻ)</span>
+                      <span
+                        className={`tabular-nums ${
+                          dino.isForageBagFull ? 'text-amber-300' : 'text-slate-300'
+                        }`}
+                      >
+                        {dino.weight}/{dino.maxWeight}
+                      </span>
+                    </div>
+                    {dino.inventory.length === 0 ? (
+                      <div className="text-[11px] text-slate-500 text-center py-3">
+                        Chưa chứa vật phẩm nào
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                        {dino.inventory.map((it) => (
+                          <button
+                            key={it.uid}
+                            type="button"
+                            onClick={() => onTransferFromDino(dino.id, it.uid)}
+                            className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 hover:bg-sky-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-100 transition cursor-pointer active:scale-95"
+                          >
+                            <ItemIcon itemId={it.itemId} className="w-3.5 h-3.5" />
+                            <span>{ITEMS[it.itemId].shortName}</span>
+                            <span className="text-emerald-300 tabular-nums">x{it.quantity}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  {dino.inventory.length === 0 ? (
-                    <div className="text-[11px] text-slate-500 text-center py-3">
-                      Chưa chứa vật phẩm nào
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
-                      {dino.inventory.map((it) => (
-                        <button
-                          key={it.uid}
-                          type="button"
-                          onClick={() => onTransferFromDino(dino.id, it.uid)}
-                          className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 hover:bg-sky-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-100 transition cursor-pointer"
-                        >
-                          <ItemIcon itemId={it.itemId} className="w-3.5 h-3.5" />
-                          <span>{ITEMS[it.itemId].shortName}</span>
-                          <span className="text-emerald-300 tabular-nums">x{it.quantity}</span>
-                        </button>
-                      ))}
-                    </div>
+
+                  {dino.inventory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onTransferAllFromDino(dino.id)}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-lime-400 hover:from-emerald-400 hover:to-lime-300 px-3 py-2 text-xs font-extrabold text-slate-950 shadow-md transition cursor-pointer active:scale-95"
+                    >
+                      <ArrowDownToLine className="w-4 h-4 shrink-0" />
+                      <span>Lấy tất cả về túi</span>
+                    </button>
                   )}
                 </div>
               </div>

@@ -14,6 +14,7 @@ import {
   Crosshair,
   DoorOpen,
   Droplets,
+  Egg,
   Fish,
   Flame,
   FlaskConical,
@@ -21,6 +22,7 @@ import {
   Gem,
   HeartPulse,
   Layers,
+  Milk,
   Mountain,
   MoveUpRight,
   OctagonAlert,
@@ -80,6 +82,10 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
       return <Flame className={cls} />;
     case 'raw_fish':
       return <Fish className={cls} />;
+    case 'egg':
+      return <Egg className={cls} />;
+    case 'bison_milk':
+      return <Milk className={cls} />;
     case 'spoiled_meat':
       return <Biohazard className={cls} />;
     case 'dino_poop':
