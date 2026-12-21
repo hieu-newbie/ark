@@ -1,19 +1,32 @@
 import React from 'react';
-import { ArrowLeftRight, Binoculars, Bird, Flame, LogOut } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Binoculars,
+  Bird,
+  Flame,
+  Lightbulb,
+  LogOut,
+  Sailboat,
+  Ship,
+} from 'lucide-react';
 import { DINO_SPECIES } from '../data/dinos';
-import { isBuildingItem, isPureTrapItem, ITEMS } from '../data/items';
+import { isBoatItem, isBuildingItem, isPureTrapItem, ITEMS } from '../data/items';
 import { countItemInList, useGameStore } from '../store/gameStore';
 import { RifleAmmoKey } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
 interface HotbarProps {
   onDismount?: () => void;
+  onExitBoat?: () => void;
+  onToggleBoatHeadlight?: (boatId: string) => void;
   onToggleCarry?: () => void;
   onUseSkill?: () => void;
 }
 
 export const Hotbar: React.FC<HotbarProps> = ({
   onDismount,
+  onExitBoat,
+  onToggleBoatHeadlight,
   onToggleCarry,
   onUseSkill,
 }) => {
@@ -35,7 +48,9 @@ export const Hotbar: React.FC<HotbarProps> = ({
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
   const activeStationId = useGameStore((s) => s.activeStationId);
+  const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
   const riddenDino = useGameStore((s) => s.riddenDino);
+  const mountedBoatSnapshot = useGameStore((s) => s.mountedBoatSnapshot);
 
   if (
     isDead ||
@@ -45,7 +60,8 @@ export const Hotbar: React.FC<HotbarProps> = ({
     isSettingsOpen ||
     isLobbyOpen ||
     activeDinoModalId ||
-    activeStationId
+    activeStationId ||
+    activeBoatModalId
   )
     return null;
 
@@ -122,6 +138,63 @@ export const Hotbar: React.FC<HotbarProps> = ({
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>Xuống thú [E]</span>
+        </button>
+      </div>
+    );
+  }
+
+  // Thanh điều khiển khi đang lái Thuyền (Bè Gỗ / Thuyền Máy vượt đại dương)
+  if (mountedBoatSnapshot) {
+    const isMotor = mountedBoatSnapshot.kind === 'motorboat';
+    return (
+      <div
+        style={{ bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))' }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-cyan-400/55 bg-slate-950/86 px-3.5 py-2 backdrop-blur-md shadow-2xl max-w-[94vw]"
+      >
+        <div className="flex items-center gap-2 text-xs leading-tight">
+          {isMotor ? (
+            <Ship className="w-5 h-5 text-cyan-300 shrink-0" />
+          ) : (
+            <Sailboat className="w-5 h-5 text-amber-300 shrink-0" />
+          )}
+          <div>
+            <div className="font-extrabold text-cyan-200 tabular-nums">
+              Đang lái: {mountedBoatSnapshot.name} • Tốc độ {mountedBoatSnapshot.speed}/
+              {mountedBoatSnapshot.maxSpeed}
+            </div>
+            <div className="text-[10px] text-slate-300 tabular-nums">
+              HP {mountedBoatSnapshot.hp.toLocaleString('vi-VN')}/
+              {mountedBoatSnapshot.maxHp.toLocaleString('vi-VN')} • Boong chở:{' '}
+              {mountedBoatSnapshot.passengerCount}/{mountedBoatSnapshot.maxDinos} thú • WASD /
+              Joystick điều khiển
+            </div>
+          </div>
+        </div>
+
+        {mountedBoatSnapshot.hasHeadlight && (
+          <button
+            type="button"
+            onClick={() => onToggleBoatHeadlight?.(mountedBoatSnapshot.id)}
+            className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold active:scale-95 transition cursor-pointer ${
+              mountedBoatSnapshot.headlightOn
+                ? 'border-amber-300 bg-amber-500/30 text-amber-100'
+                : 'border-white/20 bg-white/10 hover:bg-white/20 text-slate-200'
+            }`}
+          >
+            <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
+            <span>{mountedBoatSnapshot.headlightOn ? 'Đèn: BẬT [F]' : 'Đèn: TẮT [F]'}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => onExitBoat?.()}
+          className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/25 hover:bg-amber-500/40 px-3 py-1.5 text-xs font-bold text-amber-100 active:scale-95 transition cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Rời lái [E]</span>
         </button>
       </div>
     );
@@ -225,6 +298,11 @@ export const Hotbar: React.FC<HotbarProps> = ({
               <Binoculars className="w-3 h-3" />
               <span>{isSpyglassZoomed ? 'Tắt phóng đại' : 'Phóng đại 3x (Chuột phải)'}</span>
             </button>
+          )}
+          {isBoatItem(activeItem.itemId) && (
+            <span className="text-cyan-300 text-[10px]">
+              • Nhìn ra mặt nước (bóng xanh) → Chuột trái hạ thủy • [R]: Xoay
+            </span>
           )}
           {isBuildingItem(activeItem.itemId) && (
             <span className="text-emerald-300 text-[10px]">

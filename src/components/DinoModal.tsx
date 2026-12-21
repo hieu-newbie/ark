@@ -17,7 +17,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { DINO_SPECIES, HABITAT_LABELS } from '../data/dinos';
-import { ITEMS } from '../data/items';
+import { getAcceptedSaddleIds, ITEMS } from '../data/items';
+import { getEngramForItem } from '../data/recipes';
 import { countItemInList, MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
 import { DinoSnapshot, FollowDistanceMode, ItemId, TamedBehavior } from '../types/game';
 import { ItemIcon } from './ItemIcon';
@@ -104,9 +105,22 @@ export const DinoModal: React.FC<DinoModalProps> = ({
       )}%`
     : `+${Math.round(cfg.tamingPerFeed * tamingMult)}%`;
   const saddleDef = dino.saddleItemId ? ITEMS[dino.saddleItemId] : null;
-  const saddleOwned = dino.saddleItemId
-    ? countItemInList(playerItems, dino.saddleItemId)
-    : 0;
+  const saddleEngram = dino.saddleItemId ? getEngramForItem(dino.saddleItemId) : undefined;
+  const acceptedSaddles = dino.saddleItemId
+    ? getAcceptedSaddleIds(dino.species, dino.saddleItemId)
+    : [];
+  const ownedCompatibleSaddleId =
+    acceptedSaddles.find((sid) => countItemInList(playerItems, sid) > 0) ?? null;
+  const saddleOwned = acceptedSaddles.reduce(
+    (sum, sid) => sum + countItemInList(playerItems, sid),
+    0
+  );
+  const equippedSaddleDef =
+    dino.hasSaddle && dino.equippedSaddle
+      ? ITEMS[dino.equippedSaddle]
+      : dino.hasSaddle && saddleDef
+      ? saddleDef
+      : null;
 
   const hpPct = Math.max(0, Math.min(100, (dino.hp / dino.maxHp) * 100));
   const torporPct = Math.max(0, Math.min(100, (dino.torpor / dino.maxTorpor) * 100));
@@ -752,41 +766,74 @@ export const DinoModal: React.FC<DinoModalProps> = ({
 
               {dino.canMount ? (
                 !saddleDef || dino.hasSaddle ? (
-                  <button
-                    type="button"
-                    onClick={() => onMount(dino.id)}
-                    className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 px-4 py-3 text-sm sm:text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-950/60 transition cursor-pointer active:scale-95"
-                  >
-                    <ShieldCheck className="w-5 h-5" />
-                    <span>
-                      {dino.canFly
-                        ? 'Cưỡi bay ngay'
-                        : dino.habitat === 'aquatic'
-                        ? 'Cưỡi bơi ngay'
-                        : !saddleDef
-                        ? 'Cưỡi ngay (Không cần yên)'
-                        : 'Cưỡi ngay'}
-                    </span>
-                  </button>
+                  <div className="space-y-2">
+                    {equippedSaddleDef && (
+                      <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-100">
+                        <span className="flex items-center gap-1.5 font-bold">
+                          <Shield className="w-4 h-4 text-emerald-300 shrink-0" />
+                          <span>Đã lắp: {equippedSaddleDef.name}</span>
+                        </span>
+                        {dino.saddleArmor > 0 && (
+                          <span className="rounded-lg bg-emerald-500/25 border border-emerald-300/40 px-2 py-0.5 text-[11px] font-extrabold text-emerald-200 tabular-nums">
+                            +{dino.saddleArmor} Giáp
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onMount(dino.id)}
+                      className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 px-4 py-3 text-sm sm:text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-950/60 transition cursor-pointer active:scale-95"
+                    >
+                      <ShieldCheck className="w-5 h-5" />
+                      <span>
+                        {dino.canFly
+                          ? 'Cưỡi bay ngay'
+                          : dino.habitat === 'aquatic'
+                          ? 'Cưỡi bơi ngay'
+                          : !saddleDef
+                          ? 'Cưỡi ngay (Không cần yên)'
+                          : 'Cưỡi ngay'}
+                      </span>
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
                     disabled={saddleOwned <= 0}
                     onClick={() => onEquipSaddle(dino.id)}
-                    className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-left transition ${
+                    className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-left transition ${
                       saddleOwned > 0
                         ? 'border-amber-400/70 bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 cursor-pointer active:scale-95'
-                        : 'border-white/10 bg-white/5 text-slate-400 cursor-not-allowed'
+                        : 'border-white/15 bg-white/5 text-slate-300 cursor-not-allowed'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <Shield className="w-5 h-5 text-amber-300 shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-sm font-bold">Lắp {saddleDef.name}</div>
+                        <div className="text-sm font-extrabold">
+                          {ownedCompatibleSaddleId
+                            ? `Lắp ${ITEMS[ownedCompatibleSaddleId].name}${
+                                ITEMS[ownedCompatibleSaddleId].armor
+                                  ? ` (+${ITEMS[ownedCompatibleSaddleId].armor} Giáp)`
+                                  : ''
+                              }`
+                            : `Cần: ${saddleDef.name}${
+                                saddleEngram ? ` (Mở khóa Lv ${saddleEngram.requiredLevel})` : ''
+                              }`}
+                        </div>
                         <div className="text-[11px] text-slate-300">
-                          {saddleOwned > 0
-                            ? 'Bấm để lắp yên đa năng và mở khóa khả năng cưỡi'
-                            : `Cần ${saddleDef.name} (Chế tạo ở Tab Chế tạo)`}
+                          {ownedCompatibleSaddleId
+                            ? ownedCompatibleSaddleId !== dino.saddleItemId
+                              ? `Đang dùng yên tương thích thay thế cho ${saddleDef.name}`
+                              : 'Bấm để lắp yên lên lưng thú (tăng Giáp & mở khóa cưỡi)'
+                            : `${
+                                saddleDef.armor ? `+${saddleDef.armor} Giáp • ` : ''
+                              }Chế tạo tại Tab Chế tạo / Bàn rèn${
+                                acceptedSaddles.length > 1
+                                  ? ` (hoặc dùng ${ITEMS[acceptedSaddles[1]].name})`
+                                  : ''
+                              }`}
                         </div>
                       </div>
                     </div>

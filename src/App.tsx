@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BoatModal } from './components/BoatModal';
 import { ChatBox } from './components/ChatBox';
 import { DinoModal } from './components/DinoModal';
 import { Hotbar } from './components/Hotbar';
@@ -39,6 +40,7 @@ export const App: React.FC = () => {
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoSnapshot = useGameStore((s) => s.activeDinoSnapshot);
   const activeStationSnapshot = useGameStore((s) => s.activeStationSnapshot);
+  const activeBoatSnapshot = useGameStore((s) => s.activeBoatSnapshot);
   const startGame = useGameStore((s) => s.startGame);
   const returnToMenu = useGameStore((s) => s.returnToMenu);
   const setInventoryOpen = useGameStore((s) => s.setInventoryOpen);
@@ -49,6 +51,7 @@ export const App: React.FC = () => {
   const setMultiplayerState = useGameStore((s) => s.setMultiplayerState);
   const closeDinoModal = useGameStore((s) => s.closeDinoModal);
   const closeStationModal = useGameStore((s) => s.closeStationModal);
+  const closeBoatModal = useGameStore((s) => s.closeBoatModal);
 
   useEffect(() => {
     const onResize = () => setHasTouch(detectTouchDevice());
@@ -217,6 +220,38 @@ export const App: React.FC = () => {
 
   const handleRotateBuilding = () => {
     engineRef.current?.rotateGhostBuilding();
+  };
+
+  const handleDriveBoat = (boatId: string) => {
+    engineRef.current?.driveBoat(boatId);
+  };
+
+  const handleExitBoat = () => {
+    engineRef.current?.exitBoat();
+  };
+
+  const handleOpenBoatModal = () => {
+    engineRef.current?.openNearestBoatModal();
+  };
+
+  const handleRecoverBoat = (boatId: string) => {
+    engineRef.current?.recoverBoat(boatId);
+  };
+
+  const handleToggleBoatHeadlight = (boatId: string) => {
+    engineRef.current?.toggleBoatHeadlight(boatId);
+  };
+
+  const handleTransferToBoat = (boatId: string, playerItemUid: string, amount?: number) => {
+    engineRef.current?.boats.transferToBoat(boatId, playerItemUid, amount);
+  };
+
+  const handleTransferFromBoat = (boatId: string, boatItemUid: string, amount?: number) => {
+    engineRef.current?.boats.transferFromBoat(boatId, boatItemUid, amount);
+  };
+
+  const handleTakeAllFromBoat = (boatId: string) => {
+    engineRef.current?.boats.takeAllFromBoat(boatId);
   };
 
   const handleToggleStationFire = (buildingId: string) => {
@@ -425,6 +460,9 @@ export const App: React.FC = () => {
             onCaptureCryopod={handleCaptureCryopod}
             onInteractBuilding={handleInteractBuilding}
             onDismantleBuilding={handleDismantleBuilding}
+            onDriveBoat={handleDriveBoat}
+            onOpenBoatModal={handleOpenBoatModal}
+            onRecoverBoat={handleRecoverBoat}
             onCookCampfire={handleCookCampfire}
             onCollectPoop={handleCollectPoop}
             onDismantleTrap={handleDismantleTrap}
@@ -434,6 +472,8 @@ export const App: React.FC = () => {
           <ChatBox isMobileMode={isMobileMode} onSendChat={handleSendChat} />
           <Hotbar
             onDismount={handleDismountDino}
+            onExitBoat={handleExitBoat}
+            onToggleBoatHeadlight={handleToggleBoatHeadlight}
             onToggleCarry={handleToggleCarry}
             onUseSkill={handleUseSkill}
           />
@@ -447,6 +487,9 @@ export const App: React.FC = () => {
               onInteractBuilding={handleInteractBuilding}
               onDismantleBuilding={handleDismantleBuilding}
               onRotateBuilding={handleRotateBuilding}
+              onOpenBoatModal={handleOpenBoatModal}
+              onExitBoat={handleExitBoat}
+              onToggleBoatHeadlight={handleToggleBoatHeadlight}
               onCookCampfire={handleCookCampfire}
               onCollectPoop={handleCollectPoop}
               onDismantleTrap={handleDismantleTrap}
@@ -484,6 +527,18 @@ export const App: React.FC = () => {
               onImportSave={handleImportSave}
               onOpenLobby={handleOpenLobby}
               onReturnToMenu={handleReturnToMenu}
+            />
+          )}
+          {activeBoatSnapshot && (
+            <BoatModal
+              boat={activeBoatSnapshot}
+              onClose={closeBoatModal}
+              onDriveBoat={handleDriveBoat}
+              onRecoverBoat={handleRecoverBoat}
+              onToggleHeadlight={handleToggleBoatHeadlight}
+              onTransferToBoat={handleTransferToBoat}
+              onTransferFromBoat={handleTransferFromBoat}
+              onTakeAllFromBoat={handleTakeAllFromBoat}
             />
           )}
           {activeStationSnapshot && (

@@ -1,4 +1,4 @@
-import { EngramCategory, EngramDefinition, RecipeDefinition } from '../types/game';
+import { EngramCategory, EngramDefinition, ItemId, RecipeDefinition } from '../types/game';
 
 export const ENGRAM_CATEGORY_LABELS: Record<'all' | EngramCategory, string> = {
   all: 'Tất cả',
@@ -287,6 +287,17 @@ export const ENGRAMS: EngramDefinition[] = [
     iconItemId: 'hide_chest',
     unlocksRecipes: ['recipe_hide_chest'],
   },
+  {
+    id: 'wooden_raft',
+    name: 'Bè Gỗ',
+    description:
+      'Thuyền gỗ vượt đại dương: 1.500 HP, tốc độ 14/s, chở tối đa 3 thú đã thuần trên boong, tích hợp khoang chứa 12 ô!',
+    requiredLevel: 16,
+    cost: 2,
+    category: 'building_traps',
+    iconItemId: 'wooden_raft',
+    unlocksRecipes: ['recipe_wooden_raft'],
+  },
 
   // === LV 17 ===
   {
@@ -572,6 +583,17 @@ export const ENGRAMS: EngramDefinition[] = [
     iconItemId: 'medical_brew',
     unlocksRecipes: ['recipe_medical_brew'],
   },
+  {
+    id: 'rex_saddle',
+    name: 'Yên T-Rex',
+    description:
+      'Yên chuyên dụng rèn tại Bàn rèn cho T-Rex & Tek Rex (+25 Giáp giảm sát thương khi chiến đấu).',
+    requiredLevel: 38,
+    cost: 5,
+    category: 'saddles',
+    iconItemId: 'rex_saddle',
+    unlocksRecipes: ['recipe_rex_saddle'],
+  },
 
   // === LV 39 ===
   {
@@ -605,6 +627,17 @@ export const ENGRAMS: EngramDefinition[] = [
     category: 'tools_weapons',
     iconItemId: 'shotgun_ammo',
     unlocksRecipes: ['recipe_shotgun_ammo'],
+  },
+  {
+    id: 'spino_saddle',
+    name: 'Yên Spinosaurus',
+    description:
+      'Yên chuyên dụng rèn tại Bàn rèn cho Spinosaurus (+28 Giáp chịu đòn cả trên cạn lẫn khi bơi).',
+    requiredLevel: 40,
+    cost: 6,
+    category: 'saddles',
+    iconItemId: 'spino_saddle',
+    unlocksRecipes: ['recipe_spino_saddle'],
   },
 
   // === LV 41 ===
@@ -659,12 +692,23 @@ export const ENGRAMS: EngramDefinition[] = [
   {
     id: 'saddle_apex',
     name: 'Yên Cổ đại & Đại dương sâu',
-    description: 'Lắp cho Giganotosaurus, Carcharodontosaurus, Dreadnoughtus, Cerberax, Boaratos, Magmasaur, Mosasaurus, Tusoteuthis, Shastasaurus, Quetzal...',
+    description: 'Lắp cho Carcharodontosaurus, Dreadnoughtus, Cerberax, Boaratos, Magmasaur, Mosasaurus, Tusoteuthis, Shastasaurus, Quetzal... (+30 Giáp).',
     requiredLevel: 45,
     cost: 7,
     category: 'saddles',
     iconItemId: 'saddle_apex',
     unlocksRecipes: ['recipe_saddle_apex'],
+  },
+  {
+    id: 'motorboat',
+    name: 'Thuyền Máy',
+    description:
+      'Tàu máy siêu tốc vượt quần đảo vô hạn: 4.000 HP, tốc độ 32/s, chở tối đa 6 thú trên boong, khoang chứa 24 ô & đèn pha ban đêm!',
+    requiredLevel: 45,
+    cost: 5,
+    category: 'building_traps',
+    iconItemId: 'motorboat',
+    unlocksRecipes: ['recipe_motorboat'],
   },
 
   // === LV 46 ===
@@ -702,6 +746,17 @@ export const ENGRAMS: EngramDefinition[] = [
     iconItemId: 'tek_armor',
     unlocksRecipes: ['recipe_tek_armor'],
   },
+  {
+    id: 'giga_saddle',
+    name: 'Yên Giganotosaurus',
+    description:
+      'Yên bọc thép chuyên dụng rèn tại Bàn rèn cho Siêu Bạo Chúa Giganotosaurus (+35 Giáp).',
+    requiredLevel: 48,
+    cost: 8,
+    category: 'saddles',
+    iconItemId: 'giga_saddle',
+    unlocksRecipes: ['recipe_giga_saddle'],
+  },
 
   // === LV 49 ===
   {
@@ -735,6 +790,17 @@ export const ENGRAMS: EngramDefinition[] = [
     category: 'tek',
     iconItemId: 'cryopod',
     unlocksRecipes: ['recipe_cryopod'],
+  },
+  {
+    id: 'titanosaur_saddle',
+    name: 'Yên Bệ Đỡ Titanosaur',
+    description:
+      'Yên bệ sàn gỗ gia cường thép rèn tại Bàn rèn cho Titanosaur (+40 Giáp tối thượng & sàn gỗ rộng trên lưng).',
+    requiredLevel: 50,
+    cost: 10,
+    category: 'saddles',
+    iconItemId: 'titanosaur_saddle',
+    unlocksRecipes: ['recipe_titanosaur_saddle'],
   },
 ];
 
@@ -1088,6 +1154,19 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 22 },
       { itemId: 'fiber', amount: 14 },
+    ],
+  },
+  {
+    id: 'recipe_wooden_raft',
+    engramId: 'wooden_raft',
+    outputItemId: 'wooden_raft',
+    outputQuantity: 1,
+    xpReward: 68,
+    craftTimeMs: 1200,
+    ingredients: [
+      { itemId: 'wood', amount: 60 },
+      { itemId: 'fiber', amount: 40 },
+      { itemId: 'hide', amount: 30 },
     ],
   },
 
@@ -1477,6 +1556,20 @@ export const RECIPES: RecipeDefinition[] = [
       { itemId: 'poison_narcotic', amount: 1, altItemId: 'narcoberry', altAmount: 4 },
     ],
   },
+  {
+    id: 'recipe_rex_saddle',
+    engramId: 'rex_saddle',
+    outputItemId: 'rex_saddle',
+    outputQuantity: 1,
+    xpReward: 95,
+    craftTimeMs: 1150,
+    craftedAt: 'smithy',
+    ingredients: [
+      { itemId: 'hide', amount: 60 },
+      { itemId: 'fiber', amount: 40 },
+      { itemId: 'metal', amount: 35, altItemId: 'metal_ingot', altAmount: 20 },
+    ],
+  },
 
   // === LV 39 ===
   {
@@ -1518,6 +1611,20 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'metal_ingot', amount: 2, altItemId: 'metal', altAmount: 4 },
       { itemId: 'gunpowder', amount: 4, altItemId: 'flint', altAmount: 8 },
+    ],
+  },
+  {
+    id: 'recipe_spino_saddle',
+    engramId: 'spino_saddle',
+    outputItemId: 'spino_saddle',
+    outputQuantity: 1,
+    xpReward: 105,
+    craftTimeMs: 1150,
+    craftedAt: 'smithy',
+    ingredients: [
+      { itemId: 'hide', amount: 70 },
+      { itemId: 'fiber', amount: 45 },
+      { itemId: 'metal', amount: 40, altItemId: 'metal_ingot', altAmount: 24 },
     ],
   },
 
@@ -1587,10 +1694,26 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 90,
     craftTimeMs: 1100,
+    craftedAt: 'smithy',
     ingredients: [
       { itemId: 'hide', amount: 42 },
       { itemId: 'fiber', amount: 50 },
       { itemId: 'metal_ingot', amount: 14, altItemId: 'metal', altAmount: 26 },
+    ],
+  },
+  {
+    id: 'recipe_motorboat',
+    engramId: 'motorboat',
+    outputItemId: 'motorboat',
+    outputQuantity: 1,
+    xpReward: 165,
+    craftTimeMs: 1350,
+    craftedAt: 'smithy',
+    ingredients: [
+      { itemId: 'metal', amount: 80, altItemId: 'metal_ingot', altAmount: 45 },
+      { itemId: 'wood', amount: 50 },
+      { itemId: 'hide', amount: 40 },
+      { itemId: 'fiber', amount: 20 },
     ],
   },
 
@@ -1638,6 +1761,20 @@ export const RECIPES: RecipeDefinition[] = [
       { itemId: 'hide', amount: 25 },
     ],
   },
+  {
+    id: 'recipe_giga_saddle',
+    engramId: 'giga_saddle',
+    outputItemId: 'giga_saddle',
+    outputQuantity: 1,
+    xpReward: 155,
+    craftTimeMs: 1250,
+    craftedAt: 'smithy',
+    ingredients: [
+      { itemId: 'hide', amount: 120 },
+      { itemId: 'fiber', amount: 80 },
+      { itemId: 'metal', amount: 90, altItemId: 'metal_ingot', altAmount: 50 },
+    ],
+  },
 
   // === LV 49 ===
   {
@@ -1683,6 +1820,21 @@ export const RECIPES: RecipeDefinition[] = [
       { itemId: 'flint', amount: 10 },
     ],
   },
+  {
+    id: 'recipe_titanosaur_saddle',
+    engramId: 'titanosaur_saddle',
+    outputItemId: 'titanosaur_saddle',
+    outputQuantity: 1,
+    xpReward: 210,
+    craftTimeMs: 1400,
+    craftedAt: 'smithy',
+    ingredients: [
+      { itemId: 'wood', amount: 150 },
+      { itemId: 'metal', amount: 120, altItemId: 'metal_ingot', altAmount: 65 },
+      { itemId: 'hide', amount: 100 },
+      { itemId: 'fiber', amount: 80 },
+    ],
+  },
 ];
 
 export const DEFAULT_UNLOCKED_ENGRAMS = ENGRAMS.filter((e) => e.unlockedByDefault).map(
@@ -1695,6 +1847,10 @@ export function getRecipeById(recipeId: string): RecipeDefinition | undefined {
 
 export function getEngramById(engramId: string): EngramDefinition | undefined {
   return ENGRAMS.find((e) => e.id === engramId);
+}
+
+export function getEngramForItem(itemId: ItemId): EngramDefinition | undefined {
+  return ENGRAMS.find((e) => e.iconItemId === itemId);
 }
 
 export function getEngramNamesAtLevel(level: number): string[] {

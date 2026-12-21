@@ -1,4 +1,4 @@
-import { isBuildingItem } from '../data/items';
+import { isBoatItem, isBuildingItem } from '../data/items';
 import { useGameStore } from '../store/gameStore';
 
 export interface MoveVector {
@@ -81,7 +81,8 @@ export class InputManager {
       !state.isLobbyOpen &&
       !state.isChatOpen &&
       !state.activeDinoModalId &&
-      !state.activeStationId
+      !state.activeStationId &&
+      !state.activeBoatModalId
     );
   }
 
@@ -124,6 +125,7 @@ export class InputManager {
       !state.isLobbyOpen &&
       !state.activeDinoModalId &&
       !state.activeStationId &&
+      !state.activeBoatModalId &&
       !state.isChatOpen
     ) {
       e.preventDefault();
@@ -142,6 +144,10 @@ export class InputManager {
       if (state.isLobbyOpen || state.isChatOpen) return;
       if (state.activeDinoModalId) {
         state.closeDinoModal();
+        return;
+      }
+      if (state.activeBoatModalId) {
+        state.closeBoatModal();
         return;
       }
       const willOpen = !state.isInventoryOpen;
@@ -204,6 +210,11 @@ export class InputManager {
         state.closeStationModal();
         return;
       }
+      if (state.activeBoatModalId) {
+        e.preventDefault();
+        state.closeBoatModal();
+        return;
+      }
       if (state.isSettingsOpen) {
         e.preventDefault();
         state.setSettingsOpen(false);
@@ -249,7 +260,8 @@ export class InputManager {
       state.isLobbyOpen ||
       state.isChatOpen ||
       state.activeDinoModalId ||
-      state.activeStationId
+      state.activeStationId ||
+      state.activeBoatModalId
     ) {
       return;
     }
@@ -273,7 +285,12 @@ export class InputManager {
         this.drinkQueued = true;
       } else if (e.code === 'KeyR') {
         const equipped = state.getEquippedItem();
-        if (equipped && isBuildingItem(equipped.itemId) && !state.ridingDinoId) {
+        if (
+          equipped &&
+          (isBuildingItem(equipped.itemId) || isBoatItem(equipped.itemId)) &&
+          !state.ridingDinoId &&
+          !state.mountedBoatId
+        ) {
           this.rotateBuildQueued = true;
         } else {
           state.toggleActiveWeaponAmmo();
@@ -283,8 +300,8 @@ export class InputManager {
       } else if (e.code === 'KeyT') {
         this.whistleQueued = true;
       } else if (e.code === 'KeyF') {
-        // Khi đang cưỡi thú -> Phím F thi triển Kỹ năng đặc biệt (Rồng phun nguyên tố / Gầm / Hồi máu...); đi bộ -> ăn Quả mọng
-        if (state.ridingDinoId) {
+        // Khi đang cưỡi thú -> Phím F thi triển Kỹ năng; đang lái thuyền -> bật/tắt đèn pha; đi bộ -> ăn Quả mọng
+        if (state.ridingDinoId || state.mountedBoatId) {
           this.skillQueued = true;
         } else {
           state.eatBerry();
@@ -329,7 +346,7 @@ export class InputManager {
     } else if (e.button === 2) {
       const store = useGameStore.getState();
       const equipped = store.getEquippedItem();
-      if (equipped?.itemId === 'spyglass' && !store.ridingDinoId) {
+      if (equipped?.itemId === 'spyglass' && !store.ridingDinoId && !store.mountedBoatId) {
         store.toggleSpyglassZoom();
       }
       this.isMouseDraggingFallback = true;

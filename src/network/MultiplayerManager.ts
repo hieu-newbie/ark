@@ -10,8 +10,10 @@ import {
   LobbyMember,
   MultiplayerRole,
   RemotePlayerMarker,
+  SaddleItemKey,
   ToolItemKey,
 } from '../types/game';
+import { SerializedBoat } from '../game/BoatManager';
 import { SerializedBuilding } from '../game/BuildingManager';
 import { buildPlayerAvatar, PlayerAvatarRig } from '../game/ModelBuilder';
 import { SerializedTamedDino, SerializedTrap } from '../game/SaveManager';
@@ -62,6 +64,7 @@ export interface NetDinoState {
   tamingMultiplier?: number;
   passiveFeedCooldown?: number;
   hasSaddle: boolean;
+  equippedSaddle?: SaddleItemKey | null;
   isFlying: boolean;
   isAttacking?: boolean;
   isBolaTrapped?: boolean;
@@ -96,6 +99,7 @@ export interface WorldSnapshotPayload {
   multipliers: GameMultipliers;
   buildings: SerializedBuilding[];
   traps: SerializedTrap[];
+  boats?: SerializedBoat[];
   tamedDinos: SerializedTamedDino[];
   wildDinos: NetDinoState[];
   depletedResourceIds: string[];
@@ -110,6 +114,7 @@ export interface LocalPlayerPose {
   isAttacking: boolean;
   heldItemId: ToolItemKey | null;
   mountedDinoId: string | null;
+  mountedBoatId?: string | null;
 }
 
 type NetPacket =
@@ -129,6 +134,7 @@ type NetPacket =
       isAttacking: boolean;
       heldItemId: ToolItemKey | null;
       mountedDinoId: string | null;
+      mountedBoatId?: string | null;
     }
   | {
       type: 'world_time_mult';
@@ -143,6 +149,9 @@ type NetPacket =
   | { type: 'building_state'; building: SerializedBuilding }
   | { type: 'trap_place'; trap: SerializedTrap }
   | { type: 'trap_remove'; trapId: string }
+  | { type: 'boat_place'; boat: SerializedBoat }
+  | { type: 'boat_remove'; boatId: string }
+  | { type: 'boat_state'; boat: SerializedBoat }
   | { type: 'resource_hit'; resourceId: string; damage: number; depleted: boolean }
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
   | { type: 'dino_bola'; dinoId: string }
@@ -184,6 +193,9 @@ export interface MultiplayerHandlers {
   applyRemoteBuildingState: (building: SerializedBuilding) => void;
   applyRemoteTrapPlace: (trap: SerializedTrap) => void;
   applyRemoteTrapRemove: (trapId: string) => void;
+  applyRemoteBoatPlace: (boat: SerializedBoat) => void;
+  applyRemoteBoatRemove: (boatId: string) => void;
+  applyRemoteBoatState: (boat: SerializedBoat) => void;
   applyRemoteResourceHit: (resourceId: string, damage: number, depleted: boolean) => void;
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
   applyRemoteDinoBola: (dinoId: string) => void;
@@ -226,6 +238,7 @@ interface RemotePeerAvatar {
   isRunning: boolean;
   isAttacking: boolean;
   mountedDinoId: string | null;
+  mountedBoatId: string | null;
   walkPhase: number;
   swingPhase: number;
   lastUpdateAt: number;
@@ -762,6 +775,24 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'boat_place') {
+      this.handlers.applyRemoteBoatPlace(packet.boat);
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
+    if (packet.type === 'boat_remove') {
+      this.handlers.applyRemoteBoatRemove(packet.boatId);
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
+    if (packet.type === 'boat_state') {
+      this.handlers.applyRemoteBoatState(packet.boat);
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
     if (packet.type === 'resource_hit') {
       this.handlers.applyRemoteResourceHit(packet.resourceId, packet.damage, packet.depleted);
       this.broadcastFromHost(packet, conn.peer);
@@ -939,6 +970,21 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'boat_place') {
+      this.handlers.applyRemoteBoatPlace(packet.boat);
+      return;
+    }
+
+    if (packet.type === 'boat_remove') {
+      this.handlers.applyRemoteBoatRemove(packet.boatId);
+      return;
+    }
+
+    if (packet.type === 'boat_state') {
+      this.handlers.applyRemoteBoatState(packet.boat);
+      return;
+    }
+
     if (packet.type === 'resource_hit') {
       this.handlers.applyRemoteResourceHit(packet.resourceId, packet.damage, packet.depleted);
       return;
@@ -1078,6 +1124,7 @@ export class MultiplayerManager {
       isAttacking: pose.isAttacking,
       heldItemId: pose.heldItemId,
       mountedDinoId: pose.mountedDinoId,
+      mountedBoatId: pose.mountedBoatId ?? null,
     };
     this.sendEvent(packet);
   }
@@ -1130,6 +1177,21 @@ export class MultiplayerManager {
 
   public emitTrapRemove(trapId: string): void {
     this.sendEvent({ type: 'trap_remove', trapId });
+  }
+
+  public emitBoatPlace(boat: SerializedBoat): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({ type: 'boat_place', boat });
+  }
+
+  public emitBoatRemove(boatId: string): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({ type: 'boat_remove', boatId });
+  }
+
+  public emitBoatState(boat: SerializedBoat): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({ type: 'boat_state', boat });
   }
 
   public emitResourceHit(resourceId: string, damage: number, depleted: boolean): void {
@@ -1306,6 +1368,7 @@ export class MultiplayerManager {
         isRunning: packet.isRunning,
         isAttacking: packet.isAttacking,
         mountedDinoId: packet.mountedDinoId,
+        mountedBoatId: packet.mountedBoatId ?? null,
         walkPhase: 0,
         swingPhase: 0,
         lastUpdateAt: performance.now(),
@@ -1318,6 +1381,7 @@ export class MultiplayerManager {
     entry.isRunning = packet.isRunning;
     entry.isAttacking = packet.isAttacking;
     entry.mountedDinoId = packet.mountedDinoId;
+    entry.mountedBoatId = packet.mountedBoatId ?? null;
     entry.lastUpdateAt = performance.now();
 
     if (entry.heldItemId !== packet.heldItemId) {
@@ -1401,6 +1465,17 @@ export class MultiplayerManager {
         entry.rig.leftForearmPivot.rotation.x = -0.42;
         entry.rig.rightArmPivot.rotation.set(-0.65, 0, 0.12);
         entry.rig.rightForearmPivot.rotation.x = -0.42;
+        entry.rig.blobShadow.visible = false;
+      } else if (entry.mountedBoatId) {
+        entry.rig.upperBodyPivot.rotation.x = 0.04;
+        entry.rig.leftLegPivot.rotation.set(0, 0, 0.08);
+        entry.rig.rightLegPivot.rotation.set(0, 0, -0.08);
+        entry.rig.leftKneePivot.rotation.x = 0.06;
+        entry.rig.rightKneePivot.rotation.x = 0.06;
+        entry.rig.leftArmPivot.rotation.set(-0.72, 0, -0.14);
+        entry.rig.leftForearmPivot.rotation.x = -0.35;
+        entry.rig.rightArmPivot.rotation.set(-0.72, 0, 0.14);
+        entry.rig.rightForearmPivot.rotation.x = -0.35;
         entry.rig.blobShadow.visible = false;
       } else {
         entry.rig.blobShadow.visible = true;

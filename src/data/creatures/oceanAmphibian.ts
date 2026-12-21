@@ -522,7 +522,7 @@ export const OCEAN_AMPHIBIAN_CREATURES: CreatureConfig[] = [
     diet: 'piscivore',
     canMount: true,
     canSwim: true,
-    saddleItemId: 'saddle_tier2',
+    saddleItemId: 'spino_saddle',
     hp: 680,
     torpor: 390,
     stamina: 230,

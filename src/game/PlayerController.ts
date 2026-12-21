@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { DINO_SPECIES } from '../data/dinos';
-import { isBuildingItem, isPureTrapItem, ITEMS, isToolOrWeapon } from '../data/items';
+import { isBoatItem, isBuildingItem, isPureTrapItem, ITEMS, isToolOrWeapon } from '../data/items';
 import { countItemInList, useGameStore } from '../store/gameStore';
 import {
+  BoatItemKey,
   BowAmmoKey,
   BuildingItemKey,
   RifleAmmoKey,
   ToolItemKey,
   TrapItemKey,
 } from '../types/game';
+import { BOAT_SPECS, BoatManager, PlacedBoat } from './BoatManager';
 import { BuildingManager } from './BuildingManager';
 import { DinoEntity, DinoManager } from './DinoManager';
 import { buildDinoMesh, buildGlbDinoModel } from './DinoMeshFactory';
@@ -105,6 +107,7 @@ export class PlayerController {
   private readonly dinos: DinoManager;
   private readonly traps: TrapManager;
   private readonly buildings: BuildingManager;
+  private readonly boats: BoatManager;
   private readonly input: InputManager;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly projectiles: ProjectileManager;
@@ -124,6 +127,7 @@ export class PlayerController {
     dinos: DinoManager,
     traps: TrapManager,
     buildings: BuildingManager,
+    boats: BoatManager,
     input: InputManager,
     camera: THREE.PerspectiveCamera,
     projectiles: ProjectileManager
@@ -132,6 +136,7 @@ export class PlayerController {
     this.dinos = dinos;
     this.traps = traps;
     this.buildings = buildings;
+    this.boats = boats;
     this.input = input;
     this.camera = camera;
     this.projectiles = projectiles;
@@ -202,7 +207,7 @@ export class PlayerController {
 
   private syncEquippedToolMesh(): void {
     const store = useGameStore.getState();
-    const isRiding = Boolean(store.ridingDinoId);
+    const isRiding = Boolean(store.ridingDinoId || store.mountedBoatId);
     const equipped = isRiding ? null : store.getEquippedItem();
     const nextToolId: ToolItemKey | null =
       equipped && isToolOrWeapon(equipped.itemId)
@@ -343,6 +348,7 @@ export class PlayerController {
       !store.isSettingsOpen &&
       !store.activeDinoModalId &&
       !store.activeStationId &&
+      !store.activeBoatModalId &&
       !store.isDead
     ) {
       this.torchBurnAccumulator += dt;
@@ -376,6 +382,21 @@ export class PlayerController {
     store.pushNotice('Đã xuống thú cưỡi an toàn');
   }
 
+  public exitCurrentBoat(): void {
+    const store = useGameStore.getState();
+    if (!store.mountedBoatId) return;
+
+    const boat = this.boats.getBoatById(store.mountedBoatId);
+    if (boat) {
+      this.boats.getSafeDismountPosition(boat, this.position);
+      this.velocity.set(0, 0, 0);
+      this.isGrounded = true;
+    }
+
+    store.setMountedBoat(null, null);
+    store.pushNotice('Đã rời khỏi bánh lái thuyền an toàn');
+  }
+
   public getYaw(): number {
     return this.yaw;
   }
@@ -391,7 +412,13 @@ export class PlayerController {
   ): void {
     const terrainY = this.world.getTerrainHeight(pos.x, pos.z);
     const supportY = this.buildings.getSupportFloorY(pos.x, pos.z, pos.y + 0.5);
-    const minY = Math.max(terrainY, supportY ?? -999, this.world.waterLevel - 0.65);
+    const boatDeckY = this.boats.getSupportDeckY(pos.x, pos.z);
+    const minY = Math.max(
+      terrainY,
+      supportY ?? -999,
+      boatDeckY ?? -999,
+      this.world.waterLevel - 0.65
+    );
     this.position.set(pos.x, Math.max(pos.y, minY), pos.z);
     this.yaw = Number.isFinite(yaw) ? yaw : 0;
     this.pitch = THREE.MathUtils.clamp(
@@ -478,6 +505,7 @@ export class PlayerController {
     if (store.isDead) {
       this.traps.clearGhost();
       this.buildings.clearGhost();
+      this.boats.clearGhost();
       this.updateSprintDust(dt, false);
       this.syncAvatarAndCamera();
       this.updateTorchLight(dt);
@@ -492,11 +520,13 @@ export class PlayerController {
       store.isLobbyOpen ||
       store.isChatOpen ||
       store.activeDinoModalId ||
-      store.activeStationId
+      store.activeStationId ||
+      store.activeBoatModalId
     ) {
       this.isCurrentlyRunning = false;
       this.traps.clearGhost();
       this.buildings.clearGhost();
+      this.boats.clearGhost();
       this.input.consumeLookDelta();
       this.input.consumeAttack();
       this.input.consumeJump();
@@ -514,6 +544,7 @@ export class PlayerController {
     if (store.ridingDinoId) {
       this.traps.clearGhost();
       this.buildings.clearGhost();
+      this.boats.clearGhost();
       this.updateSprintDust(dt, false);
       const mount = this.dinos.getDinoById(store.ridingDinoId);
       if (mount && mount.aiState === 'ridden' && mount.hp > 0) {
@@ -521,6 +552,21 @@ export class PlayerController {
         return;
       } else {
         this.dismountCurrentDino();
+      }
+    }
+
+    // Luồng điều khiển khi đang lái Thuyền (Bè Gỗ / Thuyền Máy vượt đại dương)
+    if (store.mountedBoatId) {
+      this.traps.clearGhost();
+      this.buildings.clearGhost();
+      this.boats.clearGhost();
+      this.updateSprintDust(dt, false);
+      const boat = this.boats.getBoatById(store.mountedBoatId);
+      if (boat && boat.hp > 0) {
+        this.updateDrivingBoat(dt, boat);
+        return;
+      } else {
+        this.exitCurrentBoat();
       }
     }
 
@@ -621,7 +667,13 @@ export class PlayerController {
       this.position.z,
       this.position.y
     );
-    const floorY = Math.max(terrainY, supportY ?? -999, this.world.waterLevel - 0.65);
+    const boatDeckY = this.boats.getSupportDeckY(this.position.x, this.position.z);
+    const floorY = Math.max(
+      terrainY,
+      supportY ?? -999,
+      boatDeckY ?? -999,
+      this.world.waterLevel - 0.65
+    );
 
     if (this.position.y <= floorY) {
       this.position.y = floorY;
@@ -634,8 +686,12 @@ export class PlayerController {
     const nearWater = terrainY <= this.world.waterLevel + 1.25;
     store.setNearWater(nearWater);
 
-    // 4. Hoạt ảnh, bóng xem trước Công trình (Snap-Grid) / Bẫy & đồng bộ camera
+    // 4. Hoạt ảnh, bóng xem trước Thuyền / Công trình (Snap-Grid) / Bẫy & đồng bộ camera
     const equippedHotbarItem = store.getEquippedItem();
+    const activeBoatKind: BoatItemKey | null =
+      equippedHotbarItem && isBoatItem(equippedHotbarItem.itemId)
+        ? (equippedHotbarItem.itemId as BoatItemKey)
+        : null;
     const activeBuildingKind: BuildingItemKey | null =
       equippedHotbarItem && isBuildingItem(equippedHotbarItem.itemId)
         ? (equippedHotbarItem.itemId as BuildingItemKey)
@@ -645,11 +701,16 @@ export class PlayerController {
         ? (equippedHotbarItem.itemId as TrapItemKey)
         : null;
 
-    if (this.input.consumeRotateBuild() && activeBuildingKind) {
-      this.buildings.rotateGhost90();
+    if (this.input.consumeRotateBuild()) {
+      if (activeBoatKind) {
+        this.boats.rotateGhost();
+      } else if (activeBuildingKind) {
+        this.buildings.rotateGhost90();
+      }
     }
     this.buildings.updateGhostPreview(activeBuildingKind, this.position, this.yaw);
     this.traps.updateGhostPreview(activeTrapKind, this.position, this.yaw);
+    this.boats.updateGhostPreview(activeBoatKind, this.position, this.yaw);
 
     this.animateLimbs(dt, isMoving, wantsSprint);
     this.updateSprintDust(dt, wantsSprint && isMoving && this.isGrounded && !inShallowWater);
@@ -678,12 +739,19 @@ export class PlayerController {
       this.camLookDir
     );
     const nearestPoop = this.dinos.findNearestPoop(this.position, 3.5);
+    const nearestBoat = this.boats.findNearestBoat(this.position, 5.5);
     const nearestBuilding = this.buildings.findNearestBuilding(this.position, 4.8);
     const nearestTrap = this.traps.findNearestTrap(this.position, 4.6);
 
     const prevInteractId = store.interactableDino?.id ?? null;
     const nextInteractId = interactDino?.id ?? null;
-    if (prevInteractId !== nextInteractId || this.elapsed - this.lastDinoHudSync >= 0.08) {
+    const prevBoatId = store.interactableBoat?.id ?? null;
+    const nextBoatId = nearestBoat?.id ?? null;
+    if (
+      prevInteractId !== nextInteractId ||
+      prevBoatId !== nextBoatId ||
+      this.elapsed - this.lastDinoHudSync >= 0.08
+    ) {
       this.lastDinoHudSync = this.elapsed;
       store.setTargetDino(
         aimedDino ? this.dinos.toSnapshot(aimedDino, this.position) : null
@@ -692,16 +760,17 @@ export class PlayerController {
         interactDino ? this.dinos.toSnapshot(interactDino, this.position) : null
       );
       store.setInteractablePoop(nearestPoop);
+      store.setInteractableBoat(nearestBoat);
       store.setInteractableBuilding(nearestBuilding);
       store.setInteractableTrap(nearestTrap);
     }
 
     // Nhấn giữ phím E gần Công trình (Nền/Tường/Cửa) hoặc Bẫy để phá dỡ hoàn 50% nguyên liệu
     const canHoldDismantleBuilding = Boolean(
-      nearestBuilding && !nearestBuilding.hasStationUI && !interactDino && !nearestPoop
+      nearestBuilding && !nearestBuilding.hasStationUI && !interactDino && !nearestPoop && !nearestBoat
     );
     const canHoldDismantleTrap = Boolean(
-      !nearestBuilding && nearestTrap && !interactDino && !nearestPoop
+      !nearestBuilding && nearestTrap && !interactDino && !nearestPoop && !nearestBoat
     );
     if ((canHoldDismantleBuilding || canHoldDismantleTrap) && this.input.isInteractHeld()) {
       const deadzone = nearestBuilding?.isDoor ? 0.22 : 0;
@@ -772,6 +841,14 @@ export class PlayerController {
       } else if (nearestPoop) {
         this.dinos.collectPoop(nearestPoop.id);
         store.setInteractablePoop(null);
+      } else if (nearestBoat) {
+        const boatEntity = this.boats.getBoatById(nearestBoat.id);
+        if (boatEntity) {
+          this.input.exitPointerLock();
+          this.input.reset();
+          store.openBoatModal(boatEntity.id, this.boats.toBoatSnapshot(boatEntity, this.dinos));
+          return;
+        }
       } else if (nearestBuilding?.isDoor) {
         this.buildings.toggleDoor(nearestBuilding.id);
       } else if (nearestBuilding?.hasStationUI) {
@@ -828,6 +905,7 @@ export class PlayerController {
     let attackStaminaCost = 0;
 
     const canContinuousHarvest =
+      !activeBoatKind &&
       !activeBuildingKind &&
       !activeTrapKind &&
       this.equippedToolId !== 'spyglass' &&
@@ -844,7 +922,10 @@ export class PlayerController {
     const attackTriggered = this.input.consumeAttack() || holdTriggered;
 
     if (attackTriggered && this.attackCooldown <= 0) {
-      if (activeBuildingKind) {
+      if (activeBoatKind) {
+        this.attackCooldown = 0.4;
+        this.boats.placeActiveBoat(activeBoatKind, this.dinos.getLocalOwnerId());
+      } else if (activeBuildingKind) {
         this.attackCooldown = 0.28;
         this.buildings.placeActiveBuilding(activeBuildingKind);
       } else if (activeTrapKind) {
@@ -1475,11 +1556,138 @@ export class PlayerController {
       );
       store.setInteractableDino(null);
       store.setInteractablePoop(null);
+      store.setInteractableBoat(null);
       store.setInteractableBuilding(null);
       store.setInteractableTrap(null);
       store.setTargetHint(null);
       store.setNearWater(false);
       store.setRiddenDinoSnapshot(this.dinos.toSnapshot(mount, this.position));
+    }
+
+    this.tickPlayerSurvival(dt, false, false, 0, 0);
+  }
+
+  private updateDrivingBoat(dt: number, boat: PlacedBoat): void {
+    const store = useGameStore.getState();
+    const spec = BOAT_SPECS[boat.kind];
+
+    // Bấm [E] để rời khỏi bánh lái an toàn (lên bờ nếu sát bờ, hoặc đứng trên boong)
+    if (this.input.consumeDrink()) {
+      this.exitCurrentBoat();
+      return;
+    }
+
+    // Phím [F] bật/tắt Đèn pha cho Thuyền Máy
+    if (this.input.consumeSkill() && spec.hasHeadlight) {
+      this.boats.toggleHeadlight(boat.id);
+    }
+
+    // Huýt sáo [T] vẫn hoạt động khi lái thuyền (ra lệnh đàn thú đứng trên boong hoặc ven bờ)
+    if (this.input.consumeWhistle()) {
+      this.dinos.whistleCycleBehavior(this.position, null);
+    }
+    this.input.consumeJump();
+    this.input.consumeAttack();
+    this.input.consumeCarry();
+    this.input.consumeRotateBuild();
+
+    // Đảm bảo FOV luôn chuẩn khi đang lái thuyền
+    if (Math.abs(this.camera.fov - 68) > 0.08) {
+      this.camera.fov += (68 - this.camera.fov) * Math.min(1, dt * 12);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Xoay camera mượt có damping
+    const look = this.input.consumeLookDelta();
+    const sensScale = store.settings.cameraSensitivity || 1.0;
+    const lookSensitivity = 0.0026 * sensScale;
+    this.targetYaw -= look.dx * lookSensitivity;
+    this.targetPitch = THREE.MathUtils.clamp(
+      this.targetPitch - look.dy * lookSensitivity,
+      CAMERA_PITCH_MIN,
+      CAMERA_PITCH_MAX
+    );
+    const camDamp = 1 - Math.exp(-CAMERA_DAMP_SPEED * dt);
+    this.yaw += (this.targetYaw - this.yaw) * camDamp;
+    this.pitch += (this.targetPitch - this.pitch) * camDamp;
+
+    // Điều khiển thuyền theo hướng camera bằng WASD / Joystick
+    const moveInput = this.input.getMoveVector();
+    const isMoving = Math.hypot(moveInput.x, moveInput.y) > 0.06;
+    const wantsSprint = this.input.isSprinting() && isMoving;
+    this.isCurrentlyRunning = wantsSprint;
+
+    this.forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    this.rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
+
+    this.moveVec
+      .set(0, 0, 0)
+      .addScaledVector(this.forwardVec, moveInput.y)
+      .addScaledVector(this.rightVec, moveInput.x);
+    if (this.moveVec.lengthSq() > 1) this.moveVec.normalize();
+
+    this.boats.driveBoat(boat, this.moveVec, isMoving, wantsSprint, dt, this.dinos);
+
+    // Đặt người chơi đứng tại bánh lái trên boong thuyền
+    this.boats.getHelmWorldPosition(boat, this.seatPos);
+    this.position.copy(this.seatPos);
+    this.avatar.visible = true;
+    this.fpsRig.visible = false;
+    this.blobShadow.visible = false;
+    this.avatar.position.copy(this.seatPos);
+    this.avatar.rotation.y = boat.yaw;
+
+    // Tư thế lái thuyền đứng vững chãi, 2 tay đặt lên bánh lái & dải băng đô bay theo gió biển
+    const breath = Math.sin(this.elapsed * 2.4);
+    this.upperBodyPivot.position.y = 0.9 + breath * 0.012;
+    this.upperBodyPivot.rotation.x = 0.05 + Math.min(0.08, boat.currentSpeed * 0.003);
+    this.upperBodyPivot.scale.set(1, 1 + breath * 0.015, 1);
+    this.leftLegPivot.rotation.set(0, 0, 0.09);
+    this.rightLegPivot.rotation.set(0, 0, -0.09);
+    this.leftKneePivot.rotation.x = 0.06;
+    this.rightKneePivot.rotation.x = 0.06;
+    this.leftArmPivot.rotation.set(-0.75, 0, -0.14);
+    this.leftForearmPivot.rotation.x = -0.38;
+    this.rightArmPivot.rotation.set(-0.75, 0, 0.14);
+    this.rightForearmPivot.rotation.x = -0.38;
+
+    const windBoost = 1 + Math.min(2.6, boat.currentSpeed * 0.12);
+    this.headbandTailL.rotation.x = 0.22 + Math.sin(this.elapsed * 4.8 * windBoost) * 0.2;
+    this.headbandTailL.rotation.y = Math.cos(this.elapsed * 3.5 * windBoost) * 0.16;
+    this.headbandTailR.rotation.x = 0.2 + Math.cos(this.elapsed * 5.2 * windBoost + 0.6) * 0.18;
+    this.headbandTailR.rotation.y = Math.sin(this.elapsed * 3.8 * windBoost + 0.4) * 0.15;
+
+    // Lùi camera góc nhìn 3 ra xa bao quát toàn bộ con thuyền & đại dương phía trước
+    const dist = spec.cameraDist;
+    const horiz = Math.cos(this.pitch) * dist;
+    const vert = Math.sin(-this.pitch) * dist;
+    const anchorY = this.world.waterLevel + spec.cameraHeight;
+    const camX = boat.position.x + Math.sin(this.yaw) * horiz;
+    const camZ = boat.position.z + Math.cos(this.yaw) * horiz;
+    const groundAtCam = this.world.getTerrainHeight(camX, camZ);
+    const minSafeCamY = Math.max(groundAtCam + 1.0, this.world.waterLevel + 1.45);
+    const camY = Math.max(minSafeCamY, anchorY + vert);
+
+    this.camera.position.set(camX, camY, camZ);
+    const lookAhead = 28;
+    const lookX = boat.position.x - Math.sin(this.yaw) * lookAhead * Math.cos(this.pitch);
+    const lookY = this.world.waterLevel + 1.6 + Math.sin(this.pitch) * 16;
+    const lookZ = boat.position.z - Math.cos(this.yaw) * lookAhead * Math.cos(this.pitch);
+    this.camera.lookAt(lookX, lookY, lookZ);
+
+    this.torchLight.intensity = 0;
+
+    if (this.elapsed - this.lastDinoHudSync >= 0.08) {
+      this.lastDinoHudSync = this.elapsed;
+      store.setTargetDino(null);
+      store.setInteractableDino(null);
+      store.setInteractablePoop(null);
+      store.setInteractableBoat(null);
+      store.setInteractableBuilding(null);
+      store.setInteractableTrap(null);
+      store.setTargetHint(null);
+      store.setNearWater(false);
+      store.setMountedBoatSnapshot(this.boats.toBoatSnapshot(boat, this.dinos));
     }
 
     this.tickPlayerSurvival(dt, false, false, 0, 0);
@@ -1579,9 +1787,11 @@ export class PlayerController {
       this.position.z,
       this.position.y
     );
+    const boatDeckY = this.boats.getSupportDeckY(this.position.x, this.position.z);
     const groundY = Math.max(
       this.world.getTerrainHeight(this.position.x, this.position.z),
       supportY ?? -999,
+      boatDeckY ?? -999,
       this.world.waterLevel - 0.55
     );
     const jumpAlt = Math.max(0, this.position.y - groundY);

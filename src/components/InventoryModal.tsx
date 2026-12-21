@@ -850,6 +850,16 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                                 x{recipe.outputQuantity}
                               </span>
                             )}
+                            {recipe.craftedAt === 'smithy' && (
+                              <span className="rounded-md border border-slate-400/40 bg-slate-800/85 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                🔨 Bàn rèn
+                              </span>
+                            )}
+                            {outDef.category === 'saddle' && outDef.armor && (
+                              <span className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                                +{outDef.armor} Giáp
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-emerald-300 font-medium">
                             +{recipe.xpReward} XP khi chế tạo

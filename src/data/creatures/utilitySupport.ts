@@ -444,7 +444,7 @@ export const UTILITY_SUPPORT_CREATURES: CreatureConfig[] = [
     canBeAlpha: false,
     supportsAlpha: false,
     canMount: true,
-    saddleItemId: 'saddle_apex',
+    saddleItemId: 'titanosaur_saddle',
     hp: 45000,
     torpor: 9999,
     stamina: 480,

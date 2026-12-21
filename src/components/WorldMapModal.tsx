@@ -7,6 +7,7 @@ import {
   MapPin,
   Minus,
   Plus,
+  Sailboat,
   ShieldCheck,
   Thermometer,
   Users,
@@ -126,6 +127,7 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
   const playerPos = useGameStore((s) => s.playerPos);
   const tamedMarkers = useGameStore((s) => s.tamedDinoMarkers);
   const bedMarkers = useGameStore((s) => s.bedMarkers);
+  const boatMarkers = useGameStore((s) => s.boatMarkers);
   const remotePlayers = useGameStore((s) => s.remotePlayerMarkers);
   const currentBiome = useGameStore((s) => s.currentBiome);
   const worldSeed = useGameStore((s) => s.worldSeed);
@@ -232,6 +234,25 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
       ctx.strokeRect(px - 3.5, py - 3.5, 7, 7);
     }
 
+    // Dấu mốc Thuyền (Bè Gỗ / Thuyền Máy) dạng hình thoi màu xanh ngọc
+    for (const boat of boatMarkers) {
+      const dx = (boat.x - playerPos.x) * scale;
+      const dz = (boat.z - playerPos.z) * scale;
+      const px = half + dx;
+      const py = half + dz;
+      if (Math.hypot(dx, dz) > half - 5) continue;
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = boat.kind === 'motorboat' ? '#22d3ee' : '#f59e0b';
+      ctx.strokeStyle = boat.isMounted ? '#ffffff' : '#083344';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(-3.5, -3.5, 7, 7);
+      ctx.strokeRect(-3.5, -3.5, 7, 7);
+      ctx.restore();
+    }
+
     // Đồng đội Co-op: chấm xanh dương nổi bật (ghim viền nếu đồng đội ở quần đảo xa)
     for (const mate of remotePlayers) {
       const dx = (mate.x - playerPos.x) * scale;
@@ -271,7 +292,7 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
     ctx.restore();
 
     ctx.restore();
-  }, [playerPos, tamedMarkers, bedMarkers, remotePlayers, worldSeed]);
+  }, [playerPos, tamedMarkers, bedMarkers, boatMarkers, remotePlayers, worldSeed]);
 
   return (
     <button
@@ -312,6 +333,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
   const playerPos = useGameStore((s) => s.playerPos);
   const tamedMarkers = useGameStore((s) => s.tamedDinoMarkers);
   const bedMarkers = useGameStore((s) => s.bedMarkers);
+  const boatMarkers = useGameStore((s) => s.boatMarkers);
   const remotePlayers = useGameStore((s) => s.remotePlayerMarkers);
   const currentBiome = useGameStore((s) => s.currentBiome);
   const temperatureC = useGameStore((s) => s.temperatureC);
@@ -632,6 +654,27 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
       ctx.fillText(bed.kind === 'sleeping_bag' ? 'Túi ngủ' : 'Giường', bx, by - 13);
     }
 
+    // 4b. Thuyền vượt đại dương (Bè Gỗ / Thuyền Máy)
+    ctx.font = '700 11px Inter, system-ui, sans-serif';
+    for (const boat of boatMarkers) {
+      const bx = toPxX(boat.x);
+      const by = toPxY(boat.z);
+      if (bx < -16 || bx > size + 16 || by < -16 || by > size + 16) continue;
+
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = boat.kind === 'motorboat' ? '#22d3ee' : '#f59e0b';
+      ctx.strokeStyle = boat.isMounted ? '#ffffff' : '#083344';
+      ctx.lineWidth = 2;
+      ctx.fillRect(-6, -6, 12, 12);
+      ctx.strokeRect(-6, -6, 12, 12);
+      ctx.restore();
+
+      ctx.fillStyle = boat.kind === 'motorboat' ? '#a5f3fc' : '#fde68a';
+      ctx.fillText(`⛵ ${boat.name}`, bx, by - 14);
+    }
+
     // 5. Đồng đội Co-op (ghim ở cạnh nếu ở quần đảo ngoài khung)
     ctx.font = '700 11px Inter, system-ui, sans-serif';
     for (const mate of remotePlayers) {
@@ -713,6 +756,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
     playerPos,
     tamedMarkers,
     bedMarkers,
+    boatMarkers,
     remotePlayers,
     worldSeed,
   ]);
@@ -849,6 +893,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
                 Giường ({bedMarkers.length})
               </span>
               <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-3 w-3 rotate-45 bg-cyan-400 border border-cyan-950" />
+                Thuyền ({boatMarkers.length})
+              </span>
+              <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-3 w-3 rounded-full bg-blue-500 border border-white" />
                 Đồng đội ({remotePlayers.length})
               </span>
@@ -944,12 +992,34 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
               </div>
             )}
 
+            {boatMarkers.length > 0 && (
+              <div className="rounded-2xl border border-cyan-400/35 bg-cyan-950/30 p-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300 mb-1">
+                  <Sailboat className="w-4 h-4" />
+                  <span>Thuyền đang neo đậu ({boatMarkers.length})</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {boatMarkers.map((boat) => (
+                    <button
+                      type="button"
+                      key={boat.id}
+                      onClick={() => handleJumpTo(boat.x, boat.z)}
+                      className="rounded-lg bg-cyan-500/20 border border-cyan-400/35 px-2 py-0.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/35 cursor-pointer"
+                    >
+                      ⛵ {boat.name} ({Math.round(boat.x)}, {Math.round(boat.z)})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="rounded-2xl border border-sky-400/25 bg-sky-500/10 p-2.5 text-[11px] text-sky-100 flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
               <span>
                 Vượt qua biển quanh <strong>Đảo Khởi Đầu</strong> theo mọi hướng để khám phá vô hạn
-                các <strong>Đảo Núi Lửa, Đảo Tuyết, Rừng Rậm &amp; Đầm Lầy</strong> mới! Dùng
-                thú bay hoặc thú bơi để vượt đại dương nhanh hơn.
+                các <strong>Đảo Núi Lửa, Đảo Tuyết, Rừng Rậm &amp; Đầm Lầy</strong> mới! Hãy chế{' '}
+                <strong>Bè Gỗ (Lv 16)</strong>, <strong>Thuyền Máy (Lv 45)</strong>, hoặc dùng thú
+                bay/bơi để chở đàn thú vượt đại dương.
               </span>
             </div>
           </div>

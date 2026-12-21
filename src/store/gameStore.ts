@@ -16,6 +16,9 @@ import {
   ArmorSlot,
   BedMarker,
   BiomeId,
+  BoatHint,
+  BoatMarker,
+  BoatSnapshot,
   BowAmmoKey,
   BuildingHint,
   CameraMode,
@@ -222,13 +225,18 @@ interface GameStoreState {
   interactableTrap: TrapHint | null;
   interactableBuilding: BuildingHint | null;
   interactablePoop: PoopHint | null;
+  interactableBoat: BoatHint | null;
   dismantleProgress: number; // 0..1 khi nhấn giữ E thu hồi bẫy / công trình
   activeDinoModalId: string | null;
   activeDinoSnapshot: DinoSnapshot | null;
   activeStationId: string | null;
   activeStationSnapshot: StationSnapshot | null;
+  activeBoatModalId: string | null;
+  activeBoatSnapshot: BoatSnapshot | null;
   ridingDinoId: string | null;
   riddenDino: DinoSnapshot | null;
+  mountedBoatId: string | null;
+  mountedBoatSnapshot: BoatSnapshot | null;
   shoulderPetId: string | null;
   shoulderPetName: string | null;
   shoulderPetSpecies: DinoSpecies | null;
@@ -254,6 +262,7 @@ interface GameStoreState {
   tamedDinoMarkers: TamedDinoMarker[];
   tamedDinoSummaries: TamedDinoSummary[];
   bedMarkers: BedMarker[];
+  boatMarkers: BoatMarker[];
   isWorldMapOpen: boolean;
   isTamedDinosOpen: boolean;
   lastSavedAt: number | null;
@@ -320,6 +329,7 @@ interface GameStoreState {
   toggleSpyglassZoom: () => void;
   setRespawnPoint: (point: RespawnPoint | null) => void;
   setBedMarkers: (markers: BedMarker[]) => void;
+  setBoatMarkers: (markers: BoatMarker[]) => void;
   setLastSavedAt: (ts: number | null) => void;
   hydrateFromSave: (save: ArkSaveData) => void;
   resetForNewGame: () => void;
@@ -343,6 +353,7 @@ interface GameStoreState {
   setInteractableTrap: (trap: TrapHint | null) => void;
   setInteractableBuilding: (building: BuildingHint | null) => void;
   setInteractablePoop: (poop: PoopHint | null) => void;
+  setInteractableBoat: (boat: BoatHint | null) => void;
   setDismantleProgress: (progress: number) => void;
   openDinoModal: (dinoId: string, snapshot?: DinoSnapshot | null) => void;
   closeDinoModal: () => void;
@@ -350,8 +361,13 @@ interface GameStoreState {
   openStationModal: (stationId: string, snapshot?: StationSnapshot | null) => void;
   closeStationModal: () => void;
   setActiveStationSnapshot: (snapshot: StationSnapshot | null) => void;
+  openBoatModal: (boatId: string, snapshot?: BoatSnapshot | null) => void;
+  closeBoatModal: () => void;
+  setActiveBoatSnapshot: (snapshot: BoatSnapshot | null) => void;
   setRidingDino: (dinoId: string | null, snapshot?: DinoSnapshot | null) => void;
   setRiddenDinoSnapshot: (snapshot: DinoSnapshot | null) => void;
+  setMountedBoat: (boatId: string | null, snapshot?: BoatSnapshot | null) => void;
+  setMountedBoatSnapshot: (snapshot: BoatSnapshot | null) => void;
   setShoulderPet: (
     dinoId: string | null,
     name?: string | null,
@@ -430,13 +446,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   interactableTrap: null,
   interactableBuilding: null,
   interactablePoop: null,
+  interactableBoat: null,
   dismantleProgress: 0,
   activeDinoModalId: null,
   activeDinoSnapshot: null,
   activeStationId: null,
   activeStationSnapshot: null,
+  activeBoatModalId: null,
+  activeBoatSnapshot: null,
   ridingDinoId: null,
   riddenDino: null,
+  mountedBoatId: null,
+  mountedBoatSnapshot: null,
   shoulderPetId: null,
   shoulderPetName: null,
   shoulderPetSpecies: null,
@@ -459,6 +480,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   tamedDinoMarkers: [],
   tamedDinoSummaries: [],
   bedMarkers: [],
+  boatMarkers: [],
   isWorldMapOpen: false,
   isTamedDinosOpen: false,
   lastSavedAt: null,
@@ -501,6 +523,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeDinoSnapshot: null,
       activeStationId: null,
       activeStationSnapshot: null,
+      activeBoatModalId: null,
+      activeBoatSnapshot: null,
     }),
 
   returnToMenu: () =>
@@ -517,10 +541,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeDinoSnapshot: null,
       activeStationId: null,
       activeStationSnapshot: null,
+      activeBoatModalId: null,
+      activeBoatSnapshot: null,
+      mountedBoatId: null,
+      mountedBoatSnapshot: null,
       targetHint: null,
       targetDino: null,
       interactableDino: null,
       interactableBuilding: null,
+      interactableBoat: null,
     }),
 
   setLobbyOpen: (open) =>
@@ -536,6 +565,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             activeDinoSnapshot: null,
             activeStationId: null,
             activeStationSnapshot: null,
+            activeBoatModalId: null,
+            activeBoatSnapshot: null,
           }
         : {}),
     }),
@@ -605,6 +636,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
         activeStationId: open ? null : state.activeStationId,
         activeStationSnapshot: open ? null : state.activeStationSnapshot,
+        activeBoatModalId: open ? null : state.activeBoatModalId,
+        activeBoatSnapshot: open ? null : state.activeBoatSnapshot,
       };
     }),
 
@@ -622,6 +655,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
         activeStationId: next ? null : state.activeStationId,
         activeStationSnapshot: next ? null : state.activeStationSnapshot,
+        activeBoatModalId: next ? null : state.activeBoatModalId,
+        activeBoatSnapshot: next ? null : state.activeBoatSnapshot,
       };
     }),
 
@@ -638,6 +673,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
         activeStationId: open ? null : state.activeStationId,
         activeStationSnapshot: open ? null : state.activeStationSnapshot,
+        activeBoatModalId: open ? null : state.activeBoatModalId,
+        activeBoatSnapshot: open ? null : state.activeBoatSnapshot,
       };
     }),
 
@@ -655,6 +692,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
         activeStationId: next ? null : state.activeStationId,
         activeStationSnapshot: next ? null : state.activeStationSnapshot,
+        activeBoatModalId: next ? null : state.activeBoatModalId,
+        activeBoatSnapshot: next ? null : state.activeBoatSnapshot,
       };
     }),
 
@@ -671,6 +710,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
         activeStationId: open ? null : state.activeStationId,
         activeStationSnapshot: open ? null : state.activeStationSnapshot,
+        activeBoatModalId: open ? null : state.activeBoatModalId,
+        activeBoatSnapshot: open ? null : state.activeBoatSnapshot,
       };
     }),
 
@@ -688,6 +729,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
         activeStationId: next ? null : state.activeStationId,
         activeStationSnapshot: next ? null : state.activeStationSnapshot,
+        activeBoatModalId: next ? null : state.activeBoatModalId,
+        activeBoatSnapshot: next ? null : state.activeBoatSnapshot,
       };
     }),
 
@@ -704,6 +747,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: open ? null : state.activeDinoSnapshot,
         activeStationId: open ? null : state.activeStationId,
         activeStationSnapshot: open ? null : state.activeStationSnapshot,
+        activeBoatModalId: open ? null : state.activeBoatModalId,
+        activeBoatSnapshot: open ? null : state.activeBoatSnapshot,
       };
     }),
 
@@ -721,6 +766,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: next ? null : state.activeDinoSnapshot,
         activeStationId: next ? null : state.activeStationId,
         activeStationSnapshot: next ? null : state.activeStationSnapshot,
+        activeBoatModalId: next ? null : state.activeBoatModalId,
+        activeBoatSnapshot: next ? null : state.activeBoatSnapshot,
       };
     }),
 
@@ -743,6 +790,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setBedMarkers: (markers) => set({ bedMarkers: markers }),
 
+  setBoatMarkers: (markers) => set({ boatMarkers: markers }),
+
   setLastSavedAt: (ts) => set({ lastSavedAt: ts }),
 
   hydrateFromSave: (save) => {
@@ -759,6 +808,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (save.player.equippedArmor.legs) scanItems([save.player.equippedArmor.legs]);
     for (const b of save.buildings) scanItems(b.inventory);
     for (const d of save.tamedDinos) scanItems(d.inventory);
+    for (const boat of save.boats ?? []) scanItems(boat.inventory);
     itemUidSeq = maxNumeric + 10;
 
     const mergedEngrams = Array.from(
@@ -810,6 +860,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       shoulderPetSpecies: save.player.shoulderPetSpecies,
       ridingDinoId: null,
       riddenDino: null,
+      mountedBoatId: null,
+      mountedBoatSnapshot: null,
+      interactableBoat: null,
       isDead: false,
       isInventoryOpen: false,
       isSettingsOpen: false,
@@ -818,6 +871,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeDinoSnapshot: null,
       activeStationId: null,
       activeStationSnapshot: null,
+      activeBoatModalId: null,
+      activeBoatSnapshot: null,
       lastSavedAt: save.savedAt,
     });
   },
@@ -842,13 +897,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       interactableTrap: null,
       interactableBuilding: null,
       interactablePoop: null,
+      interactableBoat: null,
       dismantleProgress: 0,
       activeDinoModalId: null,
       activeDinoSnapshot: null,
       activeStationId: null,
       activeStationSnapshot: null,
+      activeBoatModalId: null,
+      activeBoatSnapshot: null,
       ridingDinoId: null,
       riddenDino: null,
+      mountedBoatId: null,
+      mountedBoatSnapshot: null,
       shoulderPetId: null,
       shoulderPetName: null,
       shoulderPetSpecies: null,
@@ -862,6 +922,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       unlockedEngrams: [...DEFAULT_UNLOCKED_ENGRAMS],
       tamedDinoMarkers: [],
       bedMarkers: [],
+      boatMarkers: [],
       worldSeed: DEFAULT_WORLD_SEED,
       cameraMode: 'third',
       timeOfDay: 8.5,
@@ -977,6 +1038,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ interactablePoop: poop });
   },
 
+  setInteractableBoat: (boat) => {
+    const prev = get().interactableBoat;
+    if (
+      prev === boat ||
+      (prev &&
+        boat &&
+        prev.id === boat.id &&
+        prev.cargoUsed === boat.cargoUsed &&
+        prev.passengerCount === boat.passengerCount &&
+        prev.hp === boat.hp)
+    ) {
+      return;
+    }
+    set({ interactableBoat: boat });
+  },
+
   setDismantleProgress: (progress) => {
     const clamped = Math.max(0, Math.min(1, progress));
     if (Math.abs(get().dismantleProgress - clamped) > 0.015 || clamped === 0 || clamped === 1) {
@@ -995,6 +1072,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isSpyglassZoomed: false,
         activeStationId: null,
         activeStationSnapshot: null,
+        activeBoatModalId: null,
+        activeBoatSnapshot: null,
         activeDinoModalId: dinoId,
         activeDinoSnapshot: snapshot ?? state.activeDinoSnapshot,
       };
@@ -1025,6 +1104,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         isSpyglassZoomed: false,
         activeDinoModalId: null,
         activeDinoSnapshot: null,
+        activeBoatModalId: null,
+        activeBoatSnapshot: null,
         activeStationId: stationId,
         activeStationSnapshot: snapshot ?? state.activeStationSnapshot,
       };
@@ -1044,17 +1125,69 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return { activeStationSnapshot: snapshot };
     }),
 
+  openBoatModal: (boatId, snapshot = null) =>
+    set((state) => {
+      if (state.isDead) return state;
+      return {
+        isInventoryOpen: false,
+        isSettingsOpen: false,
+        isWorldMapOpen: false,
+        isTamedDinosOpen: false,
+        isSpyglassZoomed: false,
+        activeDinoModalId: null,
+        activeDinoSnapshot: null,
+        activeStationId: null,
+        activeStationSnapshot: null,
+        activeBoatModalId: boatId,
+        activeBoatSnapshot: snapshot ?? state.activeBoatSnapshot,
+      };
+    }),
+
+  closeBoatModal: () =>
+    set({
+      activeBoatModalId: null,
+      activeBoatSnapshot: null,
+    }),
+
+  setActiveBoatSnapshot: (snapshot) =>
+    set((state) => {
+      if (!snapshot && state.activeBoatModalId) {
+        return { activeBoatModalId: null, activeBoatSnapshot: null };
+      }
+      return { activeBoatSnapshot: snapshot };
+    }),
+
   setRidingDino: (dinoId, snapshot = null) =>
     set({
       ridingDinoId: dinoId,
       riddenDino: dinoId ? snapshot : null,
+      mountedBoatId: dinoId ? null : get().mountedBoatId,
+      mountedBoatSnapshot: dinoId ? null : get().mountedBoatSnapshot,
       isSpyglassZoomed: false,
       activeDinoModalId: dinoId ? null : get().activeDinoModalId,
       activeDinoSnapshot: dinoId ? null : get().activeDinoSnapshot,
+      activeBoatModalId: dinoId ? null : get().activeBoatModalId,
+      activeBoatSnapshot: dinoId ? null : get().activeBoatSnapshot,
       cameraMode: dinoId ? 'third' : get().cameraMode,
     }),
 
   setRiddenDinoSnapshot: (snapshot) => set({ riddenDino: snapshot }),
+
+  setMountedBoat: (boatId, snapshot = null) =>
+    set({
+      mountedBoatId: boatId,
+      mountedBoatSnapshot: boatId ? snapshot : null,
+      ridingDinoId: boatId ? null : get().ridingDinoId,
+      riddenDino: boatId ? null : get().riddenDino,
+      isSpyglassZoomed: false,
+      activeBoatModalId: boatId ? null : get().activeBoatModalId,
+      activeBoatSnapshot: boatId ? null : get().activeBoatSnapshot,
+      activeDinoModalId: boatId ? null : get().activeDinoModalId,
+      activeDinoSnapshot: boatId ? null : get().activeDinoSnapshot,
+      cameraMode: boatId ? 'third' : get().cameraMode,
+    }),
+
+  setMountedBoatSnapshot: (snapshot) => set({ mountedBoatSnapshot: snapshot }),
 
   setShoulderPet: (dinoId, name = null, species = null) =>
     set({
@@ -1296,8 +1429,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeDinoSnapshot: died ? null : state.activeDinoSnapshot,
         activeStationId: died ? null : state.activeStationId,
         activeStationSnapshot: died ? null : state.activeStationSnapshot,
+        activeBoatModalId: died ? null : state.activeBoatModalId,
+        activeBoatSnapshot: died ? null : state.activeBoatSnapshot,
         ridingDinoId: died ? null : state.ridingDinoId,
         riddenDino: died ? null : state.riddenDino,
+        mountedBoatId: died ? null : state.mountedBoatId,
+        mountedBoatSnapshot: died ? null : state.mountedBoatSnapshot,
       };
     }),
 
@@ -2018,12 +2155,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeDinoSnapshot: null,
       activeStationId: null,
       activeStationSnapshot: null,
+      activeBoatModalId: null,
+      activeBoatSnapshot: null,
       ridingDinoId: null,
       riddenDino: null,
+      mountedBoatId: null,
+      mountedBoatSnapshot: null,
       targetHint: null,
       targetDino: null,
       interactableDino: null,
       interactableBuilding: null,
+      interactableBoat: null,
       respawnMode: mode,
       respawnNonce: state.respawnNonce + 1,
     })),

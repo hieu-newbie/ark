@@ -14,16 +14,18 @@ import {
   Footprints,
   Hammer,
   Hand,
+  Lightbulb,
   LogOut,
   Megaphone,
   Orbit,
   Pickaxe,
   RotateCw,
+  Sailboat,
   Snowflake,
   Swords,
   Wrench,
 } from 'lucide-react';
-import { isBuildingItem, isPureTrapItem } from '../data/items';
+import { isBoatItem, isBuildingItem, isPureTrapItem } from '../data/items';
 import { InputManager } from '../game/InputManager';
 import { useGameStore } from '../store/gameStore';
 
@@ -36,6 +38,9 @@ interface MobileControlsProps {
   onInteractBuilding: () => void;
   onDismantleBuilding: () => void;
   onRotateBuilding: () => void;
+  onOpenBoatModal: () => void;
+  onExitBoat: () => void;
+  onToggleBoatHeadlight: (boatId: string) => void;
   onCookCampfire: () => void;
   onCollectPoop: () => void;
   onDismantleTrap: () => void;
@@ -59,6 +64,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onInteractBuilding,
   onDismantleBuilding,
   onRotateBuilding,
+  onOpenBoatModal,
+  onExitBoat,
+  onToggleBoatHeadlight,
   onCookCampfire,
   onCollectPoop,
   onDismantleTrap,
@@ -73,12 +81,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const hasTarget = useGameStore((s) => Boolean(s.targetHint || s.targetDino));
   const interactableDino = useGameStore((s) => s.interactableDino);
   const interactablePoop = useGameStore((s) => s.interactablePoop);
+  const interactableBoat = useGameStore((s) => s.interactableBoat);
   const interactableBuilding = useGameStore((s) => s.interactableBuilding);
   const interactableTrap = useGameStore((s) => s.interactableTrap);
   const items = useGameStore((s) => s.items);
   const hotbar = useGameStore((s) => s.hotbar);
   const activeHotbarIndex = useGameStore((s) => s.activeHotbarIndex);
   const riddenDino = useGameStore((s) => s.riddenDino);
+  const mountedBoatSnapshot = useGameStore((s) => s.mountedBoatSnapshot);
   const isDead = useGameStore((s) => s.isDead);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
@@ -88,6 +98,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const isChatOpen = useGameStore((s) => s.isChatOpen);
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
   const activeStationId = useGameStore((s) => s.activeStationId);
+  const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
   const toggleCameraMode = useGameStore((s) => s.toggleCameraMode);
   const toggleSpyglassZoom = useGameStore((s) => s.toggleSpyglassZoom);
 
@@ -135,7 +146,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     isLobbyOpen ||
     isChatOpen ||
     Boolean(activeDinoModalId) ||
-    Boolean(activeStationId);
+    Boolean(activeStationId) ||
+    Boolean(activeBoatModalId);
 
   useEffect(() => {
     if (isOverlayBlocked) {
@@ -159,7 +171,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const activeItem = activeUid ? items.find((it) => it.uid === activeUid) ?? null : null;
   const holdingBuilding = Boolean(activeItem && isBuildingItem(activeItem.itemId));
   const holdingTrap = Boolean(activeItem && isPureTrapItem(activeItem.itemId));
-  const holdingPlaceable = holdingBuilding || holdingTrap;
+  const holdingBoat = Boolean(activeItem && isBoatItem(activeItem.itemId));
+  const holdingPlaceable = holdingBuilding || holdingTrap || holdingBoat;
   const holdingBola = activeItem?.itemId === 'bola';
   const holdingSpyglass = activeItem?.itemId === 'spyglass';
   const holdingCryopod = activeItem?.itemId === 'cryopod';
@@ -290,7 +303,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   let interactIcon: React.ReactNode = <Hand className="w-4 h-4" />;
   let interactAction: (() => void) | null = null;
 
-  if (riddenDino) {
+  if (mountedBoatSnapshot) {
+    interactActive = true;
+    interactLabel = 'Rời lái';
+    interactClass =
+      'border-amber-300 bg-amber-500/65 text-white shadow-amber-900/60 ring-2 ring-amber-300/60';
+    interactIcon = <LogOut className="w-4 h-4" />;
+    interactAction = onExitBoat;
+  } else if (riddenDino) {
     interactActive = true;
     interactLabel = 'Xuống thú';
     interactClass =
@@ -349,6 +369,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       'border-amber-400 bg-amber-600/65 text-white shadow-amber-950/70 ring-2 ring-amber-300/60';
     interactIcon = <Hand className="w-4 h-4" />;
     interactAction = onCollectPoop;
+  } else if (interactableBoat) {
+    interactActive = true;
+    interactLabel = 'Thuyền';
+    interactClass =
+      'border-cyan-300 bg-cyan-500/70 text-slate-950 shadow-cyan-900/70 ring-2 ring-cyan-300/65';
+    interactIcon = <Sailboat className="w-4 h-4" />;
+    interactAction = onOpenBoatModal;
   } else if (interactableBuilding?.isDoor) {
     interactActive = true;
     interactLabel = interactableBuilding.isOpen ? 'Đóng cửa' : 'Mở cửa';
@@ -453,7 +480,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           onContextMenu={(e) => e.preventDefault()}
           className="pointer-events-none fixed z-30 h-[204px] w-[206px] touch-none"
         >
-          {/* 1. NÚT CHÍNH (64x64px) — Góc dưới phải: Thu thập / ⚔️ Tấn công (Hỗ trợ nhấn giữ liên tục) */}
+          {/* 1. NÚT CHÍNH (64x64px) — Góc dưới phải: Thu thập / ⚔️ Tấn công / Hạ thủy thuyền (ẩn khi lái thuyền) */}
+          {!mountedBoatSnapshot && (
           <button
             type="button"
             style={{ right: 4, bottom: 4 }}
@@ -499,6 +527,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             aria-label={
               riddenDino
                 ? 'Tấn công thú cưỡi'
+                : holdingBoat
+                ? 'Hạ thủy thuyền'
                 : holdingCryopodFilled
                 ? 'Thả thú từ Cryopod'
                 : holdingSpyglass
@@ -518,7 +548,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             } ${
               riddenDino
                 ? 'border-rose-300 bg-gradient-to-br from-rose-500/85 to-orange-500/85 text-white shadow-rose-950/70'
-                : holdingCryopodFilled
+                : holdingBoat || holdingCryopodFilled
                 ? 'border-cyan-300 bg-cyan-500/75 text-slate-950 shadow-cyan-900/60'
                 : hasTarget || holdingPlaceable
                 ? 'border-emerald-300 bg-emerald-500/75 text-slate-950 shadow-emerald-900/60'
@@ -529,6 +559,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           >
             {riddenDino ? (
               <Swords className="w-6 h-6" />
+            ) : holdingBoat ? (
+              <Sailboat className="w-6 h-6" />
             ) : holdingCryopodFilled ? (
               <Snowflake className="w-6 h-6" />
             ) : holdingSpyglass ? (
@@ -545,6 +577,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             <span className="text-[9px] font-extrabold leading-none mt-0.5">
               {riddenDino
                 ? 'Tấn công'
+                : holdingBoat
+                ? 'Hạ thủy'
                 : holdingCryopodFilled
                 ? 'Thả thú'
                 : holdingSpyglass
@@ -558,8 +592,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 : 'Thu thập'}
             </span>
           </button>
+          )}
 
-          {/* 2. VÒNG CUNG TRONG — Trái nút chính (50x50px, cách 16px): Nhảy / Bay lên / Nổi lên */}
+          {/* 2. VÒNG CUNG TRONG — Trái nút chính (50x50px, cách 16px): Nhảy / Bay lên / Nổi lên (ẩn khi lái thuyền) */}
+          {!mountedBoatSnapshot && (
           <button
             type="button"
             style={{ right: 84, bottom: 4 }}
@@ -590,6 +626,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               {isFlyer ? 'Bay lên' : isAquatic ? 'Nổi lên' : 'Nhảy'}
             </span>
           </button>
+          )}
 
           {/* 3. VÒNG CUNG TRONG — Chéo trên trái (48x48px, cách 22px & 16px): Tương tác [E] (Chỉ sáng nổi bật khi gần mục tiêu hợp lệ) */}
           <button
@@ -635,8 +672,27 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             <span className="text-[9px] font-bold leading-none mt-0.5">Chạy</span>
           </button>
 
-          {/* 5. VÒNG CUNG NGOÀI — Trên cùng bên phải (46x46px, cách Chạy 12px): Kỹ năng [F] (khi cưỡi) hoặc Góc nhìn 3P/1P (khi đi bộ) */}
-          {riddenDino?.skillName ? (
+          {/* 5. VÒNG CUNG NGOÀI — Trên cùng bên phải (46x46px, cách Chạy 12px): Đèn pha Thuyền Máy / Kỹ năng [F] / Góc nhìn */}
+          {mountedBoatSnapshot?.hasHeadlight ? (
+            <button
+              type="button"
+              style={{ right: 6, bottom: 142 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleBoatHeadlight(mountedBoatSnapshot.id);
+              }}
+              aria-label="Bật tắt đèn pha thuyền"
+              className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+                mountedBoatSnapshot.headlightOn
+                  ? 'border-amber-300 bg-amber-500/60 text-amber-50 ring-2 ring-amber-300/60'
+                  : 'border-white/25 bg-slate-950/70 text-slate-200'
+              }`}
+            >
+              <Lightbulb className="w-4 h-4 text-amber-200" />
+              <span className="text-[8.5px] font-extrabold leading-none mt-0.5">Đèn pha</span>
+            </button>
+          ) : riddenDino?.skillName ? (
             <button
               type="button"
               style={{ right: 6, bottom: 142 }}
@@ -660,7 +716,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                   : 'Kỹ năng'}
               </span>
             </button>
-          ) : !riddenDino ? (
+          ) : !riddenDino && !mountedBoatSnapshot ? (
             <button
               type="button"
               style={{ right: 6, bottom: 142 }}
@@ -717,7 +773,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 {riddenDino.carriedDinoName ? 'Thả thú' : 'Cắp thú'}
               </span>
             </button>
-          ) : !riddenDino && holdingBuilding ? (
+          ) : !riddenDino && !mountedBoatSnapshot && (holdingBuilding || holdingBoat) ? (
             <button
               type="button"
               style={{ right: 126, bottom: 68 }}
@@ -726,13 +782,15 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 e.stopPropagation();
                 onRotateBuilding();
               }}
-              aria-label="Xoay công trình 90 độ"
+              aria-label={holdingBoat ? 'Xoay hướng thuyền' : 'Xoay công trình 90 độ'}
               className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-emerald-400/80 bg-emerald-500/40 text-emerald-100 shadow-lg backdrop-blur-md active:scale-90 transition"
             >
               <RotateCw className="w-4 h-4" />
-              <span className="text-[8.5px] font-bold leading-none mt-0.5">Xoay 90°</span>
+              <span className="text-[8.5px] font-bold leading-none mt-0.5">
+                {holdingBoat ? 'Xoay' : 'Xoay 90°'}
+              </span>
             </button>
-          ) : !riddenDino && holdingSpyglass ? (
+          ) : !riddenDino && !mountedBoatSnapshot && holdingSpyglass ? (
             <button
               type="button"
               style={{ right: 126, bottom: 68 }}

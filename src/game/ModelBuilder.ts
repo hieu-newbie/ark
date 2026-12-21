@@ -466,15 +466,25 @@ function createCreatureEye(
   return eyeGroup;
 }
 
-/** Yên cưỡi da thuộc bo tròn mượt mà */
+/** Yên cưỡi da thuộc + bàn đạp kim loại (có giáp kim loại cho Rex, Spino, Giga, Apex/Rồng) */
 function makeSculptedSaddle(
   width: number,
   length: number,
   seatY: number,
-  strapRadius: number
+  strapRadius: number,
+  armored = false
 ): THREE.Group {
-  const leatherMat = makeOrganicMat(0x6b3e26, 'leather', 0.85);
+  const tex = getProceduralTextures();
+  const leatherMat = makeOrganicMat(armored ? 0x542c1a : 0x6b3e26, 'leather', 0.84);
   const strapMat = makeOrganicMat(0xd4a373, 'leather', 0.88);
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: armored ? 0x94a3b8 : 0x64748b,
+    map: tex.metalBrushedDiffuse,
+    bumpMap: tex.metalBrushedBump,
+    bumpScale: 0.06,
+    metalness: 0.72,
+    roughness: 0.32,
+  });
   const saddle = new THREE.Group();
 
   const seatGeom = new THREE.SphereGeometry(width * 0.56, 16, 12);
@@ -486,20 +496,147 @@ function makeSculptedSaddle(
   const pommelGeom = new THREE.CapsuleGeometry(width * 0.16, 0.14, 6, 10);
   pommelGeom.computeVertexNormals();
   const pommel = new THREE.Mesh(pommelGeom, strapMat);
-  pommel.position.set(0, seatY + 0.14, length * 0.34);
+  pommel.position.set(0, seatY + 0.15, length * 0.34);
 
-  const cantleGeom = new THREE.SphereGeometry(width * 0.34, 12, 10);
-  cantleGeom.scale(1.05, 0.65, 0.42);
+  const cantleGeom = new THREE.SphereGeometry(width * 0.35, 12, 10);
+  cantleGeom.scale(1.06, 0.68, 0.44);
   cantleGeom.computeVertexNormals();
   const cantle = new THREE.Mesh(cantleGeom, strapMat);
-  cantle.position.set(0, seatY + 0.15, -length * 0.36);
+  cantle.position.set(0, seatY + 0.16, -length * 0.36);
 
-  const girthGeom = new THREE.TorusGeometry(strapRadius, 0.055, 8, 20);
+  const girthGeom = new THREE.TorusGeometry(strapRadius, 0.058, 8, 20);
   girthGeom.computeVertexNormals();
   const girth = new THREE.Mesh(girthGeom, strapMat);
   girth.position.set(0, seatY - strapRadius * 0.72, 0);
 
+  // Dây đai + bàn đạp kim loại 2 bên hông yên
+  for (const side of [-1, 1]) {
+    const stirrupStrap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, strapRadius * 0.48, 0.08),
+      strapMat
+    );
+    stirrupStrap.position.set(side * width * 0.56, seatY - strapRadius * 0.24, length * 0.06);
+    const stirrupRing = new THREE.Mesh(
+      new THREE.TorusGeometry(Math.max(0.07, width * 0.08), 0.02, 6, 12),
+      metalMat
+    );
+    stirrupRing.position.set(side * width * 0.58, seatY - strapRadius * 0.48, length * 0.06);
+    stirrupRing.rotation.y = Math.PI / 2;
+    saddle.add(stirrupStrap, stirrupRing);
+
+    if (armored) {
+      // Tấm giáp thép gia cường 2 bên mạn yên cho T-Rex, Spino, Giga, Apex & Rồng
+      const flankPlate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, Math.max(0.24, width * 0.28), length * 0.78),
+        metalMat
+      );
+      flankPlate.position.set(side * width * 0.56, seatY - 0.04, -0.02);
+      flankPlate.rotation.z = side * -0.18;
+      saddle.add(flankPlate);
+    }
+  }
+
+  if (armored) {
+    const frontRim = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.78, 0.1, 0.12),
+      metalMat
+    );
+    frontRim.position.set(0, seatY + 0.14, length * 0.44);
+    const backRim = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.86, 0.12, 0.12),
+      metalMat
+    );
+    backRim.position.set(0, seatY + 0.18, -length * 0.45);
+    saddle.add(frontRim, backRim);
+  }
+
   saddle.add(seat, pommel, cantle, girth);
+  saddle.visible = false;
+  return saddle;
+}
+
+/** Yên Bệ Đỡ sàn gỗ gia cường thép đồ sộ đặt trên lưng Titanosaur */
+function makePlatformSaddle(
+  width: number,
+  length: number,
+  seatY: number,
+  strapRadius: number
+): THREE.Group {
+  const tex = getProceduralTextures();
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x8d5b34,
+    map: tex.barkDiffuse,
+    bumpMap: tex.barkBump,
+    bumpScale: 0.15,
+    roughness: 0.88,
+    metalness: 0.0,
+    flatShading: true,
+  });
+  const plankMat = new THREE.MeshStandardMaterial({
+    color: 0xb07d4f,
+    map: tex.barkDiffuse,
+    roughness: 0.86,
+    metalness: 0.0,
+    flatShading: true,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x94a3b8,
+    map: tex.metalBrushedDiffuse,
+    metalness: 0.75,
+    roughness: 0.3,
+  });
+  const strapMat = makeOrganicMat(0x5c361f, 'leather', 0.88);
+  const seatMat = makeOrganicMat(0x6b3e26, 'leather', 0.84);
+
+  const saddle = new THREE.Group();
+  const platW = width * 2.05;
+  const platL = length * 2.35;
+  const deckY = seatY + 0.16;
+
+  // 2 dây đai bọc thép khổng lồ ôm quanh thân Titanosaur
+  for (const sz of [-length * 0.62, length * 0.62]) {
+    const strap = new THREE.Mesh(
+      new THREE.TorusGeometry(strapRadius * 1.02, 0.09, 8, 22),
+      strapMat
+    );
+    strap.position.set(0, seatY - strapRadius * 0.68, sz);
+    saddle.add(strap);
+  }
+
+  // Khung dầm gỗ đỡ bên dưới sàn
+  for (const bz of [-platL * 0.34, 0, platL * 0.34]) {
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(platW * 0.96, 0.16, 0.22), woodMat);
+    beam.position.set(0, deckY - 0.12, bz);
+    saddle.add(beam);
+  }
+
+  // Mặt sàn gỗ rộng ghép ván + khung viền thép
+  const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(platW, 0.14, platL), plankMat);
+  mainDeck.position.set(0, deckY, 0);
+  saddle.add(mainDeck);
+
+  // Lan can gỗ & góc gia cường thép quanh bệ đỡ Titanosaur
+  for (const side of [-1, 1]) {
+    const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, platL), woodMat);
+    sideRail.position.set(side * (platW * 0.48), deckY + 0.44, 0);
+    const steelEdge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, platL + 0.08), steelMat);
+    steelEdge.position.set(side * (platW * 0.5), deckY, 0);
+    saddle.add(sideRail, steelEdge);
+
+    for (const pz of [-platL * 0.45, 0, platL * 0.45]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.48, 0.12), steelMat);
+      post.position.set(side * (platW * 0.48), deckY + 0.24, pz);
+      saddle.add(post);
+    }
+  }
+
+  // Ghế chỉ huy bằng da bọc thép ở giữa phía trước bệ sàn
+  const seatBase = new THREE.Mesh(new THREE.BoxGeometry(width * 0.68, 0.14, length * 0.62), seatMat);
+  seatBase.position.set(0, deckY + 0.12, platL * 0.22);
+  const seatBack = new THREE.Mesh(new THREE.BoxGeometry(width * 0.68, 0.38, 0.12), steelMat);
+  seatBack.position.set(0, deckY + 0.32, platL * 0.22 - length * 0.28);
+  saddle.add(seatBase, seatBack);
+
   saddle.visible = false;
   return saddle;
 }
@@ -1498,7 +1635,7 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
 
       saddleSeatRawY = 0.68;
       saddleSeatRawZ = 0.96;
-      saddleMesh = makeSculptedSaddle(0.86, 0.85, saddleSeatRawY, 0.66);
+      saddleMesh = makeSculptedSaddle(0.86, 0.85, saddleSeatRawY, 0.66, true);
       saddleMesh.position.z = saddleSeatRawZ;
     } else if (isTheri) {
       // THERIZINOSAURUS: Thân bầu đứng thẳng phủ lông vũ + cổ S dài + 2 tay có 3 MÓNG VUỐT LƯỠI HÁI CONG DÀI!
@@ -1832,7 +1969,14 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
 
       saddleSeatRawY = 0.72;
       saddleSeatRawZ = 0.06;
-      saddleMesh = makeSculptedSaddle(0.95, 1.05, saddleSeatRawY, 0.72);
+      const isArmoredTheropod =
+        config.id === 'rex' ||
+        config.id === 'giganotosaurus' ||
+        config.id === 'carcharodontosaurus' ||
+        config.id === 'cerberax' ||
+        config.saddleItemId === 'saddle_apex' ||
+        config.saddleItemId === 'saddle_tier2';
+      saddleMesh = makeSculptedSaddle(0.95, 1.05, saddleSeatRawY, 0.72, isArmoredTheropod);
       saddleMesh.position.z = saddleSeatRawZ;
     }
   }
@@ -2333,7 +2477,10 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
 
     saddleSeatRawY = 1.38;
     saddleSeatRawZ = 0.08;
-    saddleMesh = makeSculptedSaddle(1.22, 1.15, saddleSeatRawY, 1.08);
+    saddleMesh =
+      config.id === 'titanosaur'
+        ? makePlatformSaddle(1.22, 1.18, saddleSeatRawY, 1.08)
+        : makeSculptedSaddle(1.22, 1.15, saddleSeatRawY, 1.08, config.saddleItemId === 'saddle_apex');
     saddleMesh.position.z = saddleSeatRawZ;
   }
 
@@ -4281,6 +4428,27 @@ export function buildGlbDinoModel(
     override?.riderSeatZ ?? actualLength * saddleOff.z
   );
 
+  // Dựng Yên 3D (hoặc Yên Bệ Đỡ gỗ cho Titanosaur) ngay trên model `.glb` để hiển thị trực quan khi lắp yên!
+  let saddleMesh: THREE.Group | undefined;
+  if (config.canMount && config.saddleItemId) {
+    const sW = Math.max(0.55, Math.min(glbSpanX * 0.42, 4.2));
+    const sL = Math.max(0.65, Math.min(actualLength * 0.22, 4.6));
+    const sStrap = Math.max(0.45, Math.min(actualHeight * 0.28, 3.6));
+    const armoredGlb =
+      config.id === 'rex' ||
+      config.id === 'spinosaurus' ||
+      config.id === 'giganotosaurus' ||
+      config.saddleItemId === 'saddle_apex' ||
+      config.saddleItemId === 'saddle_dragon' ||
+      config.saddleItemId === 'saddle_tier2';
+    saddleMesh =
+      config.id === 'titanosaur'
+        ? makePlatformSaddle(sW, sL, riderSeatLocal.y - 0.18, sStrap)
+        : makeSculptedSaddle(sW, sL, riderSeatLocal.y - 0.14, sStrap, armoredGlb);
+    saddleMesh.position.z = riderSeatLocal.z;
+    bodyPivot.add(saddleMesh);
+  }
+
   if (variant === 'alpha') {
     group.scale.setScalar(1.15);
     modelHolder.traverse((obj) => {
@@ -4333,6 +4501,7 @@ export function buildGlbDinoModel(
     group,
     bodyPivot,
     legs: [],
+    saddleMesh,
     blobShadow,
     riderSeatLocal,
     bodyBaseY: 0,

@@ -4,6 +4,7 @@ import {
   getBiomeAt,
   getEnvironmentTemperature,
 } from './BiomeSystem';
+import { BoatManager } from './BoatManager';
 import { BuildingManager } from './BuildingManager';
 import { DinoManager } from './DinoManager';
 import { InputManager } from './InputManager';
@@ -26,6 +27,7 @@ import {
   getWorldSeed,
 } from './WorldGenerator';
 import { DINO_SPECIES } from '../data/dinos';
+import { isBoatItem } from '../data/items';
 import {
   MultiplayerManager,
   WorldSnapshotPayload,
@@ -92,6 +94,7 @@ export class Engine {
   public readonly dinos: DinoManager;
   public readonly traps: TrapManager;
   public readonly buildings: BuildingManager;
+  public readonly boats: BoatManager;
   public readonly multiplayer: MultiplayerManager;
 
   private container: HTMLElement;
@@ -281,6 +284,9 @@ export class Engine {
     this.buildings = new BuildingManager(this.world, this.currentQuality);
     this.scene.add(this.buildings.group);
 
+    this.boats = new BoatManager(this.world, this.currentQuality);
+    this.scene.add(this.boats.group);
+
     this.dinos = new DinoManager(this.world, this.currentQuality);
     this.scene.add(this.dinos.group);
 
@@ -293,6 +299,7 @@ export class Engine {
       this.dinos,
       this.traps,
       this.buildings,
+      this.boats,
       this.input,
       this.camera,
       this.projectiles
@@ -316,6 +323,7 @@ export class Engine {
           multipliers: { ...s.settings.multipliers },
           buildings: this.buildings.serializeBuildings(),
           traps: this.traps.serializeTraps(),
+          boats: this.boats.serializeBoats(),
           tamedDinos: this.dinos.serializeTamedDinos(),
           wildDinos: this.dinos.getNetDinoStates(focuses),
           depletedResourceIds: this.world.getDepletedResourceIds(),
@@ -331,6 +339,7 @@ export class Engine {
         useGameStore.getState().updateMultipliers(snapshot.multipliers);
         this.buildings.restoreBuildings(snapshot.buildings);
         this.traps.restoreTraps(snapshot.traps);
+        this.boats.restoreBoats(snapshot.boats, this.dinos);
         this.dinos.restoreTamedDinos(snapshot.tamedDinos);
         this.dinos.applyHostDinoSync(snapshot.wildDinos);
         this.world.applyDepletedResourceIds(snapshot.depletedResourceIds);
@@ -361,6 +370,18 @@ export class Engine {
       },
       applyRemoteTrapRemove: (id) => {
         this.traps.applyRemoteTrapRemove(id);
+      },
+      applyRemoteBoatPlace: (b) => {
+        this.boats.applyRemoteBoatPlace(b);
+      },
+      applyRemoteBoatRemove: (id) => {
+        if (useGameStore.getState().mountedBoatId === id) {
+          this.player.exitCurrentBoat();
+        }
+        this.boats.applyRemoteBoatRemove(id, this.dinos);
+      },
+      applyRemoteBoatState: (b) => {
+        this.boats.applyRemoteBoatState(b);
       },
       applyRemoteResourceHit: (resId, dmg, depleted) => {
         this.world.applyRemoteResourceHit(resId, dmg, depleted);
@@ -414,6 +435,10 @@ export class Engine {
     this.buildings.onBuildingStateChanged = (b) => this.multiplayer.emitBuildingState(b);
     this.traps.onTrapPlaced = (t) => this.multiplayer.emitTrapPlace(t);
     this.traps.onTrapRemoved = (id) => this.multiplayer.emitTrapRemove(id);
+    this.boats.onBoatPlaced = (b) => this.multiplayer.emitBoatPlace(b);
+    this.boats.onBoatRemoved = (id) => this.multiplayer.emitBoatRemove(id);
+    this.boats.onBoatStateChanged = (b) => this.multiplayer.emitBoatState(b);
+    this.dinos.onDinoLeaveBoat = (dinoId) => this.boats.removeDinoFromAllBoats(dinoId);
     this.world.onResourceHit = (resId, dmg, depleted) =>
       this.multiplayer.emitResourceHit(resId, dmg, depleted);
     this.dinos.onClientDinoHit = (hit) => this.multiplayer.emitDinoHit(hit);
@@ -587,6 +612,7 @@ export class Engine {
     this.world.applyQuality(quality);
     this.traps.applyQuality(quality);
     this.buildings.applyQuality(quality);
+    this.boats.applyQuality(quality);
     this.dinos.applyQuality(quality);
   }
 
@@ -616,7 +642,65 @@ export class Engine {
   }
 
   public rotateGhostBuilding(): void {
-    this.buildings.rotateGhost90();
+    const equipped = useGameStore.getState().getEquippedItem();
+    if (equipped && isBoatItem(equipped.itemId)) {
+      this.boats.rotateGhost();
+    } else {
+      this.buildings.rotateGhost90();
+    }
+  }
+
+  // === HỆ THỐNG THUYỀN VƯỢT ĐẠI DƯƠNG ===
+
+  public driveBoat(boatId: string): boolean {
+    const store = useGameStore.getState();
+    const boat = this.boats.getBoatById(boatId);
+    if (!boat || boat.hp <= 0) return false;
+    if (store.ridingDinoId) {
+      this.player.dismountCurrentDino();
+    }
+    this.boats.boardNearbyTamedDinos(boat, this.dinos);
+    this.input.reset();
+    const snap = this.boats.toBoatSnapshot(boat, this.dinos);
+    store.closeBoatModal();
+    store.setMountedBoat(boat.id, snap);
+    store.pushNotice(
+      `⛵ Đang lái ${snap.name} (Tốc độ ${snap.maxSpeed}/s • Boong ${snap.passengerCount}/${snap.maxDinos} thú) • Bấm [E] để rời lái`,
+      'levelup'
+    );
+    return true;
+  }
+
+  public exitBoat(): void {
+    this.player.exitCurrentBoat();
+  }
+
+  public openNearestBoatModal(): void {
+    const store = useGameStore.getState();
+    let boatId = store.interactableBoat?.id ?? null;
+    if (!boatId) {
+      const found = this.boats.findNearestBoat(this.player.position, 5.5);
+      boatId = found?.id ?? null;
+    }
+    if (!boatId) return;
+    const boat = this.boats.getBoatById(boatId);
+    if (!boat) return;
+    this.input.exitPointerLock();
+    this.input.reset();
+    store.openBoatModal(boat.id, this.boats.toBoatSnapshot(boat, this.dinos));
+  }
+
+  public recoverBoat(boatId: string): boolean {
+    const ok = this.boats.recoverBoat(boatId, this.dinos);
+    if (ok) {
+      const store = useGameStore.getState();
+      store.setBoatMarkers(this.boats.getBoatMarkers(store.mountedBoatId));
+    }
+    return ok;
+  }
+
+  public toggleBoatHeadlight(boatId: string): boolean {
+    return this.boats.toggleHeadlight(boatId);
   }
 
   // === HỆ THỐNG MULTIPLAYER CO-OP ===
@@ -696,6 +780,7 @@ export class Engine {
       wildTamingDinos: this.dinos.serializeWildTamingDinos(),
       buildings: this.buildings.serializeBuildings(),
       traps: this.traps.serializeTraps(),
+      boats: this.boats.serializeBoats(),
     };
   }
 
@@ -715,6 +800,9 @@ export class Engine {
     if (store.ridingDinoId) {
       this.player.dismountCurrentDino();
     }
+    if (store.mountedBoatId) {
+      this.player.exitCurrentBoat();
+    }
     store.hydrateFromSave(data);
     const appliedSeed = this.world.setWorldSeed(
       data.worldSeed ?? DEFAULT_WORLD_SEED,
@@ -726,6 +814,7 @@ export class Engine {
     this.applyQuality(data.settings.quality);
     this.buildings.restoreBuildings(data.buildings);
     this.traps.restoreTraps(data.traps);
+    this.boats.restoreBoats(data.boats, this.dinos);
     this.dinos.restoreTamedDinos(data.tamedDinos);
     this.dinos.restoreWildTamingDinos(data.wildTamingDinos);
     this.player.setTransform(data.player.position, data.player.yaw, data.player.pitch);
@@ -755,6 +844,7 @@ export class Engine {
     this.gameHours = 8.5;
     this.buildings.clearAllBuildings();
     this.traps.clearAllTraps();
+    this.boats.clearAllBoats(this.dinos);
     this.dinos.resetForNewGame();
     this.player.resetToSpawn(true);
     this.autoSaveAcc = 0;
@@ -1232,8 +1322,14 @@ export class Engine {
           if (cur.ridingDinoId) {
             const mount = this.dinos.getDinoById(cur.ridingDinoId);
             if (mount && mount.hp > 0) {
-              mount.hp = Math.max(0, mount.hp - damage);
-              cur.pushNotice(`${attackerName} tấn công ${mount.name} (-${damage} Máu)!`, 'warning');
+              const { finalDamage, blocked } = this.dinos.applySaddleArmorMitigation(mount, damage);
+              mount.hp = Math.max(0, mount.hp - finalDamage);
+              cur.pushNotice(
+                blocked > 0
+                  ? `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu • Yên giáp chặn ${blocked})!`
+                  : `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu)!`,
+                'warning'
+              );
               if (mount.hp <= 0) {
                 this.player.dismountCurrentDino();
                 mount.aiState = 'dead';
@@ -1262,6 +1358,14 @@ export class Engine {
       );
       this.traps.update(dt, this.player.position, this.world.getCullRadius());
       this.buildings.update(dt, this.player.position, this.world.getCullRadius());
+      this.boats.update(
+        dt,
+        this.player.position,
+        store.mountedBoatId,
+        this.currentNightFactor,
+        this.dinos,
+        this.world.getCullRadius()
+      );
       this.projectiles.update(dt, this.world, this.dinos);
       this.updateFireflies(this.player.position);
 
@@ -1278,6 +1382,7 @@ export class Engine {
             isAttacking: this.player.getIsAttacking(),
             heldItemId: this.player.getHeldToolId(),
             mountedDinoId: store.ridingDinoId,
+            mountedBoatId: store.mountedBoatId,
           },
           this.elapsed
         );
@@ -1370,6 +1475,7 @@ export class Engine {
         store.setTamedDinoSummaries(
           this.dinos.getTamedDinoSummaries(this.player.position, store.ridingDinoId)
         );
+        store.setBoatMarkers(this.boats.getBoatMarkers(store.mountedBoatId));
         store.setRemotePlayerMarkers(this.multiplayer.getRemotePlayerMarkers());
       }
 
@@ -1381,6 +1487,15 @@ export class Engine {
           store.setActiveDinoSnapshot(
             this.dinos.toSnapshot(activeDino, this.player.position)
           );
+        }
+      }
+
+      if (store.activeBoatModalId) {
+        const activeBoat = this.boats.getBoatById(store.activeBoatModalId);
+        if (!activeBoat || activeBoat.hp <= 0) {
+          store.setActiveBoatSnapshot(null);
+        } else {
+          store.setActiveBoatSnapshot(this.boats.toBoatSnapshot(activeBoat, this.dinos));
         }
       }
     }
@@ -1402,6 +1517,7 @@ export class Engine {
     this.dinos.dispose();
     this.traps.dispose();
     this.buildings.dispose();
+    this.boats.dispose();
     this.projectiles.dispose();
     this.world.dispose();
 

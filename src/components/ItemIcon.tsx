@@ -29,8 +29,10 @@ import {
   Orbit,
   Package,
   Pickaxe,
+  Sailboat,
   Shield,
   ShieldCheck,
+  Ship,
   Shirt,
   Snowflake,
   Sparkles,
@@ -205,9 +207,15 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
     case 'dino_gate':
       return <DoorOpen className={cls} />;
 
+    // Boats
+    case 'wooden_raft':
+      return <Sailboat className={cls} />;
+    case 'motorboat':
+      return <Ship className={cls} />;
+
     default:
       if (def?.category === 'saddle') {
-        return <Shield className={cls} />;
+        return <ShieldCheck className={cls} />;
       }
       return <Sparkles className={cls} />;
   }

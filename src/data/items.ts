@@ -1,4 +1,4 @@
-import { InventoryItem, ItemDefinition, ItemId } from '../types/game';
+import { BoatItemKey, DinoSpecies, InventoryItem, ItemDefinition, ItemId, SaddleItemKey } from '../types/game';
 
 export const ITEMS: Record<ItemId, ItemDefinition> = {
   // === TÀI NGUYÊN & NGUYÊN LIỆU TRUNG GIAN ===
@@ -1004,16 +1004,41 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     accentColor: 'text-sky-200',
   },
 
-  // === 5 HẠNG YÊN ĐA NĂNG ===
+  // === THUYỀN VƯỢT ĐẠI DƯƠNG (BÈ GỖ & THUYỀN MÁY) ===
+  wooden_raft: {
+    id: 'wooden_raft',
+    name: 'Bè Gỗ',
+    shortName: 'Bè Gỗ',
+    description:
+      'Phương tiện vượt biển khởi đầu (Lv 16): 1.500 HP, tốc độ 14/s, chở tối đa 3 thú thuần trên boong, tích hợp khoang chứa 12 ô. Cầm trên Hotbar nhìn ra mặt nước để hạ thủy!',
+    category: 'boat',
+    stackable: false,
+    weight: 8.0,
+    accentColor: 'text-amber-300',
+  },
+  motorboat: {
+    id: 'motorboat',
+    name: 'Thuyền Máy',
+    shortName: 'Thuyền Máy',
+    description:
+      'Tàu máy hiện đại vượt đại dương vô hạn (Lv 45): 4.000 HP, tốc độ cực nhanh 32/s, chở tối đa 6 thú thuần trên boong, khoang chứa 24 ô và đèn pha chiếu sáng ban đêm!',
+    category: 'boat',
+    stackable: false,
+    weight: 14.0,
+    accentColor: 'text-cyan-300',
+  },
+
+  // === 5 HẠNG YÊN ĐA NĂNG + 4 YÊN CHUYÊN DỤNG (REX, SPINO, GIGA, TITANOSAUR) ===
   saddle_tier1: {
     id: 'saddle_tier1',
     name: 'Yên Sơ cấp',
     shortName: 'Yên Cấp 1',
     description:
-      'Yên đa năng lắp cho thú cỡ nhỏ/trung: Parasaur, Raptor, Trike, Pteranodon, Tapejara, Direwolf, Carbonemys, Beelzebufo, Sarco, Baryonyx, Anglerfish...',
+      'Yên đa năng (+12 Giáp) lắp cho thú cỡ nhỏ/trung: Parasaur, Raptor, Trike, Pteranodon, Tapejara, Direwolf, Carbonemys, Beelzebufo, Sarco, Baryonyx, Anglerfish...',
     category: 'saddle',
     stackable: false,
     weight: 3.0,
+    armor: 12,
     saddleTier: 'saddle_tier1',
     accentColor: 'text-emerald-300',
   },
@@ -1022,10 +1047,11 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Yên Khai thác & Chuyên dụng',
     shortName: 'Yên Khai thác',
     description:
-      'Yên đa năng lắp cho thú thu hoạch & hỗ trợ: Ankylosaurus, Doedicurus, Castoroides, Mammoth, Deinotherium, Stego, Bronto, Giant Bison, Daeodon, Maewing, Archelon, Dunkleosteus...',
+      'Yên đa năng (+15 Giáp) lắp cho thú thu hoạch & hỗ trợ: Ankylosaurus, Doedicurus, Castoroides, Mammoth, Deinotherium, Stego, Bronto, Giant Bison, Daeodon, Maewing, Archelon, Dunkleosteus...',
     category: 'saddle',
     stackable: false,
     weight: 4.0,
+    armor: 15,
     saddleTier: 'saddle_utility',
     accentColor: 'text-amber-300',
   },
@@ -1034,10 +1060,11 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Yên Chiến đấu & Bay cao cấp',
     shortName: 'Yên Cao cấp',
     description:
-      'Yên đa năng cho thú chiến đấu & bay mạnh: Argentavis, Snow Owl, Griffin, Desmodus, Rock Drake, Spino, Therizino, Rex, Allo, Carno, Yutyrannus, Megatherium, Thylacoleo, Shadowmane, Pyromane, Velonasaur, Managarmr, Deinosuchus, Megalodon...',
+      'Yên đa năng (+22 Giáp) cho thú chiến đấu & bay mạnh: Argentavis, Snow Owl, Griffin, Desmodus, Rock Drake, Therizino, Allo, Carno, Yutyrannus, Megatherium, Thylacoleo, Shadowmane, Pyromane, Deinosuchus, Megalodon... (cũng tương thích thay thế cho Rex & Spino).',
     category: 'saddle',
     stackable: false,
     weight: 4.5,
+    armor: 22,
     saddleTier: 'saddle_tier2',
     accentColor: 'text-sky-300',
   },
@@ -1046,10 +1073,11 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Yên Cổ đại & Đại dương sâu',
     shortName: 'Yên Cổ đại',
     description:
-      'Yên hạng nặng cho quái thú khổng lồ: Giganotosaurus, Titanosaur, Carcharodontosaurus, Dreadnoughtus, Cerberax, Boaratos, Magmasaur, Mosasaurus, Tusoteuthis, Shastasaurus, Grand Tortugar, Rhyniognatha, Quetzal.',
+      'Yên hạng nặng (+30 Giáp) cho quái thú khổng lồ: Carcharodontosaurus, Dreadnoughtus, Cerberax, Boaratos, Magmasaur, Mosasaurus, Tusoteuthis, Shastasaurus, Grand Tortugar, Rhyniognatha, Quetzal (cũng tương thích thay thế cho Giga & Titanosaur).',
     category: 'saddle',
     stackable: false,
     weight: 6.0,
+    armor: 30,
     saddleTier: 'saddle_apex',
     accentColor: 'text-rose-400',
   },
@@ -1058,12 +1086,65 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Yên Rồng Thần thoại',
     shortName: 'Yên Rồng',
     description:
-      'Yên thần thoại kháng nguyên tố dành riêng cho Wyvern (Lửa/Sét/Băng) & các loài Rồng Dragontopia (Qilin, Silvanor, Vitryon, Nanuqo, Pyraxus, Gargantar, Umbra, Lumina, Khoron, Xeranox, Drathorak).',
+      'Yên thần thoại (+35 Giáp) kháng nguyên tố dành riêng cho Wyvern (Lửa/Sét/Băng) & các loài Rồng Dragontopia (Qilin, Silvanor, Vitryon, Nanuqo, Pyraxus, Gargantar, Umbra, Lumina, Khoron, Xeranox, Drathorak).',
     category: 'saddle',
     stackable: false,
     weight: 5.5,
+    armor: 35,
     saddleTier: 'saddle_dragon',
     accentColor: 'text-fuchsia-300',
+  },
+  rex_saddle: {
+    id: 'rex_saddle',
+    name: 'Yên T-Rex',
+    shortName: 'Yên Rex',
+    description:
+      'Yên chiến đấu chuyên dụng cho T-Rex & Tek Rex (Lv 38, Bàn rèn): +25 Giáp giảm mạnh sát thương nhận vào và mở khóa cưỡi Chúa tể Chiến đấu!',
+    category: 'saddle',
+    stackable: false,
+    weight: 5.0,
+    armor: 25,
+    saddleTier: 'rex_saddle',
+    accentColor: 'text-orange-300',
+  },
+  spino_saddle: {
+    id: 'spino_saddle',
+    name: 'Yên Spinosaurus',
+    shortName: 'Yên Spino',
+    description:
+      'Yên chuyên dụng ôm vai vây buồm cho Spinosaurus (Lv 40, Bàn rèn): +28 Giáp chống chịu vượt trội cả trên cạn lẫn dưới nước!',
+    category: 'saddle',
+    stackable: false,
+    weight: 5.5,
+    armor: 28,
+    saddleTier: 'spino_saddle',
+    accentColor: 'text-teal-300',
+  },
+  giga_saddle: {
+    id: 'giga_saddle',
+    name: 'Yên Giganotosaurus',
+    shortName: 'Yên Giga',
+    description:
+      'Yên thép hạng siêu nặng cho Siêu Bạo Chúa Giganotosaurus (Lv 48, Bàn rèn): +35 Giáp chịu đòn trực diện từ mọi quái vật Apex!',
+    category: 'saddle',
+    stackable: false,
+    weight: 7.5,
+    armor: 35,
+    saddleTier: 'giga_saddle',
+    accentColor: 'text-rose-300',
+  },
+  titanosaur_saddle: {
+    id: 'titanosaur_saddle',
+    name: 'Yên Bệ Đỡ Titanosaur',
+    shortName: 'Yên Titan',
+    description:
+      'Yên bệ sàn gỗ gia cường thép khổng lồ cho Titanosaur (Lv 50, Bàn rèn): +40 Giáp tối thượng và dựng bệ sàn gỗ đồ sộ ngay trên lưng Cự Thú!',
+    category: 'saddle',
+    stackable: false,
+    weight: 10.0,
+    armor: 40,
+    saddleTier: 'titanosaur_saddle',
+    accentColor: 'text-amber-200',
   },
 };
 
@@ -1086,6 +1167,10 @@ export function isBuildingItem(itemId: ItemId): boolean {
   return ITEMS[itemId].category === 'trap' && !PURE_TRAP_IDS.has(itemId);
 }
 
+export function isBoatItem(itemId: ItemId): itemId is BoatItemKey {
+  return ITEMS[itemId].category === 'boat';
+}
+
 export function isArmorItem(itemId: ItemId): boolean {
   return ITEMS[itemId].category === 'armor';
 }
@@ -1093,7 +1178,25 @@ export function isArmorItem(itemId: ItemId): boolean {
 export function isEquippableOnHotbar(itemId: ItemId): boolean {
   if (itemId === 'soothing_balm_x10') return true;
   const cat = ITEMS[itemId].category;
-  return cat === 'tool' || cat === 'weapon' || cat === 'trap';
+  return cat === 'tool' || cat === 'weapon' || cat === 'trap' || cat === 'boat';
+}
+
+/**
+ * Danh sách các mã yên tương thích cho một loài (ưu tiên yên chuyên dụng trước,
+ * sau đó vẫn chấp nhận yên đa năng hạng nặng cũ để tương thích ngược với Save cũ).
+ */
+export function getAcceptedSaddleIds(
+  species: DinoSpecies,
+  primarySaddle?: SaddleItemKey
+): SaddleItemKey[] {
+  const list: SaddleItemKey[] = [];
+  if (primarySaddle) list.push(primarySaddle);
+  if (species === 'rex' || species === 'spinosaurus') {
+    if (!list.includes('saddle_tier2')) list.push('saddle_tier2');
+  } else if (species === 'giganotosaurus' || species === 'titanosaur') {
+    if (!list.includes('saddle_apex')) list.push('saddle_apex');
+  }
+  return list;
 }
 
 /**

@@ -12,9 +12,11 @@ import {
   PlayerStats,
   RespawnPoint,
   RifleAmmoKey,
+  SaddleItemKey,
   TamedBehavior,
   TrapItemKey,
 } from '../types/game';
+import { SerializedBoat } from './BoatManager';
 import { SerializedBuilding } from './BuildingManager';
 import { DEFAULT_WORLD_SEED } from './WorldGenerator';
 
@@ -73,6 +75,7 @@ export interface SerializedTamedDino {
   maxStamina: number;
   maxWeight: number;
   hasSaddle: boolean;
+  equippedSaddle?: SaddleItemKey | null;
   isUnclaimed?: boolean;
   ownerId?: string | null;
   ownerName?: string | null;
@@ -149,6 +152,7 @@ export interface ArkSaveData {
   wildTamingDinos?: SerializedWildTamingDino[];
   buildings: SerializedBuilding[];
   traps: SerializedTrap[];
+  boats?: SerializedBoat[];
 }
 
 export interface SaveSummary {
@@ -189,6 +193,52 @@ function sanitizeItems(raw: unknown): InventoryItem[] {
       ...(typeof item.maxDurability === 'number' ? { maxDurability: item.maxDurability } : {}),
       ...(typeof item.spoilRemaining === 'number' ? { spoilRemaining: item.spoilRemaining } : {}),
       ...(item.cryoData ? { cryoData: item.cryoData } : {}),
+    });
+  }
+  return valid;
+}
+
+function sanitizeBoats(raw: unknown): SerializedBoat[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SerializedBoat[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const b = entry as Partial<SerializedBoat>;
+    if (typeof b.id !== 'string' || !b.id) continue;
+    if (b.kind !== 'wooden_raft' && b.kind !== 'motorboat') continue;
+    const pos = b.position as { x?: unknown; y?: unknown; z?: unknown } | undefined;
+    if (
+      !pos ||
+      typeof pos.x !== 'number' ||
+      !Number.isFinite(pos.x) ||
+      typeof pos.z !== 'number' ||
+      !Number.isFinite(pos.z)
+    ) {
+      continue;
+    }
+    const defaultHp = b.kind === 'motorboat' ? 4000 : 1500;
+    const maxHp =
+      typeof b.maxHp === 'number' && Number.isFinite(b.maxHp) && b.maxHp > 0
+        ? b.maxHp
+        : defaultHp;
+    const hp =
+      typeof b.hp === 'number' && Number.isFinite(b.hp)
+        ? Math.max(1, Math.min(maxHp, b.hp))
+        : maxHp;
+    valid.push({
+      id: b.id,
+      kind: b.kind,
+      hp,
+      maxHp,
+      position: {
+        x: pos.x,
+        y: typeof pos.y === 'number' && Number.isFinite(pos.y) ? pos.y : 0,
+        z: pos.z,
+      },
+      yaw: typeof b.yaw === 'number' && Number.isFinite(b.yaw) ? b.yaw : 0,
+      headlightOn: Boolean(b.headlightOn),
+      inventory: sanitizeItems(b.inventory),
+      ownerId: typeof b.ownerId === 'string' ? b.ownerId : null,
     });
   }
   return valid;
@@ -328,6 +378,7 @@ export function validateSaveData(
       : [],
     buildings: Array.isArray(obj.buildings) ? (obj.buildings as SerializedBuilding[]) : [],
     traps: Array.isArray(obj.traps) ? (obj.traps as SerializedTrap[]) : [],
+    boats: sanitizeBoats(obj.boats),
   };
 
   return { ok: true, data };

@@ -24,9 +24,11 @@ import {
   Moon,
   Mountain,
   RotateCcw,
+  Sailboat,
   Scale,
   Shield,
   ShieldCheck,
+  Ship,
   Skull,
   Snowflake,
   Sparkles,
@@ -66,6 +68,9 @@ interface HUDProps {
   onCaptureCryopod: () => void;
   onInteractBuilding: () => void;
   onDismantleBuilding: () => void;
+  onDriveBoat: (boatId: string) => void;
+  onOpenBoatModal: () => void;
+  onRecoverBoat: (boatId: string) => void;
   onCookCampfire: () => void;
   onCollectPoop: () => void;
   onDismantleTrap: () => void;
@@ -102,6 +107,9 @@ export const HUD: React.FC<HUDProps> = ({
   onCaptureCryopod,
   onInteractBuilding,
   onDismantleBuilding,
+  onDriveBoat,
+  onOpenBoatModal,
+  onRecoverBoat,
   onCookCampfire,
   onCollectPoop,
   onDismantleTrap,
@@ -136,18 +144,21 @@ export const HUD: React.FC<HUDProps> = ({
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
   const activeStationId = useGameStore((s) => s.activeStationId);
+  const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
   const mpRole = useGameStore((s) => s.mpRole);
   const mpRoomCode = useGameStore((s) => s.mpRoomCode);
   const mpMembers = useGameStore((s) => s.mpMembers);
   const mpHostDisconnected = useGameStore((s) => s.mpHostDisconnected);
   const interactableDino = useGameStore((s) => s.interactableDino);
   const interactablePoop = useGameStore((s) => s.interactablePoop);
+  const interactableBoat = useGameStore((s) => s.interactableBoat);
   const interactableBuilding = useGameStore((s) => s.interactableBuilding);
   const interactableTrap = useGameStore((s) => s.interactableTrap);
   const dismantleProgress = useGameStore((s) => s.dismantleProgress);
   const respawnPoint = useGameStore((s) => s.respawnPoint);
   const multipliers = useGameStore((s) => s.settings.multipliers);
   const riddenDino = useGameStore((s) => s.riddenDino);
+  const mountedBoatSnapshot = useGameStore((s) => s.mountedBoatSnapshot);
   const shoulderPetId = useGameStore((s) => s.shoulderPetId);
   const shoulderPetName = useGameStore((s) => s.shoulderPetName);
   const shoulderPetSpecies = useGameStore((s) => s.shoulderPetSpecies);
@@ -183,7 +194,8 @@ export const HUD: React.FC<HUDProps> = ({
     isSettingsOpen ||
     isLobbyOpen ||
     Boolean(activeDinoModalId) ||
-    Boolean(activeStationId);
+    Boolean(activeStationId) ||
+    Boolean(activeBoatModalId);
   const hasCustomMult =
     multipliers.harvestRate !== 1 ||
     multipliers.tamingSpeed !== 1 ||
@@ -487,7 +499,7 @@ export const HUD: React.FC<HUDProps> = ({
             </span>
           </button>
 
-          {!isMobileMode && !riddenDino && (
+          {!isMobileMode && !riddenDino && !mountedBoatSnapshot && (
             <button
               type="button"
               onClick={toggleCameraMode}
@@ -878,7 +890,7 @@ export const HUD: React.FC<HUDProps> = ({
       <TargetHUD />
 
       {/* Tâm ngắm */}
-      {!isDead && !anyModalOpen && (
+      {!isDead && !anyModalOpen && !mountedBoatSnapshot && (
         <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
           <div
             className={`relative flex items-center justify-center transition-all duration-150 ${
@@ -942,7 +954,7 @@ export const HUD: React.FC<HUDProps> = ({
       </div>
 
       {/* Gợi ý tương tác Khủng long (Thuốc x10 / Cho ăn thụ động / Thu Cryopod / Thuần bất tỉnh / Quản lý thú) */}
-      {!isDead && !anyModalOpen && !riddenDino && interactableDino && (
+      {!isDead && !anyModalOpen && !riddenDino && !mountedBoatSnapshot && interactableDino && (
         <div
           style={{
             bottom: isMobileMode
@@ -1045,7 +1057,12 @@ export const HUD: React.FC<HUDProps> = ({
       )}
 
       {/* Gợi ý Nhặt Phân khủng long trên đất */}
-      {!isDead && !anyModalOpen && !riddenDino && !interactableDino && interactablePoop && (
+      {!isDead &&
+        !anyModalOpen &&
+        !riddenDino &&
+        !mountedBoatSnapshot &&
+        !interactableDino &&
+        interactablePoop && (
         <div
           style={{
             bottom: isMobileMode
@@ -1071,12 +1088,79 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
+      {/* Menu tương tác nhanh 3 nút cho Thuyền (Bè Gỗ / Thuyền Máy) trong tầm 5.5m */}
+      {!isDead &&
+        !anyModalOpen &&
+        !riddenDino &&
+        !mountedBoatSnapshot &&
+        !interactableDino &&
+        !interactablePoop &&
+        interactableBoat && (
+          <div
+            style={{
+              bottom: isMobileMode
+                ? 'calc(146px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 max-w-[94vw]"
+          >
+            <button
+              type="button"
+              onClick={() => onDriveBoat(interactableBoat.id)}
+              className="flex min-h-[46px] items-center gap-2 rounded-2xl border-2 border-cyan-300 bg-gradient-to-r from-cyan-500/90 to-emerald-500/90 hover:from-cyan-400 hover:to-emerald-400 px-4 py-2 text-xs sm:text-sm font-extrabold text-slate-950 shadow-xl shadow-cyan-950/60 active:scale-95 transition cursor-pointer whitespace-nowrap"
+            >
+              {interactableBoat.kind === 'motorboat' ? (
+                <Ship className="w-4 h-4 shrink-0" />
+              ) : (
+                <Sailboat className="w-4 h-4 shrink-0" />
+              )}
+              <span>⛵ Lái {interactableBoat.name}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenBoatModal}
+              className="flex min-h-[46px] items-center gap-2 rounded-2xl border border-cyan-400/70 bg-slate-950/88 hover:bg-slate-900/95 px-3.5 py-2 text-xs sm:text-sm font-bold text-cyan-100 shadow-lg backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap"
+            >
+              <Box className="w-4 h-4 text-cyan-300 shrink-0" />
+              <span>
+                {isMobileMode
+                  ? `📦 Khoang đồ (${interactableBoat.cargoUsed}/${interactableBoat.maxSlots})`
+                  : `[E] 📦 Khoang chứa (${interactableBoat.cargoUsed}/${interactableBoat.maxSlots})`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={interactableBoat.cargoUsed > 0}
+              onClick={() => onRecoverBoat(interactableBoat.id)}
+              title={
+                interactableBoat.cargoUsed === 0
+                  ? 'Thu hồi thuyền về lại túi đồ'
+                  : 'Cần lấy hết vật phẩm trong khoang trước khi thu hồi'
+              }
+              className={`flex min-h-[46px] items-center gap-1.5 rounded-2xl border px-3.5 py-2 text-xs sm:text-sm font-bold shadow-lg backdrop-blur-md transition whitespace-nowrap ${
+                interactableBoat.cargoUsed === 0
+                  ? 'border-amber-400/75 bg-amber-950/85 hover:bg-amber-900/90 text-amber-100 cursor-pointer active:scale-95'
+                  : 'border-white/15 bg-slate-950/75 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              <span>🔄 Thu hồi</span>
+            </button>
+          </div>
+        )}
+
       {/* Gợi ý tương tác Công trình Snap-Grid (Cửa, Cổng đá, Lửa trại, Lò nung, Rương, Giường, Tường/Nền) */}
       {!isDead &&
         !anyModalOpen &&
         !riddenDino &&
+        !mountedBoatSnapshot &&
         !interactableDino &&
         !interactablePoop &&
+        !interactableBoat &&
         interactableBuilding && (
           <div
             style={{
@@ -1170,8 +1254,10 @@ export const HUD: React.FC<HUDProps> = ({
       {!isDead &&
         !anyModalOpen &&
         !riddenDino &&
+        !mountedBoatSnapshot &&
         !interactableDino &&
         !interactablePoop &&
+        !interactableBoat &&
         !interactableBuilding &&
         interactableTrap && (
         <div
@@ -1225,8 +1311,10 @@ export const HUD: React.FC<HUDProps> = ({
       {!isDead &&
         !anyModalOpen &&
         !riddenDino &&
+        !mountedBoatSnapshot &&
         !interactableDino &&
         !interactablePoop &&
+        !interactableBoat &&
         !interactableBuilding &&
         !interactableTrap &&
         isNearWater && (

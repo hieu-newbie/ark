@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DINO_SPECIES } from '../data/dinos';
-import { computeItemsWeight, ITEMS } from '../data/items';
+import { computeItemsWeight, getAcceptedSaddleIds, ITEMS } from '../data/items';
 import { MAX_TAMED_DINOS, nextItemUid, useGameStore } from '../store/gameStore';
 
 export { MAX_TAMED_DINOS };
@@ -16,6 +16,7 @@ import {
   ItemId,
   PoopHint,
   ResourceItemKey,
+  SaddleItemKey,
   TamedBehavior,
   TamedDinoMarker,
   TamedDinoSummary,
@@ -59,6 +60,8 @@ export interface DinoEntity {
   ownerName: string | null;
   releasePeaceTimer: number;
   hasSaddle: boolean;
+  equippedSaddle: SaddleItemKey | null;
+  boardedBoatId: string | null;
   inventory: InventoryItem[];
   aiState: DinoAIState;
   tamedPreference: TamedBehavior;
@@ -222,6 +225,7 @@ export class DinoManager {
     newOwnerId: string,
     newOwnerName: string
   ) => void;
+  public onDinoLeaveBoat?: (dinoId: string) => void;
   public onMountAttack?: (dinoId: string, yaw: number) => void;
 
   private localOwnerId = 'local-player';
@@ -488,6 +492,10 @@ export class DinoManager {
     return dino.ownerId === targetOwner;
   }
 
+  public getLocalOwnerId(): string {
+    return this.localOwnerId;
+  }
+
   /** Đếm số khủng long đang thuộc sở hữu của người chơi `ownerId` (giới hạn tối đa MAX_TAMED_DINOS = 50 mỗi người) */
   public getPlayerTamedCount(ownerId = this.localOwnerId): number {
     let count = 0;
@@ -545,6 +553,8 @@ export class DinoManager {
         isRidden,
         isShoulder,
         hasSaddle: d.hasSaddle,
+        equippedSaddle: d.equippedSaddle,
+        saddleArmor: this.getDinoSaddleArmor(d),
         canMount: cfg.canMount,
         inInteractRange,
         recallCooldown: Math.ceil(d.recallCooldown),
@@ -768,6 +778,10 @@ export class DinoManager {
     dino.group.position.copy(dino.position);
     dino.group.rotation.y = dino.yaw;
     dino.group.visible = true;
+    if (dino.boardedBoatId) {
+      dino.boardedBoatId = null;
+      this.onDinoLeaveBoat?.(dino.id);
+    }
     dino.combatTargetId = null;
     dino.forageTargetBushId = null;
     dino.forageGrazeTimer = 0;
@@ -854,6 +868,8 @@ export class DinoManager {
       ownerName: null,
       releasePeaceTimer: 0,
       hasSaddle: false,
+      equippedSaddle: null,
+      boardedBoatId: null,
       inventory: [],
       aiState: 'wander',
       tamedPreference: 'tamed_follow',
@@ -1134,6 +1150,9 @@ export class DinoManager {
     dino.extraJawPivots = newRig.extraJawPivots;
     dino.foreArms = newRig.foreArms;
     dino.saddleMesh = newRig.saddleMesh;
+    if (dino.saddleMesh) {
+      dino.saddleMesh.visible = dino.hasSaddle;
+    }
     dino.blobShadow = newRig.blobShadow;
     dino.riderSeatLocal = newRig.riderSeatLocal;
     dino.bodyBaseY = newRig.bodyBaseY;
@@ -1237,6 +1256,8 @@ export class DinoManager {
       ownerId: dino.ownerId,
       ownerName: dino.ownerName,
       hasSaddle: dino.hasSaddle,
+      equippedSaddle: dino.equippedSaddle,
+      saddleArmor: this.getDinoSaddleArmor(dino),
       canMount: cfg.canMount,
       isShoulderPet: cfg.isShoulderPet,
       canFly: Boolean(cfg.canFly),
@@ -2216,17 +2237,23 @@ export class DinoManager {
 
     // 3. Tự động thu hồi Yên cưỡi & toàn bộ vật phẩm đang có trong túi thú về túi người chơi
     let recoveredSaddleName: string | null = null;
-    if (dino.hasSaddle && cfg.saddleItemId) {
+    const saddleToRecover = dino.equippedSaddle ?? cfg.saddleItemId ?? null;
+    if (dino.hasSaddle && saddleToRecover && ITEMS[saddleToRecover]) {
       store.addInventoryItemSilent({
-        uid: nextItemUid(cfg.saddleItemId),
-        itemId: cfg.saddleItemId,
+        uid: nextItemUid(saddleToRecover),
+        itemId: saddleToRecover,
         quantity: 1,
       });
-      recoveredSaddleName = ITEMS[cfg.saddleItemId].name;
+      recoveredSaddleName = ITEMS[saddleToRecover].name;
       dino.hasSaddle = false;
+      dino.equippedSaddle = null;
       if (dino.saddleMesh) {
         dino.saddleMesh.visible = false;
       }
+    }
+    if (dino.boardedBoatId) {
+      dino.boardedBoatId = null;
+      this.onDinoLeaveBoat?.(dino.id);
     }
 
     let recoveredItemUnits = 0;
@@ -2630,6 +2657,50 @@ export class DinoManager {
     );
   }
 
+  /** Chỉ số Giáp (Armor) từ Yên cưỡi đang lắp trên thú */
+  public getDinoSaddleArmor(dino: DinoEntity): number {
+    if (!dino.hasSaddle) return 0;
+    const saddleId = dino.equippedSaddle ?? DINO_SPECIES[dino.species].saddleItemId ?? null;
+    if (!saddleId) return 0;
+    return ITEMS[saddleId]?.armor ?? 0;
+  }
+
+  /** Tính sát thương thực tế sau khi giảm bởi Giáp yên của thú */
+  public applySaddleArmorMitigation(
+    dino: DinoEntity,
+    rawDamage: number
+  ): { finalDamage: number; blocked: number; armor: number } {
+    const armor = this.getDinoSaddleArmor(dino);
+    if (armor <= 0 || rawDamage <= 0) {
+      return { finalDamage: rawDamage, blocked: 0, armor: 0 };
+    }
+    const finalDamage = Math.max(1, Math.round(rawDamage * (100 / (100 + armor * 1.5))));
+    return {
+      finalDamage,
+      blocked: Math.max(0, rawDamage - finalDamage),
+      armor,
+    };
+  }
+
+  /** Tìm các thú thuần của người chơi đứng quanh thuyền (<= maxDist) sẵn sàng lên boong vượt biển */
+  public getTamedBoardingCandidates(boatPos: THREE.Vector3, maxDist: number): DinoEntity[] {
+    const out: Array<{ dino: DinoEntity; dist: number }> = [];
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (!this.isOwnedByPlayer(d)) continue;
+      if (d.boardedBoatId) continue;
+      if (d.aiState !== 'tamed_follow' && d.aiState !== 'tamed_attack') continue;
+      const cfg = DINO_SPECIES[d.species];
+      if (cfg.habitat === 'aquatic') continue;
+      const dist = Math.hypot(d.position.x - boatPos.x, d.position.z - boatPos.z);
+      if (dist <= maxDist) {
+        out.push({ dino: d, dist });
+      }
+    }
+    out.sort((a, b) => a.dist - b.dist);
+    return out.map((entry) => entry.dino);
+  }
+
   public equipSaddle(dinoId: string): boolean {
     const dino = this.getDinoById(dinoId);
     if (!dino || !dino.tamed) return false;
@@ -2637,16 +2708,40 @@ export class DinoManager {
     if (!cfg.canMount || !cfg.saddleItemId || dino.hasSaddle) return false;
 
     const store = useGameStore.getState();
-    if (!store.consumeItemById(cfg.saddleItemId, 1)) {
+    const accepted = getAcceptedSaddleIds(dino.species, cfg.saddleItemId);
+    let consumedId: SaddleItemKey | null = null;
+    for (const sid of accepted) {
+      if (store.consumeItemById(sid, 1)) {
+        consumedId = sid;
+        break;
+      }
+    }
+
+    if (!consumedId) {
       store.pushNotice(`Chưa có ${ITEMS[cfg.saddleItemId].name} trong túi đồ!`, 'warning');
       return false;
     }
 
     dino.hasSaddle = true;
+    dino.equippedSaddle = consumedId;
     if (dino.saddleMesh) {
       dino.saddleMesh.visible = true;
     }
-    store.pushNotice(`Đã lắp ${ITEMS[cfg.saddleItemId].name} cho ${dino.displayName}!`, 'levelup');
+    const saddleDef = ITEMS[consumedId];
+    const armorText = saddleDef.armor ? ` (+${saddleDef.armor} Giáp)` : '';
+    store.pushNotice(
+      `🛡️ Đã lắp ${saddleDef.name}${armorText} cho ${dino.displayName}!`,
+      'levelup'
+    );
+    if (store.activeDinoModalId === dino.id && store.activeDinoSnapshot?.id === dino.id) {
+      store.setActiveDinoSnapshot({
+        ...store.activeDinoSnapshot,
+        hasSaddle: true,
+        equippedSaddle: consumedId,
+        saddleArmor: saddleDef.armor ?? 0,
+      });
+    }
+    this.onDinoStateChanged?.(this.serializeSingleDino(dino));
     return true;
   }
 
@@ -2794,6 +2889,10 @@ export class DinoManager {
     }
 
     dino.aiState = 'shoulder';
+    if (dino.boardedBoatId) {
+      dino.boardedBoatId = null;
+      this.onDinoLeaveBoat?.(dino.id);
+    }
     dino.group.visible = false; // Hiển thị model thú vai trực tiếp trên vai nhân vật
     store.setShoulderPet(dino.id, dino.displayName, dino.species);
     store.closeDinoModal();
@@ -2903,6 +3002,10 @@ export class DinoManager {
       return null;
     }
     dino.aiState = 'ridden';
+    if (dino.boardedBoatId) {
+      dino.boardedBoatId = null;
+      this.onDinoLeaveBoat?.(dino.id);
+    }
     dino.isCurled = false;
     dino.combatTargetId = null;
     dino.forageTargetBushId = null;
@@ -2951,6 +3054,7 @@ export class DinoManager {
       maxStamina: dino.maxStamina,
       maxWeight: dino.maxWeight,
       hasSaddle: dino.hasSaddle,
+      equippedSaddle: dino.equippedSaddle,
       tamedPreference: dino.tamedPreference,
       followDistance: dino.followDistance,
       isAutoForaging: dino.isAutoForaging,
@@ -2958,6 +3062,10 @@ export class DinoManager {
       inventory: dino.inventory.map((it) => ({ ...it })),
     };
 
+    if (dino.boardedBoatId) {
+      dino.boardedBoatId = null;
+      this.onDinoLeaveBoat?.(dino.id);
+    }
     this.spawnHitParticles(dino.position, 0x38bdf8);
     this.group.remove(dino.group);
     disposeObjectGroup(dino.group);
@@ -3010,6 +3118,9 @@ export class DinoManager {
     spawned.ownerName = this.localOwnerName;
     spawned.tamingProgress = 100;
     spawned.hasSaddle = cryoData.hasSaddle;
+    spawned.equippedSaddle = cryoData.hasSaddle
+      ? cryoData.equippedSaddle ?? DINO_SPECIES[cryoData.species].saddleItemId ?? null
+      : null;
     if (spawned.saddleMesh) {
       spawned.saddleMesh.visible = cryoData.hasSaddle;
     }
@@ -4342,6 +4453,11 @@ export class DinoManager {
         dmg = Math.max(1, Math.round(dmg * 0.3));
       }
 
+      // Áp dụng Giáp Yên cưỡi giảm sát thương nhận vào cho thú đã thuần hóa
+      if (victim.tamed && victim.hasSaddle) {
+        dmg = this.applySaddleArmorMitigation(victim, dmg).finalDamage;
+      }
+
       victim.hp = Math.max(0, victim.hp - dmg);
       victim.hitTimer = 0.26;
       this.spawnHitParticles(victim.position, 0xef4444);
@@ -4680,6 +4796,14 @@ export class DinoManager {
       }
 
       if (dino.aiState === 'ridden') {
+        continue;
+      }
+
+      // Thú đang đứng gọn trên boong Bè Gỗ / Thuyền Máy vượt biển (vị trí do BoatManager đồng bộ)
+      if (dino.boardedBoatId) {
+        dino.stamina = Math.min(dino.maxStamina, dino.stamina + 14 * dt);
+        this.updateDinoCameraProximityFade(dino, cameraPos);
+        this.animateDinoPose(dino, dt, elapsed, 0);
         continue;
       }
 
@@ -6003,6 +6127,7 @@ export class DinoManager {
       maxStamina: d.maxStamina,
       maxWeight: d.maxWeight,
       hasSaddle: d.hasSaddle,
+      equippedSaddle: d.equippedSaddle,
       isUnclaimed: d.isUnclaimed,
       ownerId: d.ownerId,
       ownerName: d.ownerName,
@@ -6156,6 +6281,7 @@ export class DinoManager {
         tamingMultiplier: d.tamingMultiplier,
         passiveFeedCooldown: Number(d.passiveFeedCooldown.toFixed(1)),
         hasSaddle: d.hasSaddle,
+        equippedSaddle: d.equippedSaddle,
         isFlying: d.isFlying,
         isAttacking: d.attackAnimTimer > 0,
         isBolaTrapped: d.isBolaTrapped,
@@ -6209,6 +6335,9 @@ export class DinoManager {
         dino.passiveFeedCooldown = Math.max(0, st.passiveFeedCooldown);
       }
       dino.hasSaddle = st.hasSaddle;
+      dino.equippedSaddle = st.hasSaddle
+        ? st.equippedSaddle ?? DINO_SPECIES[dino.species].saddleItemId ?? null
+        : null;
       if (dino.saddleMesh) dino.saddleMesh.visible = st.hasSaddle;
       if (st.tamed && Array.isArray(st.inventory)) {
         dino.inventory = st.inventory.map((it) => ({ ...it }));
@@ -6346,6 +6475,13 @@ export class DinoManager {
       existing.aiState = resolved.behavior;
     }
     existing.forageAnchor = sd.forageAnchor ? { ...sd.forageAnchor } : existing.forageAnchor;
+    if (typeof sd.hasSaddle === 'boolean') {
+      existing.hasSaddle = sd.hasSaddle;
+      existing.equippedSaddle = sd.hasSaddle
+        ? sd.equippedSaddle ?? DINO_SPECIES[existing.species].saddleItemId ?? null
+        : null;
+      if (existing.saddleMesh) existing.saddleMesh.visible = sd.hasSaddle;
+    }
     if (Array.isArray(sd.inventory)) {
       existing.inventory = sd.inventory.map((it) => ({ ...it }));
     }
@@ -6364,6 +6500,7 @@ export class DinoManager {
       existing.ownerId = null;
       existing.ownerName = null;
       existing.hasSaddle = false;
+      existing.equippedSaddle = null;
       if (existing.saddleMesh) existing.saddleMesh.visible = false;
       existing.inventory = [];
       existing.isAutoForaging = false;
@@ -6439,6 +6576,9 @@ export class DinoManager {
       existing.maxHp = sd.maxHp;
       existing.tamingProgress = 100;
       existing.hasSaddle = sd.hasSaddle;
+      existing.equippedSaddle = sd.hasSaddle
+        ? sd.equippedSaddle ?? DINO_SPECIES[existing.species].saddleItemId ?? null
+        : null;
       if (existing.saddleMesh) existing.saddleMesh.visible = sd.hasSaddle;
       existing.tamedPreference = resolved.behavior;
       existing.isAutoForaging = resolved.isAutoForaging;
@@ -6463,6 +6603,9 @@ export class DinoManager {
       spawned.ownerName = sd.ownerName ?? tamerName;
       spawned.tamingProgress = 100;
       spawned.hasSaddle = sd.hasSaddle;
+      spawned.equippedSaddle = sd.hasSaddle
+        ? sd.equippedSaddle ?? DINO_SPECIES[sd.species].saddleItemId ?? null
+        : null;
       if (spawned.saddleMesh) spawned.saddleMesh.visible = sd.hasSaddle;
       spawned.tamedPreference = resolved.behavior;
       spawned.isAutoForaging = resolved.isAutoForaging;
@@ -6509,6 +6652,9 @@ export class DinoManager {
       spawned.ownerName = isUnclaimed ? null : (sd.ownerName ?? this.localOwnerName);
       spawned.tamingProgress = 100;
       spawned.hasSaddle = !isUnclaimed && Boolean(sd.hasSaddle);
+      spawned.equippedSaddle = spawned.hasSaddle
+        ? sd.equippedSaddle ?? DINO_SPECIES[sd.species].saddleItemId ?? null
+        : null;
       const resolved = this.resolveSerializedBehavior(sd.species, sd);
       spawned.tamedPreference = isUnclaimed ? 'tamed_follow' : resolved.behavior;
       spawned.followDistance =

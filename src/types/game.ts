@@ -77,6 +77,8 @@ export type BuildingItemKey =
 
 export type TrapItemKey = 'stone_pillar' | 'large_bear_trap' | BuildingItemKey;
 
+export type BoatItemKey = 'wooden_raft' | 'motorboat';
+
 export type ArmorSlot = 'chest' | 'legs';
 
 export type ArmorItemKey =
@@ -93,18 +95,23 @@ export type RifleAmmoKey = 'rifle_ammo' | 'tranq_dart' | 'shocking_tranq_dart';
 export type ShotgunAmmoKey = 'shotgun_ammo';
 export type AmmoItemKey = BowAmmoKey | RifleAmmoKey | ShotgunAmmoKey;
 
-/** 5 hạng Yên cưỡi đa năng thay cho hàng chục công thức yên riêng lẻ */
+/** 5 hạng Yên đa năng + 4 bộ Yên chuyên dụng cho T-Rex, Spino, Giga, Titanosaur */
 export type SaddleItemKey =
   | 'saddle_tier1'
   | 'saddle_utility'
   | 'saddle_tier2'
   | 'saddle_apex'
-  | 'saddle_dragon';
+  | 'saddle_dragon'
+  | 'rex_saddle'
+  | 'spino_saddle'
+  | 'giga_saddle'
+  | 'titanosaur_saddle';
 
 export type ItemId =
   | ResourceItemKey
   | ToolItemKey
   | TrapItemKey
+  | BoatItemKey
   | ArmorItemKey
   | AmmoItemKey
   | SaddleItemKey;
@@ -118,6 +125,7 @@ export type ItemCategory =
   | 'ammo'
   | 'saddle'
   | 'trap'
+  | 'boat'
   | 'trophy';
 
 export type EngramCategory =
@@ -357,6 +365,8 @@ export interface TamedDinoSummary {
   isRidden: boolean;
   isShoulder: boolean;
   hasSaddle: boolean;
+  equippedSaddle: SaddleItemKey | null;
+  saddleArmor: number;
   canMount: boolean;
   inInteractRange: boolean;
   recallCooldown: number;
@@ -405,6 +415,7 @@ export interface CryopodDinoData {
   maxStamina: number;
   maxWeight: number;
   hasSaddle: boolean;
+  equippedSaddle?: SaddleItemKey | null;
   tamedPreference: TamedBehavior;
   followDistance?: FollowDistanceMode;
   isAutoForaging?: boolean;
@@ -458,6 +469,7 @@ export interface RecipeDefinition {
   outputQuantity: number;
   xpReward: number;
   craftTimeMs: number;
+  craftedAt?: 'smithy' | 'fabricator';
   ingredients: RecipeIngredient[];
 }
 
@@ -533,6 +545,47 @@ export interface BedMarker {
   name: string;
   x: number;
   z: number;
+}
+
+export interface BoatMarker {
+  id: string;
+  kind: BoatItemKey;
+  name: string;
+  x: number;
+  z: number;
+  isMounted: boolean;
+}
+
+export interface BoatHint {
+  id: string;
+  kind: BoatItemKey;
+  name: string;
+  hp: number;
+  maxHp: number;
+  distance: number;
+  cargoUsed: number;
+  maxSlots: number;
+  passengerCount: number;
+  maxDinos: number;
+  hasHeadlight: boolean;
+}
+
+export interface BoatSnapshot {
+  id: string;
+  kind: BoatItemKey;
+  name: string;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  maxSpeed: number;
+  maxSlots: number;
+  maxDinos: number;
+  passengerCount: number;
+  passengerNames: string[];
+  hasHeadlight: boolean;
+  headlightOn: boolean;
+  inventory: InventoryItem[];
+  position: { x: number; y: number; z: number };
 }
 
 export interface BuildingHint {
@@ -705,6 +758,8 @@ export interface DinoSnapshot {
   ownerId: string | null;
   ownerName?: string | null;
   hasSaddle: boolean;
+  equippedSaddle: SaddleItemKey | null;
+  saddleArmor: number;
   canMount: boolean;
   isShoulderPet: boolean;
   canFly: boolean;
