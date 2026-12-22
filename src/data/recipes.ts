@@ -812,6 +812,80 @@ export const ENGRAMS: EngramDefinition[] = [
     iconItemId: 'titanosaur_saddle',
     unlocksRecipes: ['recipe_titanosaur_saddle'],
   },
+
+  // === LV 60 ===
+  {
+    id: 'soothing_balm_x10_bulk',
+    name: 'Thuốc Thuần Hóa x10 (Lô x3)',
+    description:
+      'Công thức bậc thầy Cấp 60: điều chế nhanh 3 lọ Thuốc Thuần Hóa x10 cùng lúc tại Cối giã thuốc!',
+    requiredLevel: 60,
+    cost: 12,
+    category: 'armor_survival',
+    iconItemId: 'soothing_balm_x10',
+    unlocksRecipes: ['recipe_soothing_balm_x10_bulk'],
+  },
+  {
+    id: 'shocking_tranq_dart_bulk',
+    name: 'Đạn Gây Mê Siêu Cấp (Bó x10)',
+    description:
+      'Chế tạo bó 10 viên Đạn gây mê siêu cấp (+450 Torpor/viên) tại Bàn công nghiệp — tiết kiệm nguyên liệu khi săn Giga/Rồng cấp 100!',
+    requiredLevel: 60,
+    cost: 12,
+    category: 'tek',
+    iconItemId: 'shocking_tranq_dart',
+    unlocksRecipes: ['recipe_shocking_tranq_dart_bulk'],
+  },
+
+  // === LV 75 ===
+  {
+    id: 'mythic_apex_saddle',
+    name: 'Yên Cưỡi Huyền Thoại',
+    description:
+      'Mốc Cấp 75: tự chế tạo Yên Huyền Thoại (+80 Giáp, +20% sát thương thú cưỡi) cho Rex, Spino, Giga, Titanosaur & Rồng (cũng rơi từ Titan Chúa Tể)!',
+    requiredLevel: 75,
+    cost: 16,
+    category: 'saddles',
+    iconItemId: 'mythic_apex_saddle',
+    unlocksRecipes: ['recipe_mythic_apex_saddle'],
+  },
+
+  // === LV 90 ===
+  {
+    id: 'sovereign_tek_armor',
+    name: 'Bộ Giáp Tek Chúa Tể',
+    description:
+      'Mốc Cấp 90: chế tạo Siêu Giáp Chúa Tể (+250 Giáp, miễn nhiễm Nóng/Lạnh, +25% tốc chạy, +35% lực nhảy) tại Bàn công nghiệp!',
+    requiredLevel: 90,
+    cost: 20,
+    category: 'tek',
+    iconItemId: 'sovereign_tek_armor',
+    unlocksRecipes: ['recipe_sovereign_tek_armor'],
+  },
+  {
+    id: 'sovereign_tek_blade',
+    name: 'Kiếm Năng Lượng Tối Thượng',
+    description:
+      'Mốc Cấp 90: chế tạo Thánh Kiếm Plasma cận chiến (380 sát thương, tốc độ siêu nhanh + lướt chém áp sát)!',
+    requiredLevel: 90,
+    cost: 20,
+    category: 'tek',
+    iconItemId: 'sovereign_tek_blade',
+    unlocksRecipes: ['recipe_sovereign_tek_blade'],
+  },
+
+  // === LV 100 ===
+  {
+    id: 'sovereign_tek_rifle',
+    name: 'Súng Trường Tek Thần Thoại',
+    description:
+      'Đỉnh cao công nghệ Cấp 100: tự chế tạo Súng Tek Thần Thoại (450 sát thương plasma, năng lượng vô hạn không tốn đạn)!',
+    requiredLevel: 100,
+    cost: 25,
+    category: 'tek',
+    iconItemId: 'sovereign_tek_rifle',
+    unlocksRecipes: ['recipe_sovereign_tek_rifle'],
+  },
 ];
 
 export const RECIPES: RecipeDefinition[] = [
@@ -1866,6 +1940,102 @@ export const RECIPES: RecipeDefinition[] = [
       { itemId: 'metal', amount: 120 },
       { itemId: 'hide', amount: 100 },
       { itemId: 'fiber', amount: 80 },
+    ],
+  },
+
+  // === LV 60 ===
+  {
+    id: 'recipe_soothing_balm_x10_bulk',
+    engramId: 'soothing_balm_x10_bulk',
+    outputItemId: 'soothing_balm_x10',
+    outputQuantity: 3,
+    xpReward: 260,
+    craftTimeMs: 1200,
+    craftedAt: 'mortar_pestle',
+    ingredients: [
+      { itemId: 'tropical_fruit', amount: 24, altItemId: 'berry', altAmount: 45 },
+      { itemId: 'poison_narcotic', amount: 12 },
+      { itemId: 'alpha_trophy', amount: 1 },
+    ],
+  },
+  {
+    id: 'recipe_shocking_tranq_dart_bulk',
+    engramId: 'shocking_tranq_dart_bulk',
+    outputItemId: 'shocking_tranq_dart',
+    outputQuantity: 10,
+    xpReward: 280,
+    craftTimeMs: 1200,
+    craftedAt: 'fabricator',
+    ingredients: [
+      { itemId: 'tranq_dart', amount: 8 },
+      { itemId: 'poison_narcotic', amount: 16 },
+      { itemId: 'metal', amount: 15 },
+    ],
+  },
+
+  // === LV 75 ===
+  {
+    id: 'recipe_mythic_apex_saddle',
+    engramId: 'mythic_apex_saddle',
+    outputItemId: 'mythic_apex_saddle',
+    outputQuantity: 1,
+    xpReward: 420,
+    craftTimeMs: 1500,
+    craftedAt: 'fabricator',
+    ingredients: [
+      { itemId: 'metal', amount: 140 },
+      { itemId: 'hide', amount: 120 },
+      { itemId: 'fiber', amount: 90 },
+      { itemId: 'alpha_trophy', amount: 3 },
+    ],
+  },
+
+  // === LV 90 ===
+  {
+    id: 'recipe_sovereign_tek_armor',
+    engramId: 'sovereign_tek_armor',
+    outputItemId: 'sovereign_tek_armor',
+    outputQuantity: 1,
+    xpReward: 650,
+    craftTimeMs: 1600,
+    craftedAt: 'fabricator',
+    ingredients: [
+      { itemId: 'metal', amount: 180 },
+      { itemId: 'hide', amount: 100 },
+      { itemId: 'gunpowder', amount: 40 },
+      { itemId: 'alpha_trophy', amount: 5 },
+    ],
+  },
+  {
+    id: 'recipe_sovereign_tek_blade',
+    engramId: 'sovereign_tek_blade',
+    outputItemId: 'sovereign_tek_blade',
+    outputQuantity: 1,
+    xpReward: 650,
+    craftTimeMs: 1500,
+    craftedAt: 'fabricator',
+    ingredients: [
+      { itemId: 'metal', amount: 160 },
+      { itemId: 'flint', amount: 80 },
+      { itemId: 'gunpowder', amount: 35 },
+      { itemId: 'alpha_trophy', amount: 5 },
+    ],
+  },
+
+  // === LV 100 ===
+  {
+    id: 'recipe_sovereign_tek_rifle',
+    engramId: 'sovereign_tek_rifle',
+    outputItemId: 'sovereign_tek_rifle',
+    outputQuantity: 1,
+    xpReward: 950,
+    craftTimeMs: 1800,
+    craftedAt: 'fabricator',
+    ingredients: [
+      { itemId: 'metal', amount: 220 },
+      { itemId: 'gunpowder', amount: 60 },
+      { itemId: 'flint', amount: 90 },
+      { itemId: 'alpha_trophy', amount: 8 },
     ],
   },
 ];

@@ -55,6 +55,7 @@ export interface DinoEntity {
   name: string;
   displayName: string;
   level: number;
+  baseTamedLevel: number;
   xp: number;
   hp: number;
   maxHp: number;
@@ -736,7 +737,41 @@ export class DinoManager {
           ? Math.max(cy + 7 + Math.random() * 10, 10)
           : cy;
 
-      const baseLevel = 1 + Math.floor(Math.random() * 15);
+      // Phân vùng dải cấp độ sinh vật hoang dã:
+      // - Đảo khởi đầu Bãi biển: Lv 1–25 dễ thở cho người mới
+      // - Rừng rậm/Đầm lầy đảo khởi đầu: Lv 5–55; Sa mạc/Tuyết đảo khởi đầu: Lv 15–75
+      // - Các quần đảo xa / vùng sâu (r >= 430): mở rộng đầy đủ Lv 1–100!
+      const distFromOrigin = Math.hypot(cx, cz);
+      let minLv = 1;
+      let maxLv = 25;
+      if (distFromOrigin < 430) {
+        if (biome === 'beach') {
+          minLv = 1;
+          maxLv = 25;
+        } else if (biome === 'jungle' || biome === 'swamp') {
+          minLv = 5;
+          maxLv = 55;
+        } else {
+          minLv = 15;
+          maxLv = 75;
+        }
+      } else {
+        const farFactor = Math.min(1, (distFromOrigin - 430) / 550);
+        if (biome === 'desert' || biome === 'snow') {
+          minLv = Math.round(25 + farFactor * 25);
+          maxLv = 100;
+        } else if (biome === 'jungle' || biome === 'swamp' || biome === 'ocean') {
+          minLv = Math.round(10 + farFactor * 20);
+          maxLv = Math.round(75 + farFactor * 25);
+        } else {
+          minLv = 1;
+          maxLv = Math.round(45 + farFactor * 55);
+        }
+      }
+      const baseLevel = Math.max(
+        1,
+        Math.min(100, minLv + Math.floor(Math.random() * (maxLv - minLv + 1)))
+      );
       const variant = this.rollVariant(species);
       this.spawnDinoAt(species, cx, y, cz, baseLevel, variant);
       return true;
@@ -1236,6 +1271,7 @@ export class DinoManager {
       name: cfg.name,
       displayName,
       level,
+      baseTamedLevel: level,
       xp: 0,
       hp: maxHp,
       maxHp,
@@ -2705,6 +2741,7 @@ export class DinoManager {
     const store = useGameStore.getState();
     const cfg = DINO_SPECIES[dino.species];
     dino.tamed = true;
+    dino.baseTamedLevel = dino.level;
     dino.isUnclaimed = false;
     dino.ownerId = this.localOwnerId;
     dino.ownerName = this.localOwnerName;
@@ -2913,6 +2950,7 @@ export class DinoManager {
     }
 
     dino.tamed = true;
+    dino.baseTamedLevel = dino.level;
     dino.isUnclaimed = false;
     dino.ownerId = finalOwnerId;
     dino.ownerName = finalOwnerName;
@@ -3899,11 +3937,12 @@ export class DinoManager {
   }
 
   private grantDinoXp(dino: DinoEntity, amount: number): void {
-    if (!dino.tamed || amount <= 0 || dino.level >= 150) return;
+    const maxTamedLevel = (dino.baseTamedLevel || dino.level) + 60;
+    if (!dino.tamed || amount <= 0 || dino.level >= maxTamedLevel) return;
     const xpMult = useGameStore.getState().settings.multipliers.xpMultiplier;
     dino.xp += Math.round(amount * xpMult);
     let leveledUp = false;
-    while (dino.level < 150) {
+    while (dino.level < maxTamedLevel) {
       const needed = Math.floor(35 * Math.pow(dino.level, 1.25));
       if (dino.xp < needed) break;
       dino.xp -= needed;
@@ -3918,10 +3957,14 @@ export class DinoManager {
       leveledUp = true;
     }
     if (leveledUp) {
+      const gainedBonus = Math.max(0, dino.level - (dino.baseTamedLevel || dino.level));
       this.spawnHitParticles(dino.position, 0xfacc15);
       useGameStore
         .getState()
-        .pushNotice(`🦖 ${dino.displayName} LÊN CẤP ${dino.level}! (+Máu, +Thể lực, +Sức mang)`, 'levelup');
+        .pushNotice(
+          `🦖 ${dino.displayName} LÊN CẤP ${dino.level} (+${gainedBonus}/60 cấp luyện)! (+Máu, +Thể lực, +Sức mang, +Sát thương)`,
+          'levelup'
+        );
       this.onDinoStateChanged?.(this.serializeSingleDino(dino));
     }
   }
@@ -5471,7 +5514,8 @@ export class DinoManager {
       const alphaBoost = attacker.variant === 'alpha' ? 2.0 : 1.0;
       const spinoBoost =
         attacker.species === 'spinosaurus' && attacker.waterBuffTimer > 0 ? 1.25 : 1.0;
-      let dmg = Math.max(6, Math.round(aCfg.wildDamage * alphaBoost * spinoBoost));
+      const wildLevelBoost = aCfg.isUltimateBoss ? 1.0 : 1 + (attacker.level - 1) * 0.015;
+      let dmg = Math.max(6, Math.round(aCfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost));
 
       if (victim.species === 'doedicurus' && victim.isCurled) {
         dmg = Math.max(1, Math.round(dmg * 0.3));
@@ -6045,8 +6089,9 @@ export class DinoManager {
               const alphaBoost = dino.variant === 'alpha' ? 2.0 : 1.0;
               const spinoBoost =
                 dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+              const wildLevelBoost = cfg.isUltimateBoss ? 1.0 : 1 + (dino.level - 1) * 0.015;
               onDamagePlayer(
-                Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
+                Math.round(cfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost),
                 dino.displayName
               );
               soundManager.playDinoVocal(dino.species, 'bite', {
@@ -6306,8 +6351,9 @@ export class DinoManager {
               const alphaBoost = dino.variant === 'alpha' ? 2.0 : 1.0;
               const spinoBoost =
                 dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+              const wildLevelBoost = cfg.isUltimateBoss ? 1.0 : 1 + (dino.level - 1) * 0.015;
               onDamagePlayer(
-                Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
+                Math.round(cfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost),
                 dino.displayName
               );
               soundManager.playDinoVocal(dino.species, 'bite', {
@@ -7473,6 +7519,7 @@ export class DinoManager {
       name: d.name,
       displayName: d.displayName,
       level: d.level,
+      baseTamedLevel: d.baseTamedLevel,
       hp: Math.ceil(d.hp),
       maxHp: d.maxHp,
       stamina: Math.ceil(d.stamina),
@@ -7628,6 +7675,7 @@ export class DinoManager {
       spawned.name = sd.name;
       spawned.displayName = sd.displayName;
       spawned.level = sd.level;
+      spawned.baseTamedLevel = sd.baseTamedLevel ?? sd.level;
       spawned.maxHp = Math.max(1, sd.maxHp);
       spawned.hp = Math.max(1, Math.min(spawned.maxHp, sd.hp));
       spawned.maxStamina = Math.max(10, sd.maxStamina);
@@ -7683,6 +7731,7 @@ export class DinoManager {
       spawned.name = sd.name;
       spawned.displayName = sd.displayName;
       spawned.level = sd.level;
+      spawned.baseTamedLevel = sd.baseTamedLevel ?? sd.level;
       spawned.maxHp = Math.max(1, sd.maxHp);
       spawned.hp = Math.max(1, Math.min(spawned.maxHp, sd.hp));
       spawned.maxStamina = Math.max(10, sd.maxStamina);
@@ -8250,6 +8299,7 @@ export class DinoManager {
       spawned.name = sd.name;
       spawned.displayName = sd.displayName;
       spawned.level = sd.level;
+      spawned.baseTamedLevel = sd.baseTamedLevel ?? sd.level;
       spawned.maxHp = Math.max(1, sd.maxHp);
       spawned.hp = Math.max(1, Math.min(spawned.maxHp, sd.hp));
       spawned.maxStamina = Math.max(10, sd.maxStamina);

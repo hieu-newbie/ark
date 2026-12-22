@@ -126,6 +126,7 @@ export interface SerializedTamedDino {
   name: string;
   displayName: string;
   level: number;
+  baseTamedLevel?: number;
   hp: number;
   maxHp: number;
   stamina: number;
@@ -155,6 +156,7 @@ export interface SerializedWildTamingDino {
   name: string;
   displayName: string;
   level: number;
+  baseTamedLevel?: number;
   hp: number;
   maxHp: number;
   torpor: number;
@@ -426,8 +428,12 @@ export function validateSaveData(
           typeof stats.meleeMultiplier === 'number' && stats.meleeMultiplier > 0
             ? stats.meleeMultiplier
             : 1,
+        speedMultiplier:
+          typeof stats.speedMultiplier === 'number' && stats.speedMultiplier > 0
+            ? Math.min(1.8, stats.speedMultiplier)
+            : 1,
       },
-      level: typeof p.level === 'number' ? Math.max(1, Math.min(50, Math.floor(p.level))) : 1,
+      level: typeof p.level === 'number' ? Math.max(1, Math.min(100, Math.floor(p.level))) : 1,
       xp: typeof p.xp === 'number' && p.xp >= 0 ? Math.floor(p.xp) : 0,
       statPoints: typeof p.statPoints === 'number' && p.statPoints >= 0 ? Math.floor(p.statPoints) : 0,
       engramPoints:

@@ -130,7 +130,8 @@ export interface LocalPlayerPose {
 }
 
 type NetPacket =
-  | { type: 'hello'; name: string }
+  | { type: 'hello'; name: string; level?: number }
+  | { type: 'player_level'; peerId: string; level: number }
   | { type: 'room_full'; reason: string }
   | { type: 'welcome_snapshot'; snapshot: WorldSnapshotPayload }
   | { type: 'members_update'; members: LobbyMember[] }
@@ -462,6 +463,7 @@ export class MultiplayerManager {
             name: this.selfName,
             isHost: true,
             colorHex: this.selfColorHex,
+            level: Math.min(100, Math.max(1, useGameStore.getState().level)),
           },
         ];
 
@@ -582,7 +584,11 @@ export class MultiplayerManager {
 
         conn.on('open', () => {
           if (settled) return;
-          this.sendPacket(conn, { type: 'hello', name: this.selfName });
+          this.sendPacket(conn, {
+            type: 'hello',
+            name: this.selfName,
+            level: Math.min(100, Math.max(1, useGameStore.getState().level)),
+          });
         });
 
         conn.on('data', (raw) => {
@@ -720,12 +726,17 @@ export class MultiplayerManager {
         PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
         PLAYER_COLORS[this.members.length % PLAYER_COLORS.length];
 
+      const cleanLevel =
+        typeof packet.level === 'number' && Number.isFinite(packet.level)
+          ? Math.max(1, Math.min(100, Math.floor(packet.level)))
+          : 1;
       const existingIdx = this.members.findIndex((m) => m.peerId === conn.peer);
       const member: LobbyMember = {
         peerId: conn.peer,
         name: cleanName,
         isHost: false,
         colorHex: pickedColor,
+        level: cleanLevel,
       };
       if (existingIdx >= 0) {
         this.members[existingIdx] = member;
@@ -954,6 +965,17 @@ export class MultiplayerManager {
         useGameStore
           .getState()
           .pushNotice(`${safeName} đã triệu hồi ${summoned.length} khủng long vào phòng!`, 'levelup');
+      }
+      return;
+    }
+
+    if (packet.type === 'player_level') {
+      const lv = Math.max(1, Math.min(100, Math.floor(packet.level || 1)));
+      const idx = this.members.findIndex((m) => m.peerId === conn.peer);
+      if (idx >= 0) {
+        this.members[idx] = { ...this.members[idx], level: lv };
+        useGameStore.getState().setMultiplayerState({ mpMembers: [...this.members] });
+        this.broadcastFromHost({ type: 'members_update', members: [...this.members] });
       }
       return;
     }
@@ -1222,6 +1244,23 @@ export class MultiplayerManager {
       mountedBoatId: pose.mountedBoatId ?? null,
     };
     this.sendEvent(packet);
+
+    // Tự đồng bộ cấp độ hiện tại (1..100) của người chơi vào danh sách thành viên phòng Co-op khi vừa lên cấp
+    const curLv = Math.max(1, Math.min(100, useGameStore.getState().level));
+    const selfMember = this.members.find((m) => m.peerId === this.selfPeerId);
+    if (selfMember && selfMember.level !== curLv) {
+      selfMember.level = curLv;
+      if (this.role === 'host') {
+        useGameStore.getState().setMultiplayerState({ mpMembers: [...this.members] });
+        this.broadcastFromHost({ type: 'members_update', members: [...this.members] });
+      } else if (this.role === 'client') {
+        this.sendPacket(this.hostConn, {
+          type: 'player_level',
+          peerId: this.selfPeerId,
+          level: curLv,
+        });
+      }
+    }
   }
 
   public broadcastDinoSync(dinos: NetDinoState[], nowSec: number): void {

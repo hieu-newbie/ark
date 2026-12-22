@@ -673,9 +673,11 @@ export class PlayerController {
     }
 
     const inShallowWater = !this.dungeons.isInDungeon() && this.position.y < this.world.waterLevel - 0.15;
+    const statSpeedMult = store.stats.speedMultiplier ?? 1.0;
     let speed =
       (wantsSprint ? SPRINT_SPEED : WALK_SPEED) *
       armorSpeedMult *
+      statSpeedMult *
       this.bosses.getPlayerSpeedMultiplier() *
       (this.seismicSlowTimer > 0 ? 0.45 : 1.0);
     if (inShallowWater) speed *= 0.72;

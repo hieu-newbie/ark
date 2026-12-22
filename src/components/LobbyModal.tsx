@@ -24,7 +24,7 @@ import {
   normalizeRoomCode,
   savePlayerName,
 } from '../network/MultiplayerManager';
-import { MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
+import { MAX_LEVEL, MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
 import { CoopStartMode } from '../types/game';
 
 interface LobbyModalProps {
@@ -517,6 +517,9 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                       />
                       <span className="text-xs sm:text-sm font-bold text-white truncate">
                         {m.name}
+                      </span>
+                      <span className="rounded-md border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 tabular-nums shrink-0">
+                        Lv {m.level ?? 1}/{MAX_LEVEL}
                       </span>
                     </div>
                     {m.isHost && (

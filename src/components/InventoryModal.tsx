@@ -9,6 +9,7 @@ import {
   Compass,
   Droplets,
   Flame,
+  Footprints,
   Hammer,
   Heart,
   Lock,
@@ -54,6 +55,7 @@ import { ItemIcon } from './ItemIcon';
 type ModalTab = 'inventory' | 'crafting' | 'engrams' | 'dinodex';
 type DexFilter = 'all' | CreatureCategory;
 type EngramFilter = 'all' | EngramCategory;
+type EngramLevelBand = 'all' | '1-25' | '26-50' | '51-100';
 
 interface InventoryModalProps {
   onClose: () => void;
@@ -102,6 +104,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     null
   );
   const [engramFilter, setEngramFilter] = useState<EngramFilter>('all');
+  const [engramLevelBand, setEngramLevelBand] = useState<EngramLevelBand>('all');
   const [dexQuery, setDexQuery] = useState('');
   const [dexFilter, setDexFilter] = useState<DexFilter>('all');
   const [selectedDexSpecies, setSelectedDexSpecies] = useState<DinoSpecies | null>(null);
@@ -142,10 +145,14 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   }, [craftQuery, unlockedRecipes]);
 
   const filteredEngrams = useMemo(() => {
-    return ENGRAMS.filter(
-      (e) => engramFilter === 'all' || e.category === engramFilter
-    ).sort((a, b) => a.requiredLevel - b.requiredLevel);
-  }, [engramFilter]);
+    return ENGRAMS.filter((e) => {
+      if (engramFilter !== 'all' && e.category !== engramFilter) return false;
+      if (engramLevelBand === '1-25') return e.requiredLevel <= 25;
+      if (engramLevelBand === '26-50') return e.requiredLevel >= 26 && e.requiredLevel <= 50;
+      if (engramLevelBand === '51-100') return e.requiredLevel >= 51;
+      return true;
+    }).sort((a, b) => a.requiredLevel - b.requiredLevel);
+  }, [engramFilter, engramLevelBand]);
 
   const filteredDexCreatures = useMemo(() => {
     const q = dexQuery.trim().toLowerCase();
@@ -225,7 +232,9 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               <div className="flex justify-between text-[10px] text-slate-300 mb-0.5 tabular-nums">
                 <span>Kinh nghiệm</span>
                 <span>
-                  {level >= MAX_LEVEL ? 'TỐI ĐA' : `${xp}/${nextLevelXp} XP`}
+                  {level >= MAX_LEVEL
+                    ? 'MAX LEVEL'
+                    : `${xp.toLocaleString('vi-VN')}/${nextLevelXp.toLocaleString('vi-VN')} XP`}
                 </span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
@@ -830,6 +839,22 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       color: 'text-amber-300',
                     },
                     {
+                      key: 'food' as const,
+                      label: 'Thức ăn tối đa',
+                      val: `${Math.ceil(stats.food)} / ${stats.maxFood}`,
+                      add: '15',
+                      icon: Flame,
+                      color: 'text-orange-300',
+                    },
+                    {
+                      key: 'water' as const,
+                      label: 'Nước uống tối đa',
+                      val: `${Math.ceil(stats.water)} / ${stats.maxWater}`,
+                      add: '15',
+                      icon: Droplets,
+                      color: 'text-cyan-300',
+                    },
+                    {
                       key: 'weight' as const,
                       label: 'Trọng lượng',
                       val: `${currentWeight} / ${stats.maxWeight}`,
@@ -844,6 +869,14 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       add: '10%',
                       icon: Swords,
                       color: 'text-emerald-300',
+                    },
+                    {
+                      key: 'speed' as const,
+                      label: 'Tốc độ chạy',
+                      val: `${Math.round((stats.speedMultiplier ?? 1) * 100)}%`,
+                      add: '3%',
+                      icon: Footprints,
+                      color: 'text-lime-300',
                     },
                   ].map((row) => {
                     const Icon = row.icon;
@@ -1091,16 +1124,46 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: ENGRAM (CÂY CÔNG NGHỆ LV 1 -> LV 50 CÓ LỌC NHÓM) */}
+          {/* TAB 3: ENGRAM (CÂY CÔNG NGHỆ LV 1 -> LV 100 CÓ LỌC NHÓM & MỐC CẤP) */}
           {activeTab === 'engrams' && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-400/25 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-100">
                 <span>
-                  Cây công nghệ <strong>Cấp 1 → Cấp {MAX_LEVEL}</strong> (đủ 50 cấp độ — mỗi cấp mở vật phẩm mới).
+                  Cây công nghệ <strong>Cấp 1 → Cấp {MAX_LEVEL}</strong> (giữ nguyên mốc Lv 1–50 &amp; mở thêm mốc Thần Thoại Lv 60–100).
                 </span>
                 <span className="font-bold text-sky-200 tabular-nums">
                   Cấp {level}/{MAX_LEVEL} • Đã mở {unlockedEngrams.length}/{ENGRAMS.length} • Còn {engramPoints}đ Engram
                 </span>
+              </div>
+
+              {/* Bộ lọc mốc cấp độ (Lv 1–100) */}
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'Tất cả Lv 1–100' },
+                    { id: '1-25', label: 'Lv 1–25' },
+                    { id: '26-50', label: 'Lv 26–50' },
+                    { id: '51-100', label: '✨ Lv 51–100 (Cuối game)' },
+                  ] as Array<{ id: EngramLevelBand; label: string }>
+                ).map((band) => {
+                  const active = engramLevelBand === band.id;
+                  return (
+                    <button
+                      key={band.id}
+                      type="button"
+                      onClick={() => setEngramLevelBand(band.id)}
+                      className={`min-h-[36px] rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer active:scale-95 ${
+                        active
+                          ? band.id === '51-100'
+                            ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                            : 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {band.label}
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Bộ lọc 6 nhóm Engram */}

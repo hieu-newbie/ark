@@ -98,9 +98,11 @@ const INITIAL_STATS: PlayerStats = {
   maxWater: 100,
   maxWeight: 200,
   meleeMultiplier: 1.0,
+  speedMultiplier: 1.0,
 };
 
-export const MAX_LEVEL = 50;
+export const MAX_PLAYER_LEVEL = 100;
+export const MAX_LEVEL = MAX_PLAYER_LEVEL;
 export const MAX_TAMED_DINOS = 50;
 export const MAX_INVENTORY_SLOTS = 80;
 export const HOTBAR_SIZE = 6;
@@ -256,8 +258,22 @@ export function registerStationCraftBatchHandler(
   stationCraftBatchHandler = handler;
 }
 
+export function getXpForLevel(level: number): number {
+  const lv = Math.max(1, Math.floor(level));
+  if (lv <= 50) {
+    return Math.floor(40 * Math.pow(lv, 1.35));
+  }
+  return Math.floor(40 * Math.pow(lv, 1.85));
+}
+
 export function getNextLevelXp(level: number): number {
-  return Math.floor(40 * Math.pow(Math.max(1, level), 1.35));
+  return getXpForLevel(level);
+}
+
+export function getEngramPointsForLevel(level: number): number {
+  if (level >= 50) return 8;
+  if (level >= 25) return 7;
+  return 6;
 }
 
 export function countItemInList(items: InventoryItem[], itemId: ItemId): number {
@@ -308,18 +324,19 @@ function applyXpGain(
   engramPoints: number;
   levelUpToasts: PickupToast[];
 } {
-  let curLevel = Math.min(MAX_LEVEL, level);
-  let curXp = curLevel >= MAX_LEVEL ? 0 : xp + amount;
+  let curLevel = Math.min(MAX_PLAYER_LEVEL, level);
+  let curXp = curLevel >= MAX_PLAYER_LEVEL ? 0 : xp + amount;
   let curStatPoints = statPoints;
   let curEngramPoints = engramPoints;
   let needed = getNextLevelXp(curLevel);
   const levelUpToasts: PickupToast[] = [];
 
-  while (curLevel < MAX_LEVEL && curXp >= needed) {
+  while (curLevel < MAX_PLAYER_LEVEL && curXp >= needed) {
     curXp -= needed;
     curLevel += 1;
+    const epGain = getEngramPointsForLevel(curLevel);
     curStatPoints += 1;
-    curEngramPoints += 8;
+    curEngramPoints += epGain;
     needed = getNextLevelXp(curLevel);
 
     const unlockedNames = getEngramNamesAtLevel(curLevel);
@@ -327,14 +344,14 @@ function applyXpGain(
       unlockedNames.length > 0 ? ` Mở khóa mới: ${unlockedNames.join(', ')}` : '';
     levelUpToasts.push(
       makeToast(
-        `LÊN CẤP ${curLevel}!${unlockSuffix} (+1 Chỉ số & +8 Engram)`,
+        `LÊN CẤP ${curLevel}!${unlockSuffix} (+1 Chỉ số & +${epGain} Engram)`,
         'levelup'
       )
     );
   }
 
-  if (curLevel >= MAX_LEVEL) {
-    curXp = 0;
+  if (curLevel >= MAX_PLAYER_LEVEL) {
+    curXp = needed;
   }
 
   if (levelUpToasts.length > 0) {
@@ -1348,7 +1365,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         soundMuted: restoredSoundMuted,
         multipliers: clampMultipliers(save.settings.multipliers),
       },
-      stats: { ...save.player.stats },
+      stats: {
+        ...save.player.stats,
+        speedMultiplier:
+          typeof save.player.stats.speedMultiplier === 'number' &&
+          save.player.stats.speedMultiplier > 0
+            ? save.player.stats.speedMultiplier
+            : 1.0,
+      },
       items: save.player.items.map((it) => ({ ...it })),
       equippedArmor: {
         chest: save.player.equippedArmor.chest ? { ...save.player.equippedArmor.chest } : null,
@@ -1361,9 +1385,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       respawnPoint: save.player.respawnPoint ? { ...save.player.respawnPoint } : null,
       discoveredSpecies: [...save.player.discoveredSpecies],
       tamedSpecies: [...save.player.tamedSpecies],
-      level: save.player.level,
-      xp: save.player.xp,
-      nextLevelXp: getNextLevelXp(save.player.level),
+      level: Math.min(MAX_PLAYER_LEVEL, Math.max(1, save.player.level)),
+      xp:
+        save.player.level >= MAX_PLAYER_LEVEL
+          ? getNextLevelXp(MAX_PLAYER_LEVEL)
+          : save.player.xp,
+      nextLevelXp: getNextLevelXp(Math.min(MAX_PLAYER_LEVEL, Math.max(1, save.player.level))),
       statPoints: save.player.statPoints,
       engramPoints: save.player.engramPoints,
       unlockedEngrams: mergedEngrams,
@@ -2879,9 +2906,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       nextStats.maxStamina += 10;
       nextStats.stamina = Math.min(nextStats.maxStamina, nextStats.stamina + 10);
       msg = 'Đã cộng +10 Thể lực tối đa';
+    } else if (stat === 'food') {
+      nextStats.maxFood += 15;
+      nextStats.food = Math.min(nextStats.maxFood, nextStats.food + 15);
+      msg = 'Đã cộng +15 Thức ăn tối đa';
+    } else if (stat === 'water') {
+      nextStats.maxWater += 15;
+      nextStats.water = Math.min(nextStats.maxWater, nextStats.water + 15);
+      msg = 'Đã cộng +15 Nước uống tối đa';
     } else if (stat === 'weight') {
       nextStats.maxWeight += 30;
       msg = 'Đã cộng +30 Trọng lượng tối đa';
+    } else if (stat === 'speed') {
+      const curSpd = nextStats.speedMultiplier ?? 1.0;
+      if (curSpd >= 1.8) {
+        set({
+          toasts: [...state.toasts, makeToast('Tốc độ chạy đã đạt giới hạn tối đa (180%)!', 'warning')].slice(-6),
+        });
+        return false;
+      }
+      nextStats.speedMultiplier = Number(Math.min(1.8, curSpd + 0.03).toFixed(2));
+      msg = `Đã cộng +3% Tốc độ chạy (${Math.round(nextStats.speedMultiplier * 100)}%)`;
     } else {
       nextStats.meleeMultiplier = Number((nextStats.meleeMultiplier + 0.1).toFixed(2));
       msg = 'Đã cộng +10% Sát thương cận chiến';

@@ -549,9 +549,10 @@ export interface PlayerStats {
   maxWater: number;
   maxWeight: number;
   meleeMultiplier: number; // 1.0 = 100%
+  speedMultiplier?: number; // 1.0 = 100%
 }
 
-export type StatUpgradeKey = 'hp' | 'stamina' | 'weight' | 'melee';
+export type StatUpgradeKey = 'hp' | 'stamina' | 'food' | 'water' | 'weight' | 'melee' | 'speed';
 
 export interface GameMultipliers {
   harvestRate: number; // 1x..10x
@@ -881,6 +882,7 @@ export interface LobbyMember {
   name: string;
   isHost: boolean;
   colorHex: string;
+  level?: number;
 }
 
 export interface RemotePlayerMarker {

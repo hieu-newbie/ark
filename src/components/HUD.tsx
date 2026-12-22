@@ -978,7 +978,7 @@ export const HUD: React.FC<HUDProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between text-[10px] leading-none mb-0.5">
                   <span className="font-bold text-emerald-300 flex items-center gap-1">
-                    <span>Lv.{level}</span>
+                    <span>Lv.{level}/{MAX_LEVEL}</span>
                     {hasArmorEquipped && (
                       <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/25 px-1 text-[9px] font-extrabold text-sky-200">
                         <Shield className="w-2.5 h-2.5" />
@@ -987,7 +987,9 @@ export const HUD: React.FC<HUDProps> = ({
                     )}
                   </span>
                   <span className="text-slate-300 tabular-nums text-[9px]">
-                    {level >= MAX_LEVEL ? 'MAX' : `${xp}/${nextLevelXp}`}
+                    {level >= MAX_LEVEL
+                      ? 'MAX LEVEL'
+                      : `${xp.toLocaleString('vi-VN')}/${nextLevelXp.toLocaleString('vi-VN')}`}
                   </span>
                 </div>
                 <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
@@ -2063,7 +2065,9 @@ export const HUD: React.FC<HUDProps> = ({
                   )}
                 </span>
                 <span className="text-slate-300 tabular-nums">
-                  {level >= MAX_LEVEL ? 'TỐI ĐA' : `${xp}/${nextLevelXp} XP`}
+                  {level >= MAX_LEVEL
+                    ? 'MAX LEVEL'
+                    : `${xp.toLocaleString('vi-VN')}/${nextLevelXp.toLocaleString('vi-VN')} XP`}
                 </span>
               </div>
               <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">

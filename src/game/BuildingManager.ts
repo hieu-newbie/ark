@@ -99,6 +99,7 @@ const MORTAR_EXTRA_RECIPE_IDS = new Set([
   'recipe_gunpowder_bulk',
   'recipe_medical_brew',
   'recipe_soothing_balm_x10',
+  'recipe_soothing_balm_x10_bulk',
 ]);
 
 const FABRICATOR_RECIPE_IDS = new Set([
@@ -108,11 +109,16 @@ const FABRICATOR_RECIPE_IDS = new Set([
   'recipe_metal_foundation',
   'recipe_metal_wall',
   'recipe_shocking_tranq_dart',
+  'recipe_shocking_tranq_dart_bulk',
   'recipe_assault_rifle',
   'recipe_tek_armor',
   'recipe_saddle_dragon',
   'recipe_tek_rifle',
   'recipe_cryopod',
+  'recipe_mythic_apex_saddle',
+  'recipe_sovereign_tek_armor',
+  'recipe_sovereign_tek_blade',
+  'recipe_sovereign_tek_rifle',
 ]);
 
 /** Lấy danh sách công thức đã mở khóa tương ứng với từng trạm chế tạo */
