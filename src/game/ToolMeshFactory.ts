@@ -731,16 +731,19 @@ export function disposeObjectGroup(group: THREE.Object3D): void {
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       const isSharedGlb = Boolean(obj.userData?.isGlbShared);
-      if (!isSharedGlb) {
+      const isSharedGeom = Boolean(obj.userData?.isSharedGeom);
+      if (!isSharedGlb && !isSharedGeom) {
         obj.geometry.dispose();
       }
       if (Array.isArray(obj.material)) {
         obj.material.forEach((m) => {
+          if (m.userData?.isSharedCachedMat) return;
           if (!isSharedGlb || m.userData?.isGlbClonedMat) {
             m.dispose();
           }
         });
       } else if (obj.material) {
+        if (obj.material.userData?.isSharedCachedMat) return;
         if (!isSharedGlb || obj.material.userData?.isGlbClonedMat) {
           obj.material.dispose();
         }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ArmorItemKey, EquippedArmorState } from '../types/game';
+import { getSharedContactShadowGeometry } from './MaterialCache';
 import { getProceduralTextures } from './TextureGenerator';
 
 export const PLAYER_HEIGHT = 1.8;
@@ -32,11 +33,10 @@ export interface FirstPersonArmsRig {
   updateArmorVisuals: (armor: EquippedArmorState) => void;
 }
 
-/** Bóng tròn mềm (Blob Shadow) bám sát mặt đất ngay dưới chân nhân vật & sinh vật */
+/** Bóng tiếp xúc mềm (Contact Shadow) dùng chung PlaneGeometry bám sát mặt đất ngay dưới chân nhân vật & sinh vật */
 export function createBlobShadow(radiusX: number, radiusZ: number): THREE.Mesh {
   const tex = getProceduralTextures();
-  const geom = new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2);
-  geom.rotateX(-Math.PI / 2);
+  const geom = getSharedContactShadowGeometry();
   const mat = new THREE.MeshBasicMaterial({
     map: tex.blobShadow,
     transparent: true,
@@ -46,6 +46,15 @@ export function createBlobShadow(radiusX: number, radiusZ: number): THREE.Mesh {
     polygonOffsetFactor: -1,
   });
   const mesh = new THREE.Mesh(geom, mat);
+  mesh.scale.set(radiusX, 1, radiusZ);
+  mesh.userData = {
+    isSharedGeom: true,
+    noCastShadow: true,
+    baseRadiusX: radiusX,
+    baseRadiusZ: radiusZ,
+  };
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
   mesh.position.y = 0.06;
   mesh.renderOrder = 2;
   return mesh;

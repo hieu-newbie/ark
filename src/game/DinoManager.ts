@@ -39,7 +39,7 @@ import { NetDinoHitPayload, NetDinoState } from '../network/MultiplayerManager';
 import { ProjectileManager } from './ProjectileManager';
 import { SerializedTamedDino, SerializedWildTamingDino } from './SaveManager';
 import { soundManager } from './SoundManager';
-import { MaterialCache } from './TextureGenerator';
+import { getZzzSpriteMaterial, MaterialCache } from './MaterialCache';
 import {
   createBolaWrapMesh,
   createDinoPoopMesh,
@@ -153,9 +153,13 @@ export interface DinoEntity {
   fleeTimer: number;
   attackCooldown: number;
   attackAnimTimer: number;
+  roarAnimTimer: number;
   hitTimer: number;
   walkPhase: number;
   wingPhase: number;
+  prevYaw: number;
+  bankAngle: number;
+  zzzAcc: number;
   footstepAcc: number;
   wadeSplashAcc: number;
   trampleCooldown: number;
@@ -220,6 +224,14 @@ interface DamagePopup {
   velocity: THREE.Vector3;
   life: number;
   maxLife: number;
+}
+
+interface ZzzParticle {
+  sprite: THREE.Sprite;
+  velocity: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  baseScale: number;
 }
 
 interface PoopEntity {
@@ -338,6 +350,7 @@ export class DinoManager {
   private remoteTargets = new Map<string, { pos: THREE.Vector3; yaw: number }>();
 
   private particles: DinoParticle[] = [];
+  private zzzParticles: ZzzParticle[] = [];
   private damagePopups: DamagePopup[] = [];
   private particleGeom = new THREE.BoxGeometry(0.15, 0.15, 0.15);
   private world: World;
@@ -1368,9 +1381,13 @@ export class DinoManager {
       fleeTimer: 0,
       attackCooldown: 0,
       attackAnimTimer: 0,
+      roarAnimTimer: 0,
       hitTimer: 0,
       walkPhase: Math.random() * Math.PI * 2,
       wingPhase: Math.random() * Math.PI * 2,
+      prevYaw: yaw,
+      bankAngle: 0,
+      zzzAcc: Math.random() * 0.6,
       footstepAcc: Math.random() * 0.4,
       wadeSplashAcc: Math.random() * 0.35,
       trampleCooldown: 0,
@@ -1635,8 +1652,9 @@ export class DinoManager {
   ): void {
     obj.traverse((child) => {
       if (child instanceof THREE.Mesh && child !== blobShadow) {
-        child.castShadow = enable;
-        child.receiveShadow = enable;
+        const isSecondaryDetail = Boolean(child.userData?.noCastShadow);
+        child.castShadow = enable && !isSecondaryDetail;
+        child.receiveShadow = enable && !isSecondaryDetail;
       }
     });
   }
@@ -4288,14 +4306,47 @@ export class DinoManager {
     }
   }
 
+  private ensureInstanceOwnedMaterials(dino: DinoEntity, obj: THREE.Mesh): void {
+    if (!obj.material) return;
+    if (Array.isArray(obj.material)) {
+      obj.material = obj.material.map((m) => {
+        if (!m.userData?.isSharedCachedMat && !dino.isGlb) return m;
+        if (m.userData?.isDinoOwnedClone === dino.id) return m;
+        const cloned = m.clone();
+        cloned.userData = {
+          ...cloned.userData,
+          isSharedCachedMat: false,
+          isGlbClonedMat: true,
+          isDinoOwnedClone: dino.id,
+        };
+        return cloned;
+      });
+    } else if (
+      (obj.material.userData?.isSharedCachedMat || dino.isGlb) &&
+      obj.material.userData?.isDinoOwnedClone !== dino.id
+    ) {
+      const cloned = obj.material.clone();
+      cloned.userData = {
+        ...cloned.userData,
+        isSharedCachedMat: false,
+        isGlbClonedMat: true,
+        isDinoOwnedClone: dino.id,
+      };
+      obj.material = cloned;
+    }
+  }
+
   private setDinoHitFlash(dino: DinoEntity, active: boolean): void {
     if (dino.redFlashActive === active) return;
     dino.redFlashActive = active;
     dino.bodyPivot.traverse((obj) => {
       if (obj === dino.blobShadow || !(obj instanceof THREE.Mesh)) return;
+      if (active) {
+        this.ensureInstanceOwnedMaterials(dino, obj);
+      }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (m instanceof THREE.MeshStandardMaterial && m.emissive) {
+        if (m instanceof THREE.MeshStandardMaterial && m.emissive && !m.userData?.isSharedCachedMat) {
           if (active) {
             if (m.userData.origEmissiveHex === undefined) {
               m.userData.origEmissiveHex = m.emissive.getHex();
@@ -4620,6 +4671,8 @@ export class DinoManager {
       skill.type === 'rage_roar' ||
       skill.type === 'pack_howl'
     ) {
+      dino.roarAnimTimer = 0.9;
+      this.spawnRoarBreathPuff(dino);
       dino.rallyBuffTimer = 18;
       if (cfg.hasRage) dino.rage = 100;
       for (const ally of this.dinos) {
@@ -4876,25 +4929,14 @@ export class DinoManager {
     dino.bodyPivot.traverse((obj) => {
       if (obj === dino.blobShadow || !(obj instanceof THREE.Mesh) || !obj.material) return;
 
-      // Nếu là model .glb dùng chung material -> nhân bản 1 lần riêng cho cá thể này trước khi làm mờ
-      if (faded && dino.isGlb) {
-        if (Array.isArray(obj.material)) {
-          obj.material = obj.material.map((m) => {
-            if (m.userData.isGlbFadeOwned === dino.id) return m;
-            const cloned = m.clone();
-            cloned.userData.isGlbFadeOwned = dino.id;
-            return cloned;
-          });
-        } else if (obj.material.userData.isGlbFadeOwned !== dino.id) {
-          const cloned = obj.material.clone();
-          cloned.userData.isGlbFadeOwned = dino.id;
-          obj.material = cloned;
-        }
+      // Nếu dùng material chia sẻ trong MaterialCache hoặc .glb -> nhân bản 1 lần riêng cho cá thể này trước khi làm mờ
+      if (faded) {
+        this.ensureInstanceOwnedMaterials(dino, obj);
       }
 
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (m.blending === THREE.AdditiveBlending) continue;
+        if (m.blending === THREE.AdditiveBlending || m.userData?.isSharedCachedMat) continue;
         if (m.userData.origFadeOpacity === undefined) {
           m.userData.origFadeOpacity = m.opacity;
           m.userData.origFadeTransparent = m.transparent;
@@ -6021,6 +6063,8 @@ export class DinoManager {
           dino.aggroTargetType = 'player';
           dino.aiState = 'warning';
           dino.warningTimer = 2.4;
+          dino.roarAnimTimer = 0.9;
+          this.spawnRoarBreathPuff(dino);
           soundManager.playDinoVocal(dino.species, 'roar', {
             isAlpha: dino.variant === 'alpha',
             pos: dino.position,
@@ -6072,6 +6116,8 @@ export class DinoManager {
             dino.wildTargetId = null;
             dino.aggroTargetType = 'player';
             dino.aiState = 'chase';
+            dino.roarAnimTimer = 0.9;
+            this.spawnRoarBreathPuff(dino);
             soundManager.playDinoVocal(dino.species, 'roar', {
               isAlpha: dino.variant === 'alpha',
               pos: dino.position,
@@ -7044,6 +7090,24 @@ export class DinoManager {
       p.mesh.position.addScaledVector(p.velocity, dt);
       p.mesh.scale.setScalar(Math.max(0.01, 1 - p.life / p.maxLife));
     }
+
+    // 5. Hạt "Zzz" nhẹ nhàng bay lên từ khủng long đang bất tỉnh
+    for (let i = this.zzzParticles.length - 1; i >= 0; i--) {
+      const z = this.zzzParticles[i];
+      z.life += dt;
+      if (z.life >= z.maxLife) {
+        this.group.remove(z.sprite);
+        z.sprite.material.dispose();
+        this.zzzParticles.splice(i, 1);
+        continue;
+      }
+      const prog = z.life / z.maxLife;
+      z.sprite.position.addScaledVector(z.velocity, dt);
+      z.sprite.position.x += Math.sin(z.life * 4.2) * 0.22 * dt;
+      const sc = z.baseScale * (0.75 + prog * 0.55);
+      z.sprite.scale.set(sc, sc, 1);
+      z.sprite.material.opacity = prog < 0.2 ? prog / 0.2 : Math.max(0, 1 - (prog - 0.2) / 0.8);
+    }
     this.updateDamagePopups(dt);
   }
 
@@ -7051,6 +7115,7 @@ export class DinoManager {
     this.setDinoCameraFade(dino, false);
     dino.attackCooldown = Math.max(0, dino.attackCooldown - dt);
     dino.attackAnimTimer = Math.max(0, dino.attackAnimTimer - dt);
+    dino.roarAnimTimer = Math.max(0, dino.roarAnimTimer - dt);
     dino.hitTimer = Math.max(0, dino.hitTimer - dt);
     this.updateDinoPingBeam(dino, dt, elapsed);
     dino.skillCooldown = Math.max(0, dino.skillCooldown - dt);
@@ -7168,12 +7233,44 @@ export class DinoManager {
       }
 
       const shadowScale = THREE.MathUtils.clamp(1 - alt * 0.025, 0.42, 1.0);
-      dino.blobShadow.scale.setScalar(shadowScale);
+      const baseRx = (dino.blobShadow.userData?.baseRadiusX as number) || 1;
+      const baseRz = (dino.blobShadow.userData?.baseRadiusZ as number) || 1;
+      dino.blobShadow.scale.set(baseRx * shadowScale, 1, baseRz * shadowScale);
       (dino.blobShadow.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(
         0.74 - alt * 0.028,
         0.14,
         0.74
       );
+    }
+
+    // Giảm bộ đếm gầm (roarAnimTimer) & tính khoảng cách camera để tối ưu LOD hoạt ảnh (> 85m giản lược đa khớp)
+    if (dino.roarAnimTimer > 0) {
+      dino.roarAnimTimer = Math.max(0, dino.roarAnimTimer - dt);
+    }
+    const camDx = dino.position.x - this.lastPlayerPos.x;
+    const camDz = dino.position.z - this.lastPlayerPos.z;
+    const camDistSq = camDx * camDx + camDz * camDz;
+    const isFarAnimLod = dino.aiState !== 'ridden' && camDistSq > 85 * 85;
+
+    // Tính góc cua (Banking) mượt dựa trên vận tốc xoay hướng (yawRate)
+    let yawDiff = dino.yaw - dino.prevYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    dino.prevYaw = dino.yaw;
+    const yawRate = dt > 0.001 ? yawDiff / dt : 0;
+    const targetBank =
+      !isDown && moveSpeed > 0.6 && !isFarAnimLod
+        ? THREE.MathUtils.clamp(-yawRate * 0.13, -0.22, 0.22)
+        : 0;
+    dino.bankAngle += (targetBank - dino.bankAngle) * Math.min(1, dt * 7);
+
+    // Hạt "Zzz" nhỏ bay lên nhẹ nhàng khi thú đang bất tỉnh (chỉ sinh trong tầm 55m để giữ 60 FPS)
+    if (dino.aiState === 'unconscious' && dino.group.visible && camDistSq <= 55 * 55) {
+      dino.zzzAcc += dt;
+      if (dino.zzzAcc >= 1.15) {
+        dino.zzzAcc = 0;
+        this.spawnUnconsciousZzz(dino);
+      }
     }
 
     // Hạt bọt nước / gợn sóng từ Particle Pool (0 cấp phát mới) & tiếng lội nước trầm có giới hạn tần suất cho mọi loài lội qua nước (waterDepth > 0.25)
@@ -7313,7 +7410,7 @@ export class DinoManager {
       return;
     }
 
-    const targetRoll = isDown ? Math.PI * 0.48 : 0;
+    const targetRoll = isDown ? Math.PI * 0.48 : dino.bankAngle;
     const targetBodyY = isDown
       ? dino.bodyBaseY * 0.42
       : dino.isCurled
@@ -7323,12 +7420,12 @@ export class DinoManager {
     dino.bodyPivot.rotation.z += (targetRoll - dino.bodyPivot.rotation.z) * Math.min(1, dt * 7);
     dino.bodyPivot.position.y += (targetBodyY - dino.bodyPivot.position.y) * Math.min(1, dt * 7);
 
-    // Hoạt ảnh thở (breathing) giữ đúng tỷ lệ chuẩn Box3 (bodyBaseScale) từng loài
+    // Hoạt ảnh thở sinh học (chu kỳ chuẩn 2.8 giây khi đứng yên, 4.2 giây chậm rãi khi bất tỉnh)
     const baseS = dino.bodyBaseScale;
+    const breathOmega = dino.aiState === 'unconscious' ? (Math.PI * 2) / 4.2 : (Math.PI * 2) / 2.8;
     if (dino.aiState !== 'dead') {
-      const freq = dino.aiState === 'unconscious' ? 1.55 : 2.55;
-      const amp = dino.aiState === 'unconscious' ? 0.03 : 0.022;
-      const b = Math.sin(elapsed * freq + dino.animSeed) * amp;
+      const amp = dino.aiState === 'unconscious' ? 0.032 : 0.024;
+      const b = Math.sin(elapsed * breathOmega + dino.animSeed) * amp;
       dino.bodyPivot.scale.set(
         baseS * (1 - b * 0.45),
         baseS * (1 + b),
@@ -7353,18 +7450,37 @@ export class DinoManager {
       dino.attackAnimTimer > 0
         ? Math.sin(Math.min(1, dino.attackAnimTimer / 0.42) * Math.PI)
         : 0;
+    const roarPulse =
+      dino.roarAnimTimer > 0
+        ? Math.sin(Math.min(1, dino.roarAnimTimer / 0.9) * Math.PI)
+        : 0;
 
     if (dino.hitTimer > 0) {
       dino.bodyPivot.rotation.x = Math.sin(dino.hitTimer * 55) * 0.14;
     } else if (attackPulse > 0) {
       // Thân chồm mạnh về trước khi cắn / húc / quất đuôi!
       dino.bodyPivot.rotation.x = attackPulse * 0.16;
+    } else if (roarPulse > 0) {
+      // Ngửa nhẹ thân lên trời khi gầm
+      dino.bodyPivot.rotation.x = -roarPulse * 0.12;
     } else {
       dino.bodyPivot.rotation.x *= 0.8;
     }
 
     if (isDown) {
       for (const leg of dino.legs) leg.rotation.x *= 0.85;
+      if (dino.headPivot) {
+        // Gục đầu sát đất khi bất tỉnh / chết
+        dino.headPivot.rotation.x += (0.34 - dino.headPivot.rotation.x) * Math.min(1, dt * 4);
+        dino.headPivot.rotation.y *= 0.9;
+      }
+      if (dino.neckPivot) {
+        dino.neckPivot.rotation.x += (0.24 - dino.neckPivot.rotation.x) * Math.min(1, dt * 4);
+      }
+      if (dino.jawPivot) {
+        const sleepOpen = dino.aiState === 'unconscious' ? 0.08 + Math.max(0, Math.sin(elapsed * breathOmega + dino.animSeed)) * 0.05 : 0.12;
+        dino.jawPivot.rotation.x += (sleepOpen - dino.jawPivot.rotation.x) * Math.min(1, dt * 4);
+      }
       if (dino.wings) {
         dino.wings[0].rotation.z = -0.35;
         dino.wings[1].rotation.z = 0.35;
@@ -7376,25 +7492,30 @@ export class DinoManager {
       return;
     }
 
-    // Hoạt ảnh vỗ cánh 2 đốt mượt mà cho Pteranodon & Argentavis
+    // Hoạt ảnh cánh linh hoạt (xếp gọn dọc thân khi đậu mặt đất, sải rộng đập nhịp nhàng khi bay)
     if (dino.wings) {
       const [wingL, wingR] = dino.wings;
       if (dino.isFlying) {
         dino.wingPhase += dt * (moveSpeed > 10 ? 9.5 : 6.2);
-        const flap = Math.sin(dino.wingPhase) * 0.52;
+        const flap = Math.sin(dino.wingPhase) * 0.54;
         wingL.rotation.z = flap;
         wingR.rotation.z = -flap;
+        wingL.rotation.y += (0 - wingL.rotation.y) * Math.min(1, dt * 7);
+        wingR.rotation.y += (0 - wingR.rotation.y) * Math.min(1, dt * 7);
         if (dino.outerWings) {
-          const outerFlap = Math.sin(dino.wingPhase - 0.72) * 0.56;
+          const outerFlap = Math.sin(dino.wingPhase - 0.72) * 0.58;
           dino.outerWings[0].rotation.z = outerFlap;
           dino.outerWings[1].rotation.z = -outerFlap;
         }
       } else {
-        wingL.rotation.z += (-0.58 - wingL.rotation.z) * Math.min(1, dt * 6);
-        wingR.rotation.z += (0.58 - wingR.rotation.z) * Math.min(1, dt * 6);
+        // Xếp gọn cánh áp sát dọc hai bên thân khi đậu trên mặt đất
+        wingL.rotation.z += (-0.68 - wingL.rotation.z) * Math.min(1, dt * 6);
+        wingR.rotation.z += (0.68 - wingR.rotation.z) * Math.min(1, dt * 6);
+        wingL.rotation.y += (-0.34 - wingL.rotation.y) * Math.min(1, dt * 6);
+        wingR.rotation.y += (0.34 - wingR.rotation.y) * Math.min(1, dt * 6);
         if (dino.outerWings) {
-          dino.outerWings[0].rotation.z += (0.78 - dino.outerWings[0].rotation.z) * Math.min(1, dt * 6);
-          dino.outerWings[1].rotation.z += (-0.78 - dino.outerWings[1].rotation.z) * Math.min(1, dt * 6);
+          dino.outerWings[0].rotation.z += (0.92 - dino.outerWings[0].rotation.z) * Math.min(1, dt * 6);
+          dino.outerWings[1].rotation.z += (-0.92 - dino.outerWings[1].rotation.z) * Math.min(1, dt * 6);
         }
       }
     }
@@ -7420,10 +7541,16 @@ export class DinoManager {
       }
     }
 
-    // Đuôi uốn lượn mềm mại hình chữ S đa đốt khi đi / bơi / đứng yên!
+    // Tối ưu LOD > 85m: sinh vật ở xa camera chỉ giữ nhịp thở + bước chân cơ bản, bỏ qua hoạt ảnh đa khớp tinh vi để giữ vững 60 FPS!
+    if (isFarAnimLod) {
+      return;
+    }
+
+    // Đuôi 3 đốt (tail1 -> tail2 -> tail3) uốn lượn theo sóng sin lệch pha, tăng biên độ khi chạy nước rút!
     const isAquaticSwimmer =
       cfg.habitat === 'aquatic' ||
       (cfg.habitat === 'semi_aquatic' && dino.position.y <= this.world.waterLevel + 0.35);
+    const isSprinting = moveSpeed > cfg.walkSpeed * 1.35;
     const isTailAttacker =
       dino.species === 'ankylosaurus' ||
       dino.species === 'doedicurus' ||
@@ -7432,68 +7559,80 @@ export class DinoManager {
       dino.species === 'dreadnoughtus' ||
       dino.species === 'baryonyx';
     if (dino.tailSegments && dino.tailSegments.length > 0) {
-      const tailFreq = isAquaticSwimmer ? 5.6 : moveSpeed > 0.2 ? 3.4 : 1.7;
-      const tailAmp = isAquaticSwimmer ? 0.34 : moveSpeed > 0.2 ? 0.22 : 0.12;
+      const tailFreq = isAquaticSwimmer ? 5.6 : isSprinting ? 4.8 : moveSpeed > 0.2 ? 3.2 : 1.6;
+      const tailAmp = isAquaticSwimmer ? 0.34 : isSprinting ? 0.32 : moveSpeed > 0.2 ? 0.21 : 0.11;
       const whipSwing = isTailAttacker && attackPulse > 0 ? Math.sin(attackPulse * Math.PI) * 0.95 : 0;
+      const turnTailBend = -dino.bankAngle * 0.85;
       for (let s = 0; s < dino.tailSegments.length; s++) {
         const seg = dino.tailSegments[s];
-        const phase = elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.32 - s * 0.72;
-        seg.rotation.y = Math.sin(phase) * tailAmp * (1 + s * 0.16) + whipSwing * (0.4 + s * 0.25);
+        const phase = elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.34 - s * 0.78;
+        seg.rotation.y =
+          Math.sin(phase) * tailAmp * (1 + s * 0.2) +
+          whipSwing * (0.4 + s * 0.25) +
+          turnTailBend * (0.5 + s * 0.25);
       }
     } else if (dino.tailPivot) {
-      const tailFreq = isAquaticSwimmer ? 5.5 : moveSpeed > 0.2 ? 3.2 : 1.7;
-      const tailAmp = isAquaticSwimmer ? 0.38 : moveSpeed > 0.2 ? 0.24 : 0.14;
+      const tailFreq = isAquaticSwimmer ? 5.5 : isSprinting ? 4.6 : moveSpeed > 0.2 ? 3.2 : 1.6;
+      const tailAmp = isAquaticSwimmer ? 0.38 : isSprinting ? 0.34 : moveSpeed > 0.2 ? 0.23 : 0.13;
       const whipSwing = isTailAttacker && attackPulse > 0 ? Math.sin(attackPulse * Math.PI) * 1.15 : 0;
       dino.tailPivot.rotation.y =
         Math.sin(elapsed * tailFreq + dino.animSeed + dino.walkPhase * 0.35) * tailAmp + whipSwing;
     }
 
-    // Cổ vươn nhẹ theo nhịp thở khi đứng yên, cúi xuống khi gặm bụi quả / ăn xác (3s) & chồm tới khi tấn công
+    // Cổ vươn nhẹ theo nhịp thở 2.8s, cúi xuống khi gặm bụi quả / ăn xác (3s), ngửa lên khi gầm & chồm tới khi cắn
     const isGrazingNow = dino.forageGrazeTimer > 0 || dino.corpseEatTimer > 0;
     if (dino.neckPivot) {
-      const neckBreath = Math.sin(elapsed * 2.55 + dino.animSeed) * 0.055;
+      const neckBreath = Math.sin(elapsed * breathOmega + dino.animSeed) * 0.055;
       const lungePitch =
         dino.attackAnimTimer > 0
           ? Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI) * 0.26
+          : roarPulse > 0
+          ? -roarPulse * 0.22
           : isGrazingNow
           ? 0.36 + Math.sin(elapsed * 7.5 + dino.animSeed) * 0.1
           : 0;
       dino.neckPivot.rotation.x = neckBreath + lungePitch;
+      dino.neckPivot.rotation.y += (-dino.bankAngle * 0.65 - dino.neckPivot.rotation.y) * Math.min(1, dt * 6);
     }
 
-    // Đầu quay nhìn xung quanh tự nhiên khi đứng yên, cúi gặm bụi quả hoặc cúi mạnh khi cắn/húc
+    // Đầu gật gù nhẹ & quay nhìn xung quanh khi đứng yên, nghiêng theo hướng rẽ khi di chuyển, cúi mạnh khi cắn
     if (dino.headPivot) {
       if (dino.attackAnimTimer > 0) {
         const p = Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI);
         dino.headPivot.rotation.x = p * 0.42;
         dino.headPivot.rotation.y *= 0.8;
+      } else if (roarPulse > 0) {
+        dino.headPivot.rotation.x = -roarPulse * 0.28;
+        dino.headPivot.rotation.y = Math.sin(elapsed * 14 + dino.animSeed) * 0.08 * roarPulse;
       } else if (isGrazingNow) {
         dino.headPivot.rotation.x = 0.48 + Math.sin(elapsed * 8.2 + dino.animSeed) * 0.16;
         dino.headPivot.rotation.y = Math.sin(elapsed * 4.5 + dino.animSeed) * 0.16;
       } else {
-        dino.headPivot.rotation.x = Math.sin(elapsed * 2.1 + dino.animSeed) * 0.06;
-        const lookYaw =
+        dino.headPivot.rotation.x = Math.sin(elapsed * breathOmega + dino.animSeed + 0.4) * 0.075;
+        const idleLook =
           moveSpeed < 0.3
-            ? Math.sin(elapsed * 0.85 + dino.animSeed) * 0.26 +
-              Math.sin(elapsed * 0.38 + dino.animSeed * 2.1) * 0.12
-            : 0;
-        dino.headPivot.rotation.y += (lookYaw - dino.headPivot.rotation.y) * Math.min(1, dt * 3.5);
+            ? Math.sin(elapsed * 0.72 + dino.animSeed) * 0.3 +
+              Math.sin(elapsed * 0.31 + dino.animSeed * 2.1) * 0.16
+            : -dino.bankAngle * 1.15;
+        dino.headPivot.rotation.y += (idleLook - dino.headPivot.rotation.y) * Math.min(1, dt * 3.8);
       }
+      dino.headPivot.rotation.z += (dino.bankAngle * 0.55 - dino.headPivot.rotation.z) * Math.min(1, dt * 6);
     }
 
-    // Hàm dưới há rộng khi cắn / gầm / phun nguyên tố, nhai nhẹ khi ăn bụi quả & hơi hé gầm gừ khi đuổi đánh!
+    // Hàm dưới há rộng 35°–45° (0.62–0.78 rad) khi cắn hoặc gầm, nhai khi ăn bụi quả & hơi hé khi truy đuổi!
     const animateJaw = (jaw: THREE.Group, phaseOffset: number) => {
-      let targetOpen = 0.02 + Math.max(0, Math.sin(elapsed * 2.55 + dino.animSeed + phaseOffset)) * 0.04;
+      let targetOpen = 0.02 + Math.max(0, Math.sin(elapsed * breathOmega + dino.animSeed + phaseOffset)) * 0.04;
       if (dino.attackAnimTimer > 0) {
         const p = Math.sin(Math.min(1, dino.attackAnimTimer / 0.36) * Math.PI);
-        targetOpen = 0.08 + p * 0.56;
+        targetOpen = 0.08 + p * 0.68; // ~43° khi tung đòn cắn!
+      } else if (roarPulse > 0) {
+        targetOpen = 0.1 + roarPulse * 0.66; // ~43° khi gầm uy lực!
       } else if (isGrazingNow) {
         targetOpen = 0.06 + Math.abs(Math.sin(elapsed * 8.5 + phaseOffset)) * 0.24;
       } else if (dino.isBolaTrapped) {
-        // Gầm gừ liên tục khi bị trói dây Bola
-        targetOpen = 0.22 + Math.abs(Math.sin(elapsed * 9 + phaseOffset)) * 0.16;
+        targetOpen = 0.24 + Math.abs(Math.sin(elapsed * 9 + phaseOffset)) * 0.18;
       } else if (dino.aiState === 'chase' || dino.aiState === 'warning') {
-        targetOpen = 0.16 + Math.sin(elapsed * 7.5 + phaseOffset) * 0.08;
+        targetOpen = 0.18 + Math.sin(elapsed * 7.5 + phaseOffset) * 0.1;
       }
       jaw.rotation.x += (targetOpen - jaw.rotation.x) * Math.min(1, dt * 16);
     };
@@ -7658,6 +7797,82 @@ export class DinoManager {
         gravity: -0.6,
       });
     }
+  }
+
+  /** Hơi thở / bụi nhẹ phụt ra từ miệng khi khủng long cỡ lớn gầm uy lực (chỉ sinh trong tầm 55m, 0 cấp phát material) */
+  private spawnRoarBreathPuff(dino: DinoEntity): void {
+    const cfg = DINO_SPECIES[dino.species];
+    if (cfg.sizeClass !== 'large' || dino.dinoHeight < 4.0) return;
+    const dx = dino.position.x - this.lastPlayerPos.x;
+    const dz = dino.position.z - this.lastPlayerPos.z;
+    if (dx * dx + dz * dz > 55 * 55) return;
+
+    const mat = MaterialCache.getOrCreate(
+      'dino-roar-breath-puff',
+      () =>
+        new THREE.MeshBasicMaterial({
+          color: 0xe2e8f0,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+        })
+    );
+    const fwdX = Math.sin(dino.yaw);
+    const fwdZ = Math.cos(dino.yaw);
+    const mouthDist = Math.min(8.0, Math.max(1.8, dino.colliderRadius * 1.05));
+    const mouthY = dino.position.y + Math.min(18, dino.dinoHeight * 0.72);
+    const count = this.quality === 'high' ? 4 : 2;
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(this.particleGeom, mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.scale.setScalar(1.3 + Math.random() * 0.8);
+      mesh.position.set(
+        dino.position.x + fwdX * mouthDist + (Math.random() - 0.5) * 0.6,
+        mouthY + (Math.random() - 0.5) * 0.4,
+        dino.position.z + fwdZ * mouthDist + (Math.random() - 0.5) * 0.6
+      );
+      this.group.add(mesh);
+      this.particles.push({
+        mesh,
+        velocity: new THREE.Vector3(
+          fwdX * (3.2 + Math.random() * 2.2) + (Math.random() - 0.5) * 1.1,
+          0.6 + Math.random() * 0.8,
+          fwdZ * (3.2 + Math.random() * 2.2) + (Math.random() - 0.5) * 1.1
+        ),
+        life: 0,
+        maxLife: 0.65,
+        gravity: -0.4,
+      });
+    }
+  }
+
+  /** Hạt "Zzz" nhỏ bay lên nhẹ nhàng từ đầu sinh vật đang bất tỉnh */
+  private spawnUnconsciousZzz(dino: DinoEntity): void {
+    if (this.zzzParticles.length >= 16) return;
+    const baseMat = getZzzSpriteMaterial();
+    const sprite = new THREE.Sprite(baseMat.clone());
+    const fwdX = Math.sin(dino.yaw) * Math.min(2.6, dino.colliderRadius * 0.72);
+    const fwdZ = Math.cos(dino.yaw) * Math.min(2.6, dino.colliderRadius * 0.72);
+    sprite.position.set(
+      dino.position.x + fwdX + (Math.random() - 0.5) * 0.5,
+      dino.position.y + Math.max(0.75, Math.min(2.6, dino.dinoHeight * 0.35)),
+      dino.position.z + fwdZ + (Math.random() - 0.5) * 0.5
+    );
+    const baseScale = THREE.MathUtils.clamp(0.45 + dino.colliderRadius * 0.12, 0.48, 1.35);
+    sprite.scale.set(baseScale, baseScale, 1);
+    this.group.add(sprite);
+    this.zzzParticles.push({
+      sprite,
+      velocity: new THREE.Vector3(
+        (Math.random() - 0.5) * 0.25,
+        0.75 + Math.random() * 0.35,
+        (Math.random() - 0.5) * 0.25
+      ),
+      life: 0,
+      maxLife: 1.55,
+      baseScale,
+    });
   }
 
   /** Hạt độc tím & xanh lá bay nhẹ quanh sinh vật khi đang ngấm thuốc mê */
@@ -8617,6 +8832,11 @@ export class DinoManager {
       disposeObjectGroup(p.mesh);
     }
     this.poops = [];
+    for (const z of this.zzzParticles) {
+      this.group.remove(z.sprite);
+      z.sprite.material.dispose();
+    }
+    this.zzzParticles = [];
     for (const p of this.particles) {
       this.group.remove(p.mesh);
     }

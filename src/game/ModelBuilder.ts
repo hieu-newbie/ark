@@ -13,7 +13,18 @@ import {
   PLAYER_HEIGHT,
   PlayerAvatarRig,
 } from './PlayerModelBuilder';
-import { getProceduralTextures, MaterialCache } from './TextureGenerator';
+import {
+  getAlphaVariantMaterials,
+  getCreatureMaterialBundle,
+  getCreaturePbrTextures,
+  getEyeMaterialSet,
+  getIvoryMaterial,
+  getLavaCracksEmissiveTexture,
+  getSaddleMaterialSet,
+  getTekVariantMaterials,
+  MaterialCache,
+} from './MaterialCache';
+import { getProceduralTextures } from './TextureGenerator';
 
 export { buildPlayerAvatar, createBlobShadow, GLOBAL_DINO_SCALE, PLAYER_HEIGHT };
 export type { PlayerAvatarRig };
@@ -214,28 +225,65 @@ function makeOrganicMat(
 }
 
 /**
- * Khởi tạo sẵn các vật liệu dùng chung cho sinh vật (da vảy, sọc, giáp, lông, da trơn, Alpha, Tek)
- * trong MaterialCache để `renderer.compile(scene, camera)` biên dịch sẵn shader ngay lúc vào game,
- * tránh khựng hình khi lần đầu xoay camera gặp sinh vật hoặc biến thể Alpha/Tek.
+ * Khởi tạo sẵn các vật liệu PBR dùng chung cho sinh vật (`scales`, `feathers_fur`, `chitin_armor`,
+ * `alpha-lava`, `tek`, `ivory`, `saddle`) trong MaterialCache để `renderer.compile(scene, camera)`
+ * biên dịch sẵn shader ngay lúc vào game, tránh khựng hình khi lần đầu xoay camera gặp sinh vật.
  */
 export function prewarmSharedCreatureMaterials(): THREE.Material[] {
-  const tex = getProceduralTextures();
+  const scalesPbr = getCreaturePbrTextures('scales');
+  const furPbr = getCreaturePbrTextures('feathers_fur');
+  const chitinPbr = getCreaturePbrTextures('chitin_armor');
+  const alphaMats = getAlphaVariantMaterials();
+  const tekMats = getTekVariantMaterials();
+  const saddleMats = getSaddleMaterialSet(true);
+
   return [
     MaterialCache.getOrCreate('prewarm-creature-scales', () =>
-      makeOrganicMat(0x6b7c54, 'scales', 0.86, undefined, 0, true)
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: scalesPbr.map,
+        bumpMap: scalesPbr.bumpMap,
+        bumpScale: 0.17,
+        roughnessMap: scalesPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
+        vertexColors: true,
+        flatShading: false,
+      })
     ),
-    MaterialCache.getOrCreate('prewarm-creature-stripes', () =>
-      makeOrganicMat(0x7c5c3e, 'stripes', 0.86, undefined, 0, true)
+    MaterialCache.getOrCreate('prewarm-creature-feathers-fur', () =>
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: furPbr.map,
+        bumpMap: furPbr.bumpMap,
+        bumpScale: 0.13,
+        roughnessMap: furPbr.roughnessMap,
+        roughness: 0.88,
+        metalness: 0.0,
+        vertexColors: true,
+        flatShading: false,
+      })
     ),
-    MaterialCache.getOrCreate('prewarm-creature-armor', () =>
-      makeOrganicMat(0x6d6a62, 'armor', 0.84, undefined, 0, true)
+    MaterialCache.getOrCreate('prewarm-creature-chitin-armor', () =>
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: chitinPbr.map,
+        bumpMap: chitinPbr.bumpMap,
+        bumpScale: 0.22,
+        roughnessMap: chitinPbr.roughnessMap,
+        roughness: 0.42,
+        metalness: 0.12,
+        vertexColors: true,
+        flatShading: false,
+      })
     ),
-    MaterialCache.getOrCreate('prewarm-creature-feathers', () =>
-      makeOrganicMat(0x9a8f7a, 'feathers', 0.88, undefined, 0, true)
-    ),
-    MaterialCache.getOrCreate('prewarm-creature-leather', () =>
-      makeOrganicMat(0x6f4e37, 'leather', 0.88, undefined, 0, false)
-    ),
+    alphaMats.primaryLavaMat,
+    alphaMats.emberRidgeMat,
+    tekMats.tekMetalMat,
+    tekMats.tekGlowMat,
+    getIvoryMaterial(),
+    saddleMats.leatherMat,
+    saddleMats.buckleMetalMat,
     MaterialCache.getOrCreate('prewarm-creature-alpha-aura', () =>
       new THREE.MeshBasicMaterial({
         color: 0xff2a1f,
@@ -243,16 +291,6 @@ export function prewarmSharedCreatureMaterials(): THREE.Material[] {
         opacity: 0.65,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-      })
-    ),
-    MaterialCache.getOrCreate('prewarm-creature-tek-emissive', () =>
-      new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.75,
-        roughness: 0.35,
-        metalness: 0.65,
-        map: tex.dinoArmorDiffuse,
       })
     ),
   ];
@@ -479,7 +517,17 @@ function paintVertexCounterShading(
   return geom;
 }
 
-/** Đôi mắt sinh vật có nhãn cầu bóng (roughness 0.14), mống mắt hổ phách/đỏ/xanh & đồng tử dọc (bò sát/rồng) hoặc tròn (thú/chim) */
+/** Đánh dấu phụ kiện nhỏ (răng, gai lưng, móng vuốt, yên, mắt, lỗ mũi) không đổ bóng để giữ vững 60 FPS */
+function markNoCastShadow(obj: THREE.Object3D): void {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.castShadow = false;
+      child.userData.noCastShadow = true;
+    }
+  });
+}
+
+/** Đôi mắt sinh vật nằm trong hốc mắt sâu: mắt cầu phản quang (roughness 0.08) & con ngươi dọc sắc bén cho thú săn mồi */
 function createCreatureEye(
   irisColor: number,
   radius = 0.068,
@@ -488,66 +536,53 @@ function createCreatureEye(
   browHex?: number
 ): THREE.Group {
   const eyeGroup = new THREE.Group();
+  const { eyeballMat, pupilMat, glintMat } = getEyeMaterialSet(irisColor);
 
-  const eyeballGeom = new THREE.SphereGeometry(radius, 14, 12);
+  // Hốc mắt sâu tối tạo độ chìm hốc mắt tự nhiên trên hộp sọ
+  const socketGeom = new THREE.TorusGeometry(radius * 1.06, radius * 0.24, 6, 12);
+  const socket = new THREE.Mesh(socketGeom, pupilMat);
+  socket.position.z = -radius * 0.14;
+  eyeGroup.add(socket);
+
+  const eyeballGeom = new THREE.SphereGeometry(radius, 12, 10);
   eyeballGeom.computeVertexNormals();
-  const eyeball = new THREE.Mesh(
-    eyeballGeom,
-    new THREE.MeshStandardMaterial({
-      color: irisColor,
-      emissive: irisColor,
-      emissiveIntensity: 0.34,
-      roughness: 0.14,
-      metalness: 0.06,
-      flatShading: false,
-    })
-  );
+  const eyeball = new THREE.Mesh(eyeballGeom, eyeballMat);
 
   // Con ngươi dọc sắc lẹm cho bò sát/khủng long/rồng/cá sấu; con ngươi tròn cho thú có vú & chim
   const pupilGeom = new THREE.SphereGeometry(radius * 0.56, 10, 8);
   if (isReptile) {
-    pupilGeom.scale(0.32, 0.96, 0.45);
+    pupilGeom.scale(0.28, 0.98, 0.45);
   } else {
     pupilGeom.scale(0.76, 0.76, 0.45);
   }
   pupilGeom.computeVertexNormals();
-  const pupil = new THREE.Mesh(
-    pupilGeom,
-    new THREE.MeshStandardMaterial({
-      color: 0x05080d,
-      roughness: 0.08,
-      metalness: 0.05,
-      flatShading: false,
-    })
-  );
-  pupil.position.z = radius * 0.72;
+  const pupil = new THREE.Mesh(pupilGeom, pupilMat);
+  pupil.position.z = radius * 0.74;
 
-  // Điểm bắt sáng nhỏ trên giác mạc tạo ánh nhìn sống động
-  const glint = new THREE.Mesh(
-    new THREE.SphereGeometry(radius * 0.18, 8, 6),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
-  );
-  glint.position.set(radius * 0.24, radius * 0.28, radius * 0.88);
+  // Điểm bắt sáng trên giác mạc phản quang
+  const glint = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.2, 6, 6), glintMat);
+  glint.position.set(radius * 0.24, radius * 0.28, radius * 0.9);
 
   eyeGroup.add(eyeball, pupil, glint);
 
   if (browMat) {
-    const browGeom = new THREE.SphereGeometry(radius * 1.16, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.48);
-    browGeom.scale(1.12, 0.85, 1.15);
+    const browGeom = new THREE.SphereGeometry(radius * 1.24, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.48);
+    browGeom.scale(1.16, 0.88, 1.2);
     browGeom.computeVertexNormals();
     if (browHex !== undefined) {
       paintVertexCounterShading(browGeom, browHex, browHex);
     }
     const brow = new THREE.Mesh(browGeom, browMat);
-    brow.position.y = radius * 0.12;
-    brow.rotation.x = -0.18;
+    brow.position.y = radius * 0.14;
+    brow.rotation.x = -0.22;
     eyeGroup.add(brow);
   }
 
+  markNoCastShadow(eyeGroup);
   return eyeGroup;
 }
 
-/** Yên cưỡi da thuộc + bàn đạp kim loại (có giáp kim loại cho Rex, Spino, Giga, Apex/Rồng) */
+/** Yên cưỡi da thuộc có đệm ngồi, dây đai vòng bụng, khóa bạc (metalness 0.6) & túi hành trang 2 bên */
 function makeSculptedSaddle(
   width: number,
   length: number,
@@ -555,63 +590,84 @@ function makeSculptedSaddle(
   strapRadius: number,
   armored = false
 ): THREE.Group {
-  const tex = getProceduralTextures();
-  const leatherMat = makeOrganicMat(armored ? 0x542c1a : 0x6b3e26, 'leather', 0.84);
-  const strapMat = makeOrganicMat(0xd4a373, 'leather', 0.88);
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: armored ? 0x94a3b8 : 0x64748b,
-    map: tex.metalBrushedDiffuse,
-    bumpMap: tex.metalBrushedBump,
-    bumpScale: 0.06,
-    metalness: 0.72,
-    roughness: 0.32,
-  });
+  const { leatherMat, cushionMat, strapMat, buckleMetalMat, bagMat } = getSaddleMaterialSet(armored);
   const saddle = new THREE.Group();
 
-  const seatGeom = new THREE.SphereGeometry(width * 0.56, 16, 12);
-  seatGeom.scale(1.06, 0.24, length / width);
+  // Khung yên da ôm lưng
+  const seatGeom = new THREE.SphereGeometry(width * 0.58, 14, 10);
+  seatGeom.scale(1.08, 0.24, length / width);
   seatGeom.computeVertexNormals();
   const seat = new THREE.Mesh(seatGeom, leatherMat);
   seat.position.set(0, seatY, 0);
 
-  const pommelGeom = new THREE.CapsuleGeometry(width * 0.16, 0.14, 6, 10);
+  // Đệm ngồi da khâu êm ở trung tâm
+  const cushionGeom = new THREE.SphereGeometry(width * 0.42, 12, 8);
+  cushionGeom.scale(1.0, 0.2, (length / width) * 0.72);
+  cushionGeom.computeVertexNormals();
+  const cushion = new THREE.Mesh(cushionGeom, cushionMat);
+  cushion.position.set(0, seatY + 0.06, -0.02);
+
+  // Nắm yên trước (pommel) & tựa lưng sau (cantle)
+  const pommelGeom = new THREE.CapsuleGeometry(width * 0.15, 0.14, 5, 8);
   pommelGeom.computeVertexNormals();
   const pommel = new THREE.Mesh(pommelGeom, strapMat);
-  pommel.position.set(0, seatY + 0.15, length * 0.34);
+  pommel.position.set(0, seatY + 0.16, length * 0.34);
 
-  const cantleGeom = new THREE.SphereGeometry(width * 0.35, 12, 10);
+  const cantleGeom = new THREE.SphereGeometry(width * 0.35, 10, 8);
   cantleGeom.scale(1.06, 0.68, 0.44);
   cantleGeom.computeVertexNormals();
   const cantle = new THREE.Mesh(cantleGeom, strapMat);
-  cantle.position.set(0, seatY + 0.16, -length * 0.36);
+  cantle.position.set(0, seatY + 0.17, -length * 0.36);
 
-  const girthGeom = new THREE.TorusGeometry(strapRadius, 0.058, 8, 20);
+  // Dây đai vòng qua bụng thú
+  const girthGeom = new THREE.TorusGeometry(strapRadius, 0.062, 8, 18);
   girthGeom.computeVertexNormals();
   const girth = new THREE.Mesh(girthGeom, strapMat);
   girth.position.set(0, seatY - strapRadius * 0.72, 0);
 
-  // Dây đai + bàn đạp kim loại 2 bên hông yên
+  // Dây đai + bàn đạp + khóa kim loại ánh bạc (metalness 0.6) + túi hành trang 2 bên hông yên
   for (const side of [-1, 1]) {
     const stirrupStrap = new THREE.Mesh(
       new THREE.BoxGeometry(0.05, strapRadius * 0.48, 0.08),
       strapMat
     );
-    stirrupStrap.position.set(side * width * 0.56, seatY - strapRadius * 0.24, length * 0.06);
+    stirrupStrap.position.set(side * width * 0.56, seatY - strapRadius * 0.24, length * 0.08);
     const stirrupRing = new THREE.Mesh(
-      new THREE.TorusGeometry(Math.max(0.07, width * 0.08), 0.02, 6, 12),
-      metalMat
+      new THREE.TorusGeometry(Math.max(0.07, width * 0.08), 0.02, 6, 10),
+      buckleMetalMat
     );
-    stirrupRing.position.set(side * width * 0.58, seatY - strapRadius * 0.48, length * 0.06);
+    stirrupRing.position.set(side * width * 0.58, seatY - strapRadius * 0.48, length * 0.08);
     stirrupRing.rotation.y = Math.PI / 2;
-    saddle.add(stirrupStrap, stirrupRing);
+
+    // Khóa kim loại ánh bạc cài trên dây đai hông
+    const sideBuckle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.065, Math.max(0.11, width * 0.14), Math.max(0.13, width * 0.16)),
+      buckleMetalMat
+    );
+    sideBuckle.position.set(side * strapRadius * 0.96, seatY - strapRadius * 0.28, 0);
+
+    // Túi hành trang (Saddlebag) 2 bên hông sau kèm nắp da & khóa bạc nhỏ
+    const bagW = Math.max(0.14, width * 0.2);
+    const bagH = Math.max(0.2, width * 0.28);
+    const bagL = Math.max(0.24, length * 0.34);
+    const bagBody = new THREE.Mesh(new THREE.BoxGeometry(bagW, bagH, bagL), bagMat);
+    bagBody.position.set(side * width * 0.54, seatY - bagH * 0.38, -length * 0.22);
+    bagBody.rotation.z = side * -0.14;
+    const bagFlap = new THREE.Mesh(new THREE.BoxGeometry(bagW * 1.06, bagH * 0.34, bagL * 1.02), leatherMat);
+    bagFlap.position.set(side * width * 0.55, seatY - bagH * 0.12, -length * 0.22);
+    bagFlap.rotation.z = side * -0.14;
+    const bagClasp = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, 0.06), buckleMetalMat);
+    bagClasp.position.set(side * (width * 0.55 + bagW * 0.52), seatY - bagH * 0.28, -length * 0.22);
+
+    saddle.add(stirrupStrap, stirrupRing, sideBuckle, bagBody, bagFlap, bagClasp);
 
     if (armored) {
       // Tấm giáp thép gia cường 2 bên mạn yên cho T-Rex, Spino, Giga, Apex & Rồng
       const flankPlate = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, Math.max(0.24, width * 0.28), length * 0.78),
-        metalMat
+        new THREE.BoxGeometry(0.075, Math.max(0.24, width * 0.28), length * 0.78),
+        buckleMetalMat
       );
-      flankPlate.position.set(side * width * 0.56, seatY - 0.04, -0.02);
+      flankPlate.position.set(side * width * 0.58, seatY - 0.03, 0.02);
       flankPlate.rotation.z = side * -0.18;
       saddle.add(flankPlate);
     }
@@ -620,18 +676,19 @@ function makeSculptedSaddle(
   if (armored) {
     const frontRim = new THREE.Mesh(
       new THREE.BoxGeometry(width * 0.78, 0.1, 0.12),
-      metalMat
+      buckleMetalMat
     );
-    frontRim.position.set(0, seatY + 0.14, length * 0.44);
+    frontRim.position.set(0, seatY + 0.15, length * 0.44);
     const backRim = new THREE.Mesh(
       new THREE.BoxGeometry(width * 0.86, 0.12, 0.12),
-      metalMat
+      buckleMetalMat
     );
-    backRim.position.set(0, seatY + 0.18, -length * 0.45);
+    backRim.position.set(0, seatY + 0.19, -length * 0.45);
     saddle.add(frontRim, backRim);
   }
 
-  saddle.add(seat, pommel, cantle, girth);
+  saddle.add(seat, cushion, pommel, cantle, girth);
+  markNoCastShadow(saddle);
   saddle.visible = false;
   return saddle;
 }
@@ -718,6 +775,7 @@ function makePlatformSaddle(
   seatBack.position.set(0, deckY + 0.32, platL * 0.22 - length * 0.28);
   saddle.add(seatBase, seatBack);
 
+  markNoCastShadow(saddle);
   saddle.visible = false;
   return saddle;
 }
@@ -873,9 +931,10 @@ function buildOrganicLeg(
         shinR * (isSickle ? 0.34 : 0.26),
         0.008,
         clawMat,
-        7,
-        7
+        6,
+        6
       );
+      markNoCastShadow(claw);
       toeGroup.add(toe, claw);
       footGroup.add(toeGroup);
     });
@@ -895,6 +954,7 @@ function buildOrganicLeg(
       nailGeom.computeVertexNormals();
       const nail = new THREE.Mesh(nailGeom, clawMat);
       nail.position.set(t * shinR * 0.56, -shinR * 0.12, shinR * 0.95);
+      markNoCastShadow(nail);
       footGroup.add(nail);
     }
   } else if (footStyle === 'paw') {
@@ -1205,15 +1265,17 @@ function buildOrganicHeadUnit(
   acc: NonNullable<CreatureConfig['accessories']>,
   headScale = 1,
   isHerbivore = false,
-  isReptile = true
+  isReptile = true,
+  skullStyle: 'default' | 'boxy_apex' = 'default'
 ): { unit: THREE.Group; jawPivot: THREE.Group } {
   const unit = new THREE.Group();
   unit.scale.setScalar(headScale);
 
   const isCroc = Boolean(acc.crocSnout);
-  const snoutLen = isCroc ? 1.56 : isHerbivore ? 0.82 : 0.96;
+  const isBoxyApex = skullStyle === 'boxy_apex' && !isCroc && !isHerbivore;
+  const snoutLen = isCroc ? 1.56 : isBoxyApex ? 1.18 : isHerbivore ? 0.82 : 0.96;
 
-  // 1. Hộp sọ & hàm trên liền mạch từ chẩm -> gò mày -> sống mũi -> đầu mõm
+  // 1. Hộp sọ & hàm trên liền mạch theo hình thái từng loài (mõm cá sấu Spino, đầu vuông hàm bạnh Rex/Giga, mõm thon Raptor/Ăn cỏ)
   const upperNodes: SpineNode[] = isCroc
     ? [
         { pos: [0, 0.12, -0.06], rx: 0.34, ry: 0.28 },
@@ -1221,6 +1283,13 @@ function buildOrganicHeadUnit(
         { pos: [0, 0.13, 0.78], rx: 0.19, ry: 0.15 },
         { pos: [0, 0.11, 1.32], rx: 0.15, ry: 0.12 },
         { pos: [0, 0.08, 1.62], rx: 0.13, ry: 0.1 },
+      ]
+    : isBoxyApex
+    ? [
+        { pos: [0, 0.16, -0.1], rx: 0.5, ry: 0.45 },
+        { pos: [0, 0.25, 0.34], rx: 0.45, ry: 0.41 },
+        { pos: [0, 0.21, 0.82], rx: 0.35, ry: 0.32 },
+        { pos: [0, 0.17, 1.24], rx: 0.27, ry: 0.24 },
       ]
     : isHerbivore
     ? [
@@ -1238,8 +1307,8 @@ function buildOrganicHeadUnit(
 
   const upperSkullGeom = createOrganicLoftGeometry(
     upperNodes,
-    14,
-    14,
+    12,
+    12,
     dorsalHex,
     ventralHex,
     1.0,
@@ -1249,18 +1318,57 @@ function buildOrganicHeadUnit(
   const upperSkull = new THREE.Mesh(upperSkullGeom, skinMat);
   unit.add(upperSkull);
 
+  // Gò xương mày nổi mạnh đặc trưng cho Rex / Giga / Carcharo
+  if (isBoxyApex) {
+    for (const side of [-1, 1]) {
+      const browCrest = createCurvedHornMesh(
+        [
+          new THREE.Vector3(side * 0.34, 0.38, 0.2),
+          new THREE.Vector3(side * 0.39, 0.44, 0.48),
+          new THREE.Vector3(side * 0.32, 0.36, 0.74),
+        ],
+        0.095,
+        0.04,
+        skinMat,
+        6,
+        6
+      );
+      paintVertexCounterShading(browCrest.geometry, dorsalHex, dorsalHex);
+      markNoCastShadow(browCrest);
+      unit.add(browCrest);
+    }
+  }
+
+  // Hai lỗ mũi (Nostrils) rõ nét gần chóp mõm
+  const nostrilMat = getEyeMaterialSet(eyeColor).pupilMat;
+  const nostrilZ = isCroc ? 1.46 : isBoxyApex ? 1.12 : isHerbivore ? 0.82 : 0.99;
+  const nostrilX = isCroc ? 0.07 : isBoxyApex ? 0.15 : isHerbivore ? 0.085 : 0.11;
+  const nostrilY = isCroc ? 0.145 : isBoxyApex ? 0.24 : isHerbivore ? 0.11 : 0.185;
+  for (const side of [-1, 1]) {
+    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), nostrilMat);
+    nostril.scale.set(0.65, 0.55, 1.35);
+    nostril.position.set(side * nostrilX, nostrilY, nostrilZ);
+    markNoCastShadow(nostril);
+    unit.add(nostril);
+  }
+
   // Vòm miệng trên
-  const palateGeom = new THREE.SphereGeometry(isCroc ? 0.13 : 0.2, 10, 8);
-  palateGeom.scale(0.92, 0.22, snoutLen * 2.2);
+  const palateGeom = new THREE.SphereGeometry(isCroc ? 0.13 : isBoxyApex ? 0.25 : 0.2, 8, 6);
+  palateGeom.scale(0.92, 0.22, snoutLen * 2.15);
   palateGeom.computeVertexNormals();
   const palate = new THREE.Mesh(palateGeom, mouthMat);
   palate.position.set(0, 0.02, snoutLen * 0.56);
+  markNoCastShadow(palate);
   unit.add(palate);
 
-  // Hàng răng nanh hàm trên (cho thú ăn thịt / cá sấu / rồng)
+  // Hàng răng nanh ngà xếp đều hàm trên (cho thú ăn thịt / cá sấu / rồng)
   if (!isHerbivore) {
-    const fangZList = isCroc ? [0.64, 0.86, 1.08, 1.3, 1.5] : [0.54, 0.72, 0.9, 1.05];
-    const fangX = isCroc ? 0.115 : 0.175;
+    const fangZList = isCroc
+      ? [0.64, 0.86, 1.08, 1.3, 1.5]
+      : isBoxyApex
+      ? [0.54, 0.72, 0.9, 1.06, 1.2]
+      : [0.54, 0.72, 0.9, 1.05];
+    const fangX = isCroc ? 0.115 : isBoxyApex ? 0.235 : 0.175;
     for (const tz of fangZList) {
       const taper = 1 - (tz - fangZList[0]) / (snoutLen * 1.45);
       const sx = Math.max(0.075, fangX * taper);
@@ -1268,46 +1376,52 @@ function buildOrganicHeadUnit(
         const fang = createCurvedHornMesh(
           [
             new THREE.Vector3(side * sx, 0.04, tz),
-            new THREE.Vector3(side * sx * 0.96, -0.055, tz + 0.01),
-            new THREE.Vector3(side * sx * 0.9, -0.125, tz - 0.02),
+            new THREE.Vector3(side * sx * 0.96, -0.06, tz + 0.01),
+            new THREE.Vector3(side * sx * 0.9, isBoxyApex ? -0.155 : -0.125, tz - 0.02),
           ],
-          0.028,
+          isBoxyApex ? 0.036 : 0.028,
           0.004,
           fangMat,
-          5,
+          4,
           6
         );
+        markNoCastShadow(fang);
         unit.add(fang);
       }
     }
   }
 
-  // 2. Hàm dưới tách biệt có bản lề (`jawPivot`) để há miệng khi gầm hoặc cắn!
+  // 2. Hàm dưới tách biệt có bản lề (`jawPivot`) để há miệng 35°–45° khi gầm hoặc cắn!
   const jawPivot = new THREE.Group();
   jawPivot.position.set(0, 0.0, 0.14);
 
-  const jawLen = isCroc ? 1.4 : isHerbivore ? 0.72 : 0.92;
+  const jawLen = isCroc ? 1.4 : isBoxyApex ? 1.06 : isHerbivore ? 0.72 : 0.92;
   const jawNodes: SpineNode[] = [
-    { pos: [0, -0.06, 0.0], rx: isCroc ? 0.24 : 0.29, ry: isCroc ? 0.11 : 0.14 },
-    { pos: [0, -0.09, jawLen * 0.45], rx: isCroc ? 0.15 : 0.22, ry: isCroc ? 0.09 : 0.12 },
-    { pos: [0, -0.07, jawLen], rx: isCroc ? 0.11 : 0.14, ry: isCroc ? 0.07 : 0.09 },
+    { pos: [0, -0.06, 0.0], rx: isCroc ? 0.24 : isBoxyApex ? 0.37 : 0.29, ry: isCroc ? 0.11 : isBoxyApex ? 0.18 : 0.14 },
+    { pos: [0, -0.09, jawLen * 0.45], rx: isCroc ? 0.15 : isBoxyApex ? 0.28 : 0.22, ry: isCroc ? 0.09 : isBoxyApex ? 0.15 : 0.12 },
+    { pos: [0, -0.07, jawLen], rx: isCroc ? 0.11 : isBoxyApex ? 0.19 : 0.14, ry: isCroc ? 0.07 : isBoxyApex ? 0.11 : 0.09 },
   ];
-  const jawGeom = createOrganicLoftGeometry(jawNodes, 10, 12, ventralHex, ventralHex, 0.8, true, true);
+  const jawGeom = createOrganicLoftGeometry(jawNodes, 8, 10, ventralHex, ventralHex, 0.8, true, true);
   const jawMesh = new THREE.Mesh(jawGeom, skinMat);
   jawPivot.add(jawMesh);
 
   // Lưỡi mềm nằm trong hàm dưới
-  const tongueGeom = new THREE.SphereGeometry(isCroc ? 0.09 : 0.13, 10, 8);
-  tongueGeom.scale(0.82, 0.28, jawLen * 2.1);
+  const tongueGeom = new THREE.SphereGeometry(isCroc ? 0.09 : isBoxyApex ? 0.16 : 0.13, 8, 6);
+  tongueGeom.scale(0.82, 0.28, jawLen * 2.05);
   tongueGeom.computeVertexNormals();
   const tongue = new THREE.Mesh(tongueGeom, mouthMat);
   tongue.position.set(0, -0.01, jawLen * 0.46);
+  markNoCastShadow(tongue);
   jawPivot.add(tongue);
 
   // Răng hàm dưới chĩa ngược lên khi há miệng
   if (!isHerbivore) {
-    const lowZList = isCroc ? [0.46, 0.72, 0.98, 1.24] : [0.36, 0.56, 0.76];
-    const lowX = isCroc ? 0.1 : 0.145;
+    const lowZList = isCroc
+      ? [0.46, 0.72, 0.98, 1.24]
+      : isBoxyApex
+      ? [0.36, 0.56, 0.76, 0.94]
+      : [0.36, 0.56, 0.76];
+    const lowX = isCroc ? 0.1 : isBoxyApex ? 0.19 : 0.145;
     for (const tz of lowZList) {
       const taper = 1 - tz / (jawLen * 1.4);
       const sx = Math.max(0.065, lowX * taper);
@@ -1315,28 +1429,29 @@ function buildOrganicHeadUnit(
         const lFang = createCurvedHornMesh(
           [
             new THREE.Vector3(side * sx, -0.03, tz),
-            new THREE.Vector3(side * sx * 0.96, 0.06, tz - 0.01),
+            new THREE.Vector3(side * sx * 0.96, isBoxyApex ? 0.075 : 0.06, tz - 0.01),
           ],
-          0.022,
+          isBoxyApex ? 0.028 : 0.022,
           0.004,
           fangMat,
           4,
           6
         );
+        markNoCastShadow(lFang);
         jawPivot.add(lFang);
       }
     }
   }
   unit.add(jawPivot);
 
-  // 3. Đôi mắt sáng bóng có gò mày & đồng tử dọc/tròn
-  const eyeX = isCroc ? 0.23 : 0.31;
-  const eyeY = isCroc ? 0.25 : 0.28;
-  const eyeZ = isCroc ? 0.38 : 0.42;
-  const eyeL = createCreatureEye(eyeColor, 0.072, isReptile, skinMat, dorsalHex);
+  // 3. Đôi mắt cầu phản quang nằm trong hốc mắt sâu có gò mày & đồng tử dọc/tròn
+  const eyeX = isCroc ? 0.23 : isBoxyApex ? 0.37 : 0.31;
+  const eyeY = isCroc ? 0.25 : isBoxyApex ? 0.32 : 0.28;
+  const eyeZ = isCroc ? 0.38 : isBoxyApex ? 0.44 : 0.42;
+  const eyeL = createCreatureEye(eyeColor, isBoxyApex ? 0.078 : 0.072, isReptile, skinMat, dorsalHex);
   eyeL.position.set(eyeX, eyeY, eyeZ);
   eyeL.rotation.y = 0.28;
-  const eyeR = createCreatureEye(eyeColor, 0.072, isReptile, skinMat, dorsalHex);
+  const eyeR = createCreatureEye(eyeColor, isBoxyApex ? 0.078 : 0.072, isReptile, skinMat, dorsalHex);
   eyeR.position.set(-eyeX, eyeY, eyeZ);
   eyeR.rotation.y = -0.28;
   unit.add(eyeL, eyeR);
@@ -1355,10 +1470,11 @@ function buildOrganicHeadUnit(
       6,
       7
     );
+    markNoCastShadow(nasalCrest);
     unit.add(nasalCrest);
   }
 
-  // Sừng cong cho Carno, Rồng, Cerberax, v.v.
+  // Sừng cong ngà cho Carno, Rồng, Cerberax, v.v.
   if (acc.horns) {
     for (const side of [-1, 1]) {
       const horn = createCurvedHornMesh(
@@ -1369,10 +1485,11 @@ function buildOrganicHeadUnit(
         ],
         0.095,
         0.014,
-        accentMat,
-        10,
-        9
+        fangMat,
+        8,
+        8
       );
+      markNoCastShadow(horn);
       unit.add(horn);
     }
   }
@@ -1496,8 +1613,12 @@ function createStegoPlateMesh(heightScale: number, mat: THREE.Material): THREE.M
   return new THREE.Mesh(geom, mat);
 }
 
-/** Tạo diềm cổ quạt viền gai xương bo tròn cho Triceratops bằng ExtrudeGeometry */
-function createTrikeFrill(frillMat: THREE.Material, spikeMat: THREE.Material): THREE.Group {
+/** Tạo diềm cổ quạt có hoa văn nổi + viền gai ngà bo tròn cho Triceratops bằng ExtrudeGeometry */
+function createTrikeFrill(
+  frillMat: THREE.Material,
+  patternMat: THREE.Material,
+  ivoryMat: THREE.Material
+): THREE.Group {
   const g = new THREE.Group();
   const shape = new THREE.Shape();
   shape.moveTo(-0.48, -0.15);
@@ -1511,8 +1632,8 @@ function createTrikeFrill(frillMat: THREE.Material, spikeMat: THREE.Material): T
     bevelEnabled: true,
     bevelThickness: 0.045,
     bevelSize: 0.04,
-    bevelSegments: 3,
-    curveSegments: 20,
+    bevelSegments: 2,
+    curveSegments: 16,
   });
   geom.translate(0, 0, -0.06);
   geom.computeVertexNormals();
@@ -1520,7 +1641,22 @@ function createTrikeFrill(frillMat: THREE.Material, spikeMat: THREE.Material): T
   const shield = new THREE.Mesh(geom, frillMat);
   g.add(shield);
 
-  // 11 gai nhỏ viền quanh mép diềm cổ (epoccipitals)
+  // Hoa văn đốm tròn & dải viền nổi 2 bên mặt trước diềm cổ Triceratops
+  for (const side of [-1, 1]) {
+    const motif = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.05, 10), patternMat);
+    motif.rotation.x = Math.PI / 2;
+    motif.position.set(side * 0.46, 0.66, 0.08);
+    markNoCastShadow(motif);
+    g.add(motif);
+
+    const innerDot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.06, 8), ivoryMat);
+    innerDot.rotation.x = Math.PI / 2;
+    innerDot.position.set(side * 0.46, 0.66, 0.095);
+    markNoCastShadow(innerDot);
+    g.add(innerDot);
+  }
+
+  // 11 gai xương ngà viền quanh mép diềm cổ (epoccipitals) — đặt noCastShadow để tối ưu FPS
   for (let i = 0; i < 11; i++) {
     const a = -Math.PI * 0.46 + (i / 10) * Math.PI * 0.92;
     const rx = Math.sin(a) * 0.98;
@@ -1532,10 +1668,11 @@ function createTrikeFrill(frillMat: THREE.Material, spikeMat: THREE.Material): T
       ],
       0.075,
       0.014,
-      spikeMat,
-      5,
-      7
+      ivoryMat,
+      4,
+      6
     );
+    markNoCastShadow(ep);
     g.add(ep);
   }
 
@@ -1563,37 +1700,20 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
   const legs: THREE.Group[] = [];
   const extraJawPivots: THREE.Group[] = [];
 
-  const pattern: SkinPattern = config.skinPattern ?? 'scales';
   const acc = config.accessories ?? {};
-  const dorsalHex = config.primaryColor;
-  const ventralHex = config.secondaryColor;
-
-  // Vật liệu da hữu cơ 2 tông màu (Counter-shading + vertexColors + bumpMap, flatShading = false!)
-  const counterShadedMat = makeOrganicMat(dorsalHex, pattern, 0.84, undefined, 0, true);
-  const primaryMat = makeOrganicMat(dorsalHex, pattern, 0.85);
-  const secondaryMat = makeOrganicMat(ventralHex, pattern, 0.88);
-  const membraneMat = makeOrganicMat(
-    ventralHex,
-    'leather',
-    0.82,
-    config.emissiveColor,
-    config.emissiveColor ? 0.18 : 0,
-    false,
-    THREE.DoubleSide
-  );
-  const accentMat = makeOrganicMat(
-    config.accentColor,
-    config.emissiveColor ? 'plain' : 'leather',
-    config.emissiveColor ? 0.55 : 0.78,
-    config.emissiveColor,
-    config.emissiveColor ? 0.45 : 0
-  );
-  const glowMat = config.emissiveColor
-    ? makeOrganicMat(config.emissiveColor, 'plain', 0.35, config.emissiveColor, 1.15)
-    : accentMat;
-  const clawMat = makeOrganicMat(0x1b1917, 'plain', 0.42);
-  const fangMat = makeOrganicMat(0xf8f3e3, 'plain', 0.32);
-  const mouthMat = makeOrganicMat(0x8c2d38, 'plain', 0.48);
+  // Bộ vật liệu PBR chuẩn theo nhóm chất liệu (`scales`, `feathers_fur`, `chitin_armor`) & phối màu 2 tông (lưng/bụng +25-35%)
+  const matBundle = getCreatureMaterialBundle(config);
+  const dorsalHex = matBundle.dorsalHex;
+  const ventralHex = matBundle.ventralHex;
+  const counterShadedMat = matBundle.counterShadedMat;
+  const primaryMat = matBundle.primaryMat;
+  const secondaryMat = matBundle.secondaryMat;
+  const membraneMat = matBundle.membraneMat;
+  const accentMat = matBundle.accentMat;
+  const glowMat = matBundle.glowMat;
+  const clawMat = matBundle.clawMat;
+  const fangMat = matBundle.ivoryMat;
+  const mouthMat = matBundle.mouthMat;
 
   const eyeColor = config.emissiveColor ?? (config.diet === 'herbivore' ? 0xf59e0b : 0xfbbf24);
 
@@ -1879,9 +1999,10 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
             0.095,
             0.015,
             accentMat,
-            6,
-            7
+            5,
+            6
           );
+          markNoCastShadow(sp);
           bodyPivot.add(sp);
         }
       }
@@ -2042,6 +2163,12 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
         neckPivot.add(new THREE.Mesh(nGeom, counterShadedMat));
 
         headPivot.position.set(0, 0.62, 0.38);
+        const isBoxyApexHead =
+          config.id === 'rex' ||
+          config.id === 'giganotosaurus' ||
+          config.id === 'carcharodontosaurus' ||
+          config.id === 'acrocanthosaurus' ||
+          config.id === 'apex_sovereign';
         const hRes = buildOrganicHeadUnit(
           dorsalHex,
           ventralHex,
@@ -2051,9 +2178,10 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
           mouthMat,
           eyeColor,
           acc,
-          1.05,
+          isBoxyApexHead ? 1.12 : 1.05,
           isHerbivore,
-          true
+          true,
+          isBoxyApexHead ? 'boxy_apex' : 'default'
         );
         headPivot.add(hRes.unit);
         jawPivot = hRes.jawPivot;
@@ -2317,8 +2445,8 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
     jawPivot = skullRes.jawPivot;
 
     if (acc.frill) {
-      // TRICERATOPS: Diềm cổ quạt lớn có viền gai nhỏ
-      headPivot.add(createTrikeFrill(secondaryMat, accentMat));
+      // TRICERATOPS: Diềm cổ quạt lớn có hoa văn nổi + viền gai ngà
+      headPivot.add(createTrikeFrill(primaryMat, accentMat, fangMat));
     }
 
     if (acc.bullHorns) {
@@ -4411,24 +4539,7 @@ export function buildDinoModel(
   const rig = buildArchetypeRig(config);
 
   if (variant === 'tek') {
-    const tex = getProceduralTextures();
-    const tekMetalMat = new THREE.MeshStandardMaterial({
-      color: 0xcbd5e1,
-      map: tex.metalBrushedDiffuse,
-      bumpMap: tex.metalBrushedBump,
-      bumpScale: 0.08,
-      metalness: 0.78,
-      roughness: 0.26,
-      flatShading: false,
-    });
-    const tekGlowMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 1.25,
-      metalness: 0.32,
-      roughness: 0.2,
-      flatShading: false,
-    });
+    const { tekMetalMat, tekGlowMat } = getTekVariantMaterials();
     let idx = 0;
     rig.bodyPivot.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
@@ -4438,36 +4549,16 @@ export function buildDinoModel(
       }
     });
   } else if (variant === 'alpha') {
-    const tex = getProceduralTextures();
+    const { primaryLavaMat, emberRidgeMat } = getAlphaVariantMaterials();
     rig.group.scale.setScalar(1.15);
     rig.scale = 1.15;
     rig.dinoHeight = rig.actualHeight * 1.15;
     rig.visualRadius *= 1.15;
-    const alphaRedMat = new THREE.MeshStandardMaterial({
-      color: 0xdc2626,
-      map: tex.dinoScalesDiffuse,
-      bumpMap: tex.dinoScalesBump,
-      bumpScale: 0.16,
-      emissive: 0xb91c1c,
-      emissiveIntensity: 0.62,
-      roughness: 0.82,
-      metalness: 0.0,
-      flatShading: false,
-    });
-    const alphaEmberMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      map: tex.dinoStripesDiffuse,
-      emissive: 0xea580c,
-      emissiveIntensity: 0.72,
-      roughness: 0.8,
-      metalness: 0.0,
-      flatShading: false,
-    });
     let idx = 0;
     rig.bodyPivot.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         if (rig.saddleMesh && isDescendant(obj, rig.saddleMesh)) return;
-        obj.material = idx % 4 === 2 ? alphaEmberMat : alphaRedMat;
+        obj.material = idx % 4 === 2 ? emberRidgeMat : primaryLavaMat;
         idx += 1;
       }
     });
@@ -4479,13 +4570,14 @@ export function buildDinoModel(
         new THREE.MeshBasicMaterial({
           color: 0xff2222,
           transparent: true,
-          opacity: 0.16,
+          opacity: 0.15,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         })
     );
-    const aura = new THREE.Mesh(new THREE.SphereGeometry(1.22, 12, 10), alphaAuraMat);
+    const aura = new THREE.Mesh(new THREE.SphereGeometry(1.22, 10, 8), alphaAuraMat);
     aura.position.y = 0.25;
+    markNoCastShadow(aura);
     rig.bodyPivot.add(aura);
   }
 
@@ -4505,8 +4597,9 @@ function tintGlbMaterialForVariant(
     cloned instanceof THREE.MeshPhongMaterial
   ) {
     if (variant === 'alpha') {
-      cloned.emissive.setHex(0xb91c1c);
-      cloned.emissiveIntensity = Math.max(cloned.emissiveIntensity ?? 0, 0.34);
+      cloned.emissive.setHex(0xff3b18);
+      cloned.emissiveMap = getLavaCracksEmissiveTexture();
+      cloned.emissiveIntensity = Math.max(cloned.emissiveIntensity ?? 0, 1.35);
     } else {
       cloned.emissive.setHex(0x0ea5e9);
       cloned.emissiveIntensity = Math.max(cloned.emissiveIntensity ?? 0, 0.24);

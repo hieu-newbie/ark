@@ -14,6 +14,7 @@ import {
 } from '../types/game';
 import { getBiomeAt, getTerrainHeight } from './BiomeSystem';
 import { DinoEntity, DinoManager } from './DinoManager';
+import { getBossChitinMaterial } from './MaterialCache';
 import { soundManager } from './SoundManager';
 import { disposeObjectGroup } from './ToolMeshFactory';
 import { getWorldSeed } from './WorldGenerator';
@@ -543,18 +544,9 @@ export class ObeliskBossManager {
     const limbs: THREE.Object3D[] = [];
 
     if (bossId === 'broodmother') {
-      // Broodmother Lysrix — Nhện Chúa khổng lồ (~10m ngang, bụng ngọc lục bảo phát sáng + 8 chân)
-      const carapaceMat = new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        roughness: 0.72,
-        metalness: 0.25,
-      });
-      const venomMat = new THREE.MeshStandardMaterial({
-        color: 0x22c55e,
-        emissive: 0x16a34a,
-        emissiveIntensity: 0.85,
-        roughness: 0.35,
-      });
+      // Broodmother Lysrix — Nhện Chúa khổng lồ (~10m ngang, mai giáp Chitin PBR bóng nhẹ + bụng ngọc lục bảo phát sáng + 8 chân)
+      const carapaceMat = getBossChitinMaterial('broodmother', 0x1e293b);
+      const venomMat = getBossChitinMaterial('broodmother-venom', 0x22c55e, 0x16a34a, 0.85);
       const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
 
       const abdomen = new THREE.Mesh(new THREE.SphereGeometry(3.4, 14, 12), carapaceMat);

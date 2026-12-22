@@ -2126,7 +2126,9 @@ export class PlayerController {
       this.blobShadow.rotation.set(-Math.PI / 2, 0, 0);
     }
     const shadowScale = Math.max(0.45, 1 - jumpAlt * 0.12);
-    this.blobShadow.scale.setScalar(shadowScale);
+    const pBaseRx = (this.blobShadow.userData?.baseRadiusX as number) || 0.45;
+    const pBaseRz = (this.blobShadow.userData?.baseRadiusZ as number) || 0.42;
+    this.blobShadow.scale.set(pBaseRx * shadowScale, 1, pBaseRz * shadowScale);
     (this.blobShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(
       0.18,
       0.72 - jumpAlt * 0.14
