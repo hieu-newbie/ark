@@ -158,6 +158,9 @@ export interface DinoEntity {
   wingPhase: number;
   footstepAcc: number;
   trampleCooldown: number;
+  stuckTimer: number;
+  stuckRefX: number;
+  stuckRefZ: number;
 
   corpseTimer: number;
   corpseHarvestLeft: number;
@@ -1365,6 +1368,9 @@ export class DinoManager {
       wingPhase: Math.random() * Math.PI * 2,
       footstepAcc: Math.random() * 0.4,
       trampleCooldown: 0,
+      stuckTimer: 0,
+      stuckRefX: x,
+      stuckRefZ: z,
 
       corpseTimer: 0,
       corpseHarvestLeft: 3,
@@ -5657,10 +5663,43 @@ export class DinoManager {
       }
     }
 
-    // 2. Cập nhật AI, Distance Culling & hoạt ảnh cho từng sinh vật
+    // 2. Cập nhật AI, Distance Culling & hoạt ảnh cho từng sinh vật (bọc try/catch cô lập lỗi từng cá thể)
     for (let i = this.dinos.length - 1; i >= 0; i--) {
       const dino = this.dinos[i];
+      try {
       const cfg = DINO_SPECIES[dino.species];
+
+      // Tự động dọn mục tiêu giao tranh / tay đôi đã chết, bất tỉnh hoặc không còn tồn tại để tránh khóa AI tại chỗ
+      if (dino.wildTargetId) {
+        const wt = this.getDinoById(dino.wildTargetId);
+        if (!wt || wt.hp <= 0 || wt.aiState === 'dead' || wt.aiState === 'unconscious') {
+          dino.wildTargetId = null;
+          if (dino.aggroTargetType === 'dino') {
+            dino.aggroTargetType = 'none';
+            if (!dino.tamed && (dino.aiState === 'chase' || dino.aiState === 'attack')) {
+              dino.aiState = 'wander';
+            }
+          }
+        }
+      }
+      if (dino.wildFleeFromId) {
+        const wf = this.getDinoById(dino.wildFleeFromId);
+        if (!wf || wf.hp <= 0 || wf.aiState === 'dead' || wf.aiState === 'unconscious') {
+          dino.wildFleeFromId = null;
+          if (!dino.tamed && dino.aiState === 'flee') {
+            dino.aiState = 'wander';
+          }
+        }
+      }
+      if (dino.combatTargetId) {
+        const ct = this.getDinoById(dino.combatTargetId);
+        if (!ct || ct.hp <= 0 || ct.aiState === 'dead' || ct.aiState === 'unconscious') {
+          dino.combatTargetId = null;
+          if (dino.tamed && dino.aiState !== 'ridden' && dino.aiState !== 'shoulder') {
+            dino.aiState = dino.tamedPreference;
+          }
+        }
+      }
 
       dino.attackCooldown = Math.max(0, dino.attackCooldown - dt);
       dino.attackAnimTimer = Math.max(0, dino.attackAnimTimer - dt);
@@ -5916,7 +5955,8 @@ export class DinoManager {
         continue;
       }
 
-      if (dino.aiState === 'ridden') {
+      if (dino.aiState === 'ridden' || dino.id === useGameStore.getState().ridingDinoId) {
+        dino.aiState = 'ridden';
         continue;
       }
 
@@ -6693,9 +6733,13 @@ export class DinoManager {
       }
 
       if (moveSpeed > 0.05) {
+        const prevPosX = dino.position.x;
+        const prevPosZ = dino.position.z;
         const probeX = dino.position.x + moveX * 3.8;
         const probeZ = dino.position.z + moveZ * 3.8;
         const probeH = this.world.getTerrainHeight(probeX, probeZ);
+        const curH = this.world.getTerrainHeight(dino.position.x, dino.position.z);
+        const shallowWaterLimit = this.world.waterLevel - 1.4;
 
         if (cfg.habitat === 'aquatic') {
           // Thú biển bơi tự do trong đại dương vô hạn, tự quay đầu tránh lao lên cạn ở mọi quần đảo
@@ -6720,20 +6764,21 @@ export class DinoManager {
             dino.wanderDirX = moveX;
             dino.wanderDirZ = moveZ;
           }
-        } else if (cfg.habitat === 'air' || cfg.habitat === 'semi_aquatic') {
-          // Thú bay & lưỡng cư di chuyển tự do không giới hạn trên thế giới quần đảo vô hạn
+        } else if (cfg.habitat === 'air' || cfg.habitat === 'semi_aquatic' || cfg.canSwim) {
+          // Thú bay & lưỡng cư (Spino, Sarco, Baryonyx, Kaprosuchus...) bơi/di chuyển tự do không bị chặn ở mép nước
         } else {
-          // Thú cạn tự xoay về hướng đất cao hơn trên chính hòn đảo đang đứng (không quay về gốc 0,0)
-          if (probeH < 0.9) {
+          // Thú cạn: CHO PHÉP lội tự do qua nước nông Đầm lầy & Bờ biển tới độ sâu SEA_LEVEL - 1.4!
+          // Chỉ đổi hướng khi phía trước sâu hơn SEA_LEVEL - 1.4, hoặc nếu đang lỡ ở nước sâu hơn thì chủ động bơi về phía đất cao nhất!
+          if (curH < shallowWaterLimit || probeH < shallowWaterLimit) {
             const baseAng = Math.atan2(moveZ, moveX);
             let bestAng = baseAng + Math.PI;
             let highest = -Infinity;
-            const testOffsets = [Math.PI * 0.72, -Math.PI * 0.72, Math.PI, Math.PI * 0.45, -Math.PI * 0.45];
-            for (let k = 0; k < testOffsets.length; k++) {
-              const a = baseAng + testOffsets[k];
+            const scanDist = curH < shallowWaterLimit ? 11.0 : 6.5;
+            for (let k = 0; k < 8; k++) {
+              const a = baseAng + (k / 8) * Math.PI * 2;
               const hTest = this.world.getTerrainHeight(
-                dino.position.x + Math.cos(a) * 6.0,
-                dino.position.z + Math.sin(a) * 6.0
+                dino.position.x + Math.cos(a) * scanDist,
+                dino.position.z + Math.sin(a) * scanDist
               );
               if (hTest > highest) {
                 highest = hTest;
@@ -6747,18 +6792,95 @@ export class DinoManager {
           }
         }
 
-        dino.position.x += moveX * moveSpeed * dt;
-        dino.position.z += moveZ * moveSpeed * dt;
+        // ƯU TIÊN HÚC ĐỔ CÂY/ĐÁ TRƯỚC KHI XÉT VA CHẠM cho Giganotosaurus (4.5m) & Titanosaur (7.0m)!
+        if (dino.species === 'giganotosaurus' || dino.species === 'titanosaur') {
+          this.tickColossusTrample(dino, dt, moveSpeed);
+        }
+
+        const stepX = moveX * moveSpeed * dt;
+        const stepZ = moveZ * moveSpeed * dt;
         if (!dino.isFlying && cfg.habitat !== 'aquatic') {
-          if (dino.species !== 'giganotosaurus' && dino.species !== 'titanosaur') {
-            this.world.resolveCollisions(dino.position, dino.colliderRadius);
+          if (dino.species === 'giganotosaurus' || dino.species === 'titanosaur') {
+            dino.position.x += stepX;
+            dino.position.z += stepZ;
+          } else {
+            // Trượt dọc tiếp tuyến vật cản (chỉ xét cây vừa/lớn & tảng đá, bỏ qua bụi quả/cỏ nhỏ)
+            this.world.resolveDinoSlidingStep(dino.position, stepX, stepZ, dino.colliderRadius);
           }
           traps.resolveDinoCollisions(dino.position, dino.colliderRadius, cfg.sizeClass);
           buildings.resolveEntityCollisions(dino.position, dino.colliderRadius, cfg.sizeClass);
+        } else {
+          dino.position.x += stepX;
+          dino.position.z += stepZ;
         }
 
         const targetYaw = Math.atan2(moveX, moveZ);
         dino.yaw = this.lerpAngle(dino.yaw, targetYaw, dt * 6.5);
+
+        // Bộ Tự Động Thoát Kẹt (Unstuck Watchdog): nếu di chuyển thực tế < 0.2m trong 1.2s -> đổi hướng thoáng hoặc đẩy nhẹ 1.5m
+        const isWatchdogState =
+          dino.aiState === 'wander' ||
+          dino.aiState === 'tamed_follow' ||
+          dino.aiState === 'tamed_attack' ||
+          dino.aiState === 'chase' ||
+          dino.aiState === 'flee' ||
+          dino.aiState === 'torpor_flee';
+        if (isWatchdogState && moveSpeed > 0.5) {
+          dino.stuckTimer += dt;
+          if (dino.stuckTimer >= 1.2) {
+            const movedDist = Math.hypot(
+              dino.position.x - dino.stuckRefX,
+              dino.position.z - dino.stuckRefZ
+            );
+            if (movedDist < 0.2) {
+              const turnDelta = (Math.PI * 0.5 + Math.random() * Math.PI * 0.5) * (Math.random() < 0.5 ? 1 : -1);
+              let escapeAng = dino.yaw + turnDelta;
+              // Chọn hướng thông thoáng có mặt đất cao hơn ngưỡng nước sâu
+              let bestScore = -Infinity;
+              for (let k = 0; k < 6; k++) {
+                const cand = escapeAng + (k * Math.PI) / 3;
+                const hCand = this.world.getTerrainHeight(
+                  dino.position.x + Math.sin(cand) * 5.0,
+                  dino.position.z + Math.cos(cand) * 5.0
+                );
+                const validLand = cfg.habitat === 'aquatic' ? hCand < -0.6 : hCand >= shallowWaterLimit;
+                const score = (validLand ? 10 : 0) + (cfg.habitat === 'aquatic' ? -hCand : hCand);
+                if (score > bestScore) {
+                  bestScore = score;
+                  escapeAng = cand;
+                }
+              }
+              dino.wanderDirX = Math.sin(escapeAng);
+              dino.wanderDirZ = Math.cos(escapeAng);
+              dino.wanderTimer = 2.6 + Math.random() * 2.0;
+              dino.yaw = escapeAng;
+              if (dino.tamed && dino.aiState === 'tamed_follow') {
+                // Thú thuần đang đi theo chủ bị kẹt vật cản -> nhích nhẹ 1.5m về phía khoảng thoáng
+                const toOwnerX = playerPos.x - dino.position.x;
+                const toOwnerZ = playerPos.z - dino.position.z;
+                const toLen = Math.hypot(toOwnerX, toOwnerZ);
+                const nx = toLen > 0.1 ? toOwnerX / toLen : Math.sin(escapeAng);
+                const nz = toLen > 0.1 ? toOwnerZ / toLen : Math.cos(escapeAng);
+                dino.position.x += (nx * 0.65 + Math.sin(escapeAng) * 0.35) * 1.5;
+                dino.position.z += (nz * 0.65 + Math.cos(escapeAng) * 0.35) * 1.5;
+              } else {
+                dino.position.x += Math.sin(escapeAng) * 0.45;
+                dino.position.z += Math.cos(escapeAng) * 0.45;
+              }
+            }
+            dino.stuckTimer = 0;
+            dino.stuckRefX = dino.position.x;
+            dino.stuckRefZ = dino.position.z;
+          }
+        } else {
+          dino.stuckTimer = 0;
+          dino.stuckRefX = prevPosX;
+          dino.stuckRefZ = prevPosZ;
+        }
+      } else {
+        dino.stuckTimer = 0;
+        dino.stuckRefX = dino.position.x;
+        dino.stuckRefZ = dino.position.z;
       }
 
       // Áp dụng lực đẩy lùi (Knockback) mượt khi bị thú lớn húc / cắn trúng
@@ -6808,18 +6930,21 @@ export class DinoManager {
               ? Math.max(groundY + 1.6, playerPos.y + 1.2)
               : Math.max(groundY + 5.5, dino.targetAltitude);
           dino.position.y += (desiredY - dino.position.y) * Math.min(1, dt * 2.4);
-        } else if (cfg.habitat === 'semi_aquatic') {
+        } else if (cfg.habitat === 'semi_aquatic' || cfg.canSwim) {
           dino.position.y = Math.max(groundY, this.world.waterLevel - 0.55);
         } else {
-          dino.position.y = Math.max(groundY, this.world.waterLevel - 0.1);
+          // Thú cạn lội qua nước nông Đầm lầy / Bờ biển tự bám mặt đất bên dưới lớp nước (tới ngưỡng SEA_LEVEL - 1.4)
+          dino.position.y = Math.max(groundY, this.world.waterLevel - 1.4);
         }
       }
 
       dino.group.position.copy(dino.position);
       dino.group.rotation.y = dino.yaw;
-      this.tickColossusTrample(dino, dt, moveSpeed);
       this.updateDinoCameraProximityFade(dino, cameraPos);
       this.animateDinoPose(dino, dt, elapsed, moveSpeed);
+      } catch (err) {
+        console.warn('[DinoManager] Lỗi cập nhật sinh vật:', dino.id, err);
+      }
     }
 
     // 3. Cập nhật tuổi thọ (3 phút) & Distance Culling cho Phân khủng long 3D
@@ -6879,6 +7004,10 @@ export class DinoManager {
    * - Nếu đã thuần hóa (`dino.tamed`): tự nạp 1 phần Gỗ/Rơm/Đá/Đá lửa/Kim loại thẳng vào túi thú (dừng khi đầy trọng lượng).
    * - Nếu là thú hoang (`!dino.tamed`): chỉ phá vỡ với hiệu ứng bụi/vụn, KHÔNG sinh vật phẩm rơi rải rác.
    */
+  public trampleForMountedColossus(dino: DinoEntity, dt: number, moveSpeed: number): void {
+    this.tickColossusTrample(dino, dt, moveSpeed);
+  }
+
   private tickColossusTrample(dino: DinoEntity, dt: number, moveSpeed: number): void {
     if (dino.species !== 'giganotosaurus' && dino.species !== 'titanosaur') return;
     if (dino.aiState === 'dead' || dino.aiState === 'unconscious' || dino.isFlying) return;

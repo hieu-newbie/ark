@@ -1499,15 +1499,18 @@ export class PlayerController {
         const drain = wantsSprint ? 15 : ascending ? 9 : 4.2;
         mount.stamina = Math.max(0, mount.stamina - drain * dt);
       } else {
-        // Đi bộ trên mặt đất khi đã hạ cánh
+        // Đi bộ trên mặt đất khi đã hạ cánh (lội được qua nước nông Đầm lầy & trượt quanh vật cản)
         const speed = (wantsSprint ? cfg.runSpeed : cfg.walkSpeed * 1.25) * (mountEncumbered ? 0.3 : 1);
         if (isMoving) {
-          const nextX = mount.position.x + this.moveVec.x * speed * dt;
-          const nextZ = mount.position.z + this.moveVec.z * speed * dt;
-          if (this.world.getTerrainHeight(nextX, nextZ) > 0.1) {
-            mount.position.x = nextX;
-            mount.position.z = nextZ;
-            this.world.resolveCollisions(mount.position, mount.colliderRadius);
+          const stepX = this.moveVec.x * speed * dt;
+          const stepZ = this.moveVec.z * speed * dt;
+          const nextX = mount.position.x + stepX;
+          const nextZ = mount.position.z + stepZ;
+          const curGround = this.world.getTerrainHeight(mount.position.x, mount.position.z);
+          const nextGround = this.world.getTerrainHeight(nextX, nextZ);
+          const minAllow = this.world.waterLevel - 1.4;
+          if (nextGround > minAllow || nextGround >= curGround) {
+            this.world.resolveDinoSlidingStep(mount.position, stepX, stepZ, mount.colliderRadius);
             this.buildings.resolveEntityCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
             actualMoveSpeed = speed;
           }
@@ -1517,7 +1520,7 @@ export class PlayerController {
           mount.yaw += diff * Math.min(1, dt * 8);
         }
         const groundY = this.world.getTerrainHeight(mount.position.x, mount.position.z);
-        mount.position.y = Math.max(groundY, this.world.waterLevel + 0.1);
+        mount.position.y = Math.max(groundY, this.world.waterLevel - 1.4);
         mount.stamina = Math.min(mount.maxStamina, mount.stamina + 22 * dt);
       }
     } else if (cfg.habitat === 'aquatic') {
@@ -1567,15 +1570,30 @@ export class PlayerController {
       const speed = baseSpd * totalSpeedMult * (mountEncumbered ? 0.28 : 1);
 
       if (isMoving) {
-        const nextX = mount.position.x + this.moveVec.x * speed * dt;
-        const nextZ = mount.position.z + this.moveVec.z * speed * dt;
-        const minAllowHeight = cfg.canSwim ? -4.0 : -0.35;
+        const stepX = this.moveVec.x * speed * dt;
+        const stepZ = this.moveVec.z * speed * dt;
+        const nextX = mount.position.x + stepX;
+        const nextZ = mount.position.z + stepZ;
+        const minAllowHeight = cfg.canSwim ? -12.0 : this.world.waterLevel - 1.4;
+        const curGround = this.dungeons.isInDungeon()
+          ? this.dungeons.getArenaFloorY()
+          : this.world.getTerrainHeight(mount.position.x, mount.position.z);
+        const nextGround = this.dungeons.isInDungeon()
+          ? this.dungeons.getArenaFloorY()
+          : this.world.getTerrainHeight(nextX, nextZ);
 
-        if (this.world.getTerrainHeight(nextX, nextZ) > minAllowHeight) {
-          mount.position.x = nextX;
-          mount.position.z = nextZ;
-          if (mount.species !== 'giganotosaurus' && mount.species !== 'titanosaur') {
-            this.world.resolveCollisions(mount.position, mount.colliderRadius);
+        // Cho phép lội qua vùng nước nông Đầm lầy (tới SEA_LEVEL - 1.4) hoặc tiến ra khỏi nước sâu về phía đất cao hơn!
+        if (nextGround > minAllowHeight || nextGround >= curGround) {
+          // Ưu tiên húc đổ cây & tảng đá TRƯỚC bước va chạm đối với Giganotosaurus và Titanosaur
+          if (mount.species === 'giganotosaurus' || mount.species === 'titanosaur') {
+            this.dinos.trampleForMountedColossus(mount, dt, speed);
+            mount.position.x += stepX;
+            mount.position.z += stepZ;
+          } else if (this.dungeons.isInDungeon()) {
+            mount.position.x += stepX;
+            mount.position.z += stepZ;
+          } else {
+            this.world.resolveDinoSlidingStep(mount.position, stepX, stepZ, mount.colliderRadius);
           }
           this.traps.resolveDinoCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
           this.buildings.resolveEntityCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
@@ -1608,6 +1626,8 @@ export class PlayerController {
       const floatFloor =
         cfg.canSwim && !this.dungeons.isInDungeon()
           ? Math.max(groundY, this.world.waterLevel - 0.75)
+          : !this.dungeons.isInDungeon()
+          ? Math.max(groundY, this.world.waterLevel - 1.4)
           : groundY;
 
       if (mount.position.y <= floatFloor) {

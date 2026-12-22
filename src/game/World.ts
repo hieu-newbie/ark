@@ -1736,6 +1736,72 @@ export class World {
   }
 
   /**
+   * Di chuyển có trượt dọc vật cản (Sliding Collision) cho khủng long & thú cưỡi:
+   * - Chỉ xét thân cây cỡ vừa/lớn (`treeTier !== 'small'`) và tảng đá (`rock`, `metal_rock`);
+   *   bỏ qua bụi quả, cỏ nhỏ và cây non.
+   * - Khi chạm mép vật cản, chiếu vector bước đi lên tiếp tuyến (`slideVector`) để lách mượt quanh vật cản thay vì đứng khựng!
+   */
+  public resolveDinoSlidingStep(
+    position: THREE.Vector3,
+    stepX: number,
+    stepZ: number,
+    dinoRadius: number
+  ): void {
+    const effDinoR = Math.min(2.1, Math.max(0.55, dinoRadius * 0.44));
+    let nextX = position.x + stepX;
+    let nextZ = position.z + stepZ;
+
+    const nearby = this.queryNearbyResources(nextX, nextZ, effDinoR + 3.6);
+    let sx = stepX;
+    let sz = stepZ;
+
+    for (let i = 0; i < nearby.length; i++) {
+      const node = nearby[i];
+      if (node.depleted) continue;
+      if (node.kind === 'bush' || node.kind === 'fish') continue;
+      if (node.kind === 'tree' && node.treeTier === 'small') continue;
+
+      const obsR =
+        node.kind === 'tree'
+          ? Math.min(1.45, (node.trunkRadius ?? node.radius) * 0.85)
+          : Math.min(1.65, node.radius * 0.85);
+      const minDist = obsR + effDinoR;
+      const dx = nextX - node.x;
+      const dz = nextZ - node.z;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq < minDist * minDist) {
+        const dist = distSq > 0.0001 ? Math.sqrt(distSq) : 0.01;
+        const nx = distSq > 0.0001 ? dx / dist : 1;
+        const nz = distSq > 0.0001 ? dz / dist : 0;
+
+        // Loại bỏ thành phần đâm thẳng vào vật cản -> giữ thành phần trượt dọc tiếp tuyến (slideVector)
+        const intoDot = sx * nx + sz * nz;
+        if (intoDot < 0) {
+          sx -= nx * intoDot;
+          sz -= nz * intoDot;
+        }
+        nextX = position.x + sx;
+        nextZ = position.z + sz;
+
+        // Đẩy nhẹ ra khỏi mép nếu vẫn hơi lún vào thân cây/đá
+        const pdx = nextX - node.x;
+        const pdz = nextZ - node.z;
+        const pDistSq = pdx * pdx + pdz * pdz;
+        if (pDistSq < minDist * minDist && pDistSq > 0.0001) {
+          const pDist = Math.sqrt(pDistSq);
+          const push = (minDist - pDist) * 0.85;
+          nextX += (pdx / pDist) * push;
+          nextZ += (pdz / pDist) * push;
+        }
+      }
+    }
+
+    position.x = nextX;
+    position.z = nextZ;
+  }
+
+  /**
    * Bộ dò tài nguyên 2 lớp (Raycast lên cả Mesh đơn & InstancedMesh cây vừa/lớn + Proximity Cone Fallback)
    * luôn trừ `trunkRadius` khi tính tầm với để đứng sát thân cây lớn vẫn chặt được ngay!
    */
