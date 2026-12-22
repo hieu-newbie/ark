@@ -225,10 +225,17 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
           className={`${className} text-orange-300 drop-shadow-[0_0_10px_rgba(249,115,22,0.95)]`}
         />
       );
+    case 'wyvern_saddle':
+      return (
+        <ShieldCheck
+          className={`${className} text-sky-300 drop-shadow-[0_0_8px_rgba(56,189,248,0.85)]`}
+        />
+      );
 
     // Traps, Stations & Building
     case 'stone_pillar':
       return <Columns3 className={cls} />;
+    case 'bear_trap':
     case 'large_bear_trap':
       return <OctagonAlert className={cls} />;
     case 'campfire':

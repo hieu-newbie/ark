@@ -391,6 +391,19 @@ export const ENGRAMS: EngramDefinition[] = [
     unlocksRecipes: ['recipe_metal_hatchet'],
   },
 
+  // === LV 22 ===
+  {
+    id: 'bear_trap',
+    name: 'Bẫy Gấu',
+    description:
+      'Bẫy hàm răng cưa thép (Lv 22). Đặt xuống đất để kéo Wyvern Bão Táp bay sà thấp (<= 6.5m) xuống đất và làm tê liệt hoàn toàn 20 giây (10 giây với quái trên cạn)!',
+    requiredLevel: 22,
+    cost: 2,
+    category: 'building_traps',
+    iconItemId: 'bear_trap',
+    unlocksRecipes: ['recipe_bear_trap'],
+  },
+
   // === LV 23 ===
   {
     id: 'metal_sickle',
@@ -811,6 +824,19 @@ export const ENGRAMS: EngramDefinition[] = [
     category: 'saddles',
     iconItemId: 'titanosaur_saddle',
     unlocksRecipes: ['recipe_titanosaur_saddle'],
+  },
+
+  // === LV 55 ===
+  {
+    id: 'wyvern_saddle',
+    name: 'Yên Wyvern Bão Táp',
+    description:
+      'Yên bay cấp cao (+45 Giáp) rèn tại Bàn Rèn cho Wyvern Bão Táp (30.000 HP) và các loài Wyvern.',
+    requiredLevel: 55,
+    cost: 5,
+    category: 'saddles',
+    iconItemId: 'wyvern_saddle',
+    unlocksRecipes: ['recipe_wyvern_saddle'],
   },
 
   // === LV 60 ===
@@ -1422,6 +1448,21 @@ export const RECIPES: RecipeDefinition[] = [
     ],
   },
 
+  // === LV 22 ===
+  {
+    id: 'recipe_bear_trap',
+    engramId: 'bear_trap',
+    outputItemId: 'bear_trap',
+    outputQuantity: 1,
+    xpReward: 48,
+    craftTimeMs: 700,
+    ingredients: [
+      { itemId: 'metal', amount: 12 },
+      { itemId: 'wood', amount: 8 },
+      { itemId: 'fiber', amount: 10 },
+    ],
+  },
+
   // === LV 24 ===
   {
     id: 'recipe_pike',
@@ -1940,6 +1981,22 @@ export const RECIPES: RecipeDefinition[] = [
       { itemId: 'metal', amount: 120 },
       { itemId: 'hide', amount: 100 },
       { itemId: 'fiber', amount: 80 },
+    ],
+  },
+
+  // === LV 55 ===
+  {
+    id: 'recipe_wyvern_saddle',
+    engramId: 'wyvern_saddle',
+    outputItemId: 'wyvern_saddle',
+    outputQuantity: 1,
+    xpReward: 185,
+    craftTimeMs: 1200,
+    craftedAt: 'smithy',
+    ingredients: [
+      { itemId: 'hide', amount: 45 },
+      { itemId: 'metal', amount: 30 },
+      { itemId: 'fiber', amount: 25 },
     ],
   },
 

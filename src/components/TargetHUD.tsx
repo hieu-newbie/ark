@@ -450,9 +450,8 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
                 </span>
               )}
               {targetDino.bearTrapRemaining > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/25 border border-rose-400/70 px-2 py-0.5 text-[10px] font-extrabold text-rose-200">
-                  <Lock className="w-3 h-3" />
-                  Kẹt bẫy gấu: {targetDino.bearTrapRemaining}s
+                <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-orange-600/45 to-rose-600/45 border border-orange-300/90 px-2 py-0.5 text-[10px] font-black text-orange-100 shadow-[0_0_10px_rgba(249,115,22,0.55)] animate-pulse tabular-nums">
+                  🪤 BỊ BẪY GẤU KHỐNG CHẾ: {targetDino.bearTrapRemaining}s
                 </span>
               )}
               {targetDino.isCurled && (

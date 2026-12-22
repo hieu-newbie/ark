@@ -1597,6 +1597,36 @@ class SoundManager {
     );
   }
 
+  /** Tiếng hàm răng cưa thép Bẫy Gấu bật khép đanh gọn (giảm âm 3D, không cấp phát AudioContext mới) */
+  public playBearTrapSnap(sourcePos?: SoundPosition): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('bear-trap-snap', 160)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 65);
+    if (distGain <= 0.02) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.28)) return;
+
+    const t = ctx.currentTime;
+    const jitter = 0.94 + Math.random() * 0.12;
+    this.spawnTone(ctx, t, 0.14, 'triangle', 1280 * jitter, 410, 0.32 * distGain, 0.002);
+    this.spawnTone(ctx, t, 0.22, 'sawtooth', 330 * jitter, 64, 0.28 * distGain, 0.003, 980);
+    this.spawnNoise(ctx, 'white', t, 0.09, 'highpass', 1900, 900, 0.26 * distGain, 1.1, 0.002);
+    this.spawnTone(ctx, t + 0.03, 0.24, 'sine', 1620 * jitter, 1520, 0.14 * distGain, 0.004);
+  }
+
+  /** Tiếng Đập Cánh Lốc Gió uy lực của Wyvern Bão Táp [F] */
+  public playWingGust(sourcePos?: SoundPosition): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('wing-gust', 260)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 75);
+    if (distGain <= 0.02) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.52)) return;
+
+    const t = ctx.currentTime;
+    this.spawnNoise(ctx, 'pink', t, 0.48, 'bandpass', 720, 220, 0.34 * distGain, 0.85, 0.03);
+    this.spawnNoise(ctx, 'white', t + 0.04, 0.36, 'bandpass', 1650, 540, 0.18 * distGain, 1.2, 0.02);
+    this.spawnTone(ctx, t, 0.32, 'sine', 140, 42, 0.3 * distGain, 0.02);
+  }
+
   /** Bước chân siêu trầm riêng cho Giganotosaurus (tầm 45m) và Titanosaur (tầm 65m): 65Hz -> 28Hz */
   public playColossusFootstep(sourcePos: SoundPosition, isTitanosaur: boolean): void {
     const ctx = this.getReadyCtx();

@@ -57,6 +57,9 @@ export interface CreatureInput {
   stamina?: number;
   damage: number;
   speed: number;
+  flySpeed?: number;
+  sprintFlySpeed?: number;
+  flyStaminaDrainMult?: number;
   weight: number;
   saddleItemId?: SaddleItemKey;
   harvestKinds?: ResourceNodeKind[];
@@ -350,7 +353,14 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
     walkSpeed,
     runSpeed,
     swimSpeed: isSwim ? Math.max(10.5, Number((c.speed * 1.1).toFixed(1))) : undefined,
-    flySpeed: isFlyer ? Math.max(14.5, Number((c.speed * 1.28).toFixed(1))) : undefined,
+    flySpeed: isFlyer
+      ? c.flySpeed ?? Math.max(14.5, Number((c.speed * 1.28).toFixed(1)))
+      : undefined,
+    sprintFlySpeed: isFlyer
+      ? c.sprintFlySpeed ??
+        Math.round((c.flySpeed ?? Math.max(14.5, c.speed * 1.28)) * 1.45)
+      : undefined,
+    flyStaminaDrainMult: c.flyStaminaDrainMult ?? 1.0,
     wildDamage:
       c.behavior === 'passive'
         ? 0

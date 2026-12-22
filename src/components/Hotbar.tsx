@@ -241,8 +241,9 @@ export const Hotbar: React.FC<HotbarProps> = ({
                   : (() => {
                       const cfg = DINO_SPECIES[riddenDino.species];
                       if (riddenDino.canFly) {
+                        const descendHint = riddenDino.canCarry ? 'Ctrl' : 'C/Ctrl';
                         return riddenDino.isFlying
-                          ? 'Đang bay • Space: Lên • Ctrl: Hạ • Chọn Cung/Súng [1–6] để bắn'
+                          ? `Đang bay • Space: Lên • ${descendHint}: Hạ cánh • Shift: Tăng tốc • [1–6] bắn`
                           : 'Đang đậu • Space: Bay lên • Chọn Cung/Súng [1–6] để bắn';
                       }
                       if (riddenDino.habitat === 'aquatic') {

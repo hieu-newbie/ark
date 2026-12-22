@@ -115,6 +115,12 @@ export interface DinoEntity {
   bolaTimer: number;
   bolaImmuneTimer: number;
   bearTrapTimer: number;
+  isTrapped: boolean;
+  trapParalyzeTimer: number;
+  trapImmuneTimer: number;
+  trapLockX: number;
+  trapLockY: number;
+  trapLockZ: number;
   lastTorporHitTimer: number;
   waterBuffTimer: number;
   rallyBuffTimer: number;
@@ -274,6 +280,14 @@ export class DinoManager {
   private poops: PoopEntity[] = [];
   public onClientDinoHit?: (hit: NetDinoHitPayload) => void;
   public onClientBolaHit?: (dinoId: string) => void;
+  public onDinoBearTrapped?: (
+    dinoId: string,
+    trapId: string,
+    duration: number,
+    x: number,
+    y: number,
+    z: number
+  ) => void;
   public onDinoBalmApplied?: (dinoId: string, multiplier: number) => void;
   public onDinoTameProgress?: (
     dinoId: string,
@@ -710,6 +724,32 @@ export class DinoManager {
       }
     }
 
+    // Cơ hội hiếm (~2%) sinh Wyvern Bão Táp (30.000 HP) trên quần đảo Núi lửa / Tuyết / Rừng sâu ngoài xa > 450m!
+    if (distOrigin > 450 && Math.random() < 0.02) {
+      const stormCount = this.dinos.filter(
+        (d) => d.species === 'storm_wyvern' && !d.tamed && d.aiState !== 'dead'
+      ).length;
+      if (stormCount < 2) {
+        for (let t = 0; t < 8; t++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dSpawn = 70 + Math.random() * 65;
+          const sx = playerPos.x + Math.cos(ang) * dSpawn;
+          const sz = playerPos.z + Math.sin(ang) * dSpawn;
+          if (Math.hypot(sx, sz) <= 450) continue;
+          const sBiome = getBiomeAt(sx, sz);
+          if (sBiome !== 'desert' && sBiome !== 'snow' && sBiome !== 'jungle') continue;
+          const sy = this.world.getTerrainHeight(sx, sz);
+          if (sy < 1.2) continue;
+          const flyAlt = sy + 12 + Math.random() * 16;
+          const lv = Math.max(25, Math.min(100, 35 + Math.floor(Math.random() * 66)));
+          const wyv = this.spawnDinoAt('storm_wyvern', sx, flyAlt, sz, lv, 'normal');
+          wyv.isFlying = true;
+          wyv.targetAltitude = flyAlt;
+          return true;
+        }
+      }
+    }
+
     // Giới hạn nghiêm ngặt tối đa 12 lần thử/khung hình để không bao giờ treo CPU giữa đại dương
     const MAX_ATTEMPTS = 12;
 
@@ -815,6 +855,7 @@ export class DinoManager {
         d.aiState === 'shoulder' ||
         d.aiState === 'carried' ||
         d.isBolaTrapped ||
+        d.isTrapped ||
         d.tamingProgress > 0 ||
         d.tamingMultiplier > 1
       ) {
@@ -1343,6 +1384,12 @@ export class DinoManager {
       bolaTimer: 0,
       bolaImmuneTimer: 0,
       bearTrapTimer: 0,
+      isTrapped: false,
+      trapParalyzeTimer: 0,
+      trapImmuneTimer: 0,
+      trapLockX: x,
+      trapLockY: y,
+      trapLockZ: z,
       lastTorporHitTimer: 10,
       waterBuffTimer: 0,
       rallyBuffTimer: 0,
@@ -4529,6 +4576,27 @@ export class DinoManager {
   /**
    * Kỹ năng đặc biệt [F] / nút Kỹ năng trên Mobile cho Rồng Dragontopia, Wyvern, Thú bay & Thú chiến đấu.
    */
+  /** Đồng bộ trạng thái thú bị Bẫy Gấu kéo xuống đất & tê liệt trong phòng Co-op */
+  public applyRemoteDinoBearTrapped(
+    dinoId: string,
+    duration: number,
+    x: number,
+    y: number,
+    z: number
+  ): void {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || dino.aiState === 'dead') return;
+    dino.isFlying = false;
+    dino.isTrapped = true;
+    dino.trapParalyzeTimer = duration;
+    dino.bearTrapTimer = duration;
+    dino.trapLockX = x;
+    dino.trapLockY = y;
+    dino.trapLockZ = z;
+    dino.position.set(x, y, z);
+    dino.group.position.copy(dino.position);
+  }
+
   public performMountSkill(
     dinoId: string,
     aimDir: THREE.Vector3,
@@ -4617,6 +4685,44 @@ export class DinoManager {
 
       this.spawnHitParticles(spawnOrigin, skill.colorHex);
       store.pushNotice(`${dino.displayName} thi triển ${skill.name}!`, 'levelup');
+      return true;
+    }
+
+    // 2b. Kỹ năng Đập Cánh Lốc Gió (Wyvern Bão Táp): gây sát thương diện rộng + đẩy lùi mạnh kẻ địch xung quanh!
+    if (skill.type === 'wing_gust') {
+      const gustRadius = 18;
+      soundManager.playWingGust(dino.position);
+      this.spawnHitParticles(dino.position, skill.colorHex);
+      this.spawnHitParticles(spawnOrigin, 0xe0f2fe);
+      let hitCount = 0;
+      for (const other of this.dinos) {
+        if (
+          other.id === dino.id ||
+          other.tamed ||
+          other.aiState === 'dead' ||
+          other.aiState === 'shoulder'
+        ) {
+          continue;
+        }
+        const dx = other.position.x - dino.position.x;
+        const dz = other.position.z - dino.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= gustRadius + other.colliderRadius) {
+          this.damageDino(other.id, skillDamage, 0, null, 1);
+          const nx = dist > 0.1 ? dx / dist : Math.sin(dino.yaw);
+          const nz = dist > 0.1 ? dz / dist : Math.cos(dino.yaw);
+          other.knockbackVelX = nx * 19;
+          other.knockbackVelZ = nz * 19;
+          hitCount += 1;
+        }
+      }
+      this.onMountCleaveAttack?.(dino.position, dino.yaw, gustRadius, skillDamage);
+      store.pushNotice(
+        hitCount > 0
+          ? `🌪️ ${dino.displayName} thi triển ${skill.name} thổi bay ${hitCount} mục tiêu!`
+          : `🌪️ ${dino.displayName} thi triển ${skill.name}!`,
+        'levelup'
+      );
       return true;
     }
 
@@ -5800,8 +5906,23 @@ export class DinoManager {
         }
       }
 
-      // Đếm ngược Bẫy gấu lớn (12s)
-      if (dino.bearTrapTimer > 0) {
+      // Đếm ngược Bẫy Gấu (tê liệt hoàn toàn 20s cho Wyvern / thú bay, 10s cho thú cạn) & miễn nhiễm 6s sau khi thoát
+      if (dino.trapImmuneTimer > 0) {
+        dino.trapImmuneTimer = Math.max(0, dino.trapImmuneTimer - dt);
+      }
+      if (dino.trapParalyzeTimer > 0) {
+        dino.trapParalyzeTimer = Math.max(0, dino.trapParalyzeTimer - dt);
+        dino.bearTrapTimer = dino.trapParalyzeTimer;
+        dino.isTrapped = dino.trapParalyzeTimer > 0;
+        if (dino.trapParalyzeTimer <= 0) {
+          dino.isTrapped = false;
+          dino.bearTrapTimer = 0;
+          dino.trapImmuneTimer = 6;
+          useGameStore
+            .getState()
+            .pushNotice(`${dino.displayName} đã thoát khỏi Bẫy Gấu (miễn nhiễm 6s)!`);
+        }
+      } else if (dino.bearTrapTimer > 0) {
         dino.bearTrapTimer = Math.max(0, dino.bearTrapTimer - dt);
       }
 
@@ -5833,6 +5954,8 @@ export class DinoManager {
           dino.isBolaTrapped = false;
           dino.bolaTimer = 0;
           dino.bearTrapTimer = 0;
+          dino.isTrapped = false;
+          dino.trapParalyzeTimer = 0;
           dino.poisonTimer = 0;
           dino.poisonTorporRemaining = 0;
           dino.bolaWrapMesh.visible = false;
@@ -5909,23 +6032,45 @@ export class DinoManager {
         }
       }
 
-      // Kiểm tra quái lớn giẫm phải Bẫy gấu lớn (giữ chân 12 giây)
+      // Kiểm tra sập Bẫy Gấu (`bear_trap` / `large_bear_trap`, bán kính 3.5m):
+      // Bắt được cả Wyvern Bão Táp / thú bay đang sà thấp (độ cao <= 6.5m) lẫn thú săn mồi vừa/lớn trên mặt đất!
       if (
         !dino.tamed &&
         dino.aiState !== 'dead' &&
         dino.aiState !== 'unconscious' &&
         dino.aiState !== 'carried' &&
-        !dino.isFlying &&
-        dino.bearTrapTimer <= 0
+        !dino.isTrapped &&
+        dino.trapParalyzeTimer <= 0 &&
+        dino.trapImmuneTimer <= 0
       ) {
-        const trapHold = traps.tryTriggerBearTrap(
+        const trapRes = traps.tryTriggerBearTrap(
           dino.id,
           dino.position,
           cfg.sizeClass,
+          Boolean(cfg.canFly),
+          dino.species === 'storm_wyvern',
           dino.displayName
         );
-        if (trapHold > 0) {
-          dino.bearTrapTimer = trapHold;
+        if (trapRes) {
+          dino.isFlying = false;
+          dino.isTrapped = true;
+          dino.trapParalyzeTimer = trapRes.duration;
+          dino.bearTrapTimer = trapRes.duration;
+          dino.trapLockX = trapRes.trapX;
+          dino.trapLockY = trapRes.trapY;
+          dino.trapLockZ = trapRes.trapZ;
+          dino.position.set(trapRes.trapX, trapRes.trapY, trapRes.trapZ);
+          dino.velocityY = 0;
+          dino.knockbackVelX = 0;
+          dino.knockbackVelZ = 0;
+          this.onDinoBearTrapped?.(
+            dino.id,
+            trapRes.trapId,
+            trapRes.duration,
+            trapRes.trapX,
+            trapRes.trapY,
+            trapRes.trapZ
+          );
         }
       }
 
@@ -6023,6 +6168,21 @@ export class DinoManager {
             .getState()
             .pushNotice(`${dino.displayName} (Cấp ${dino.level}) đã tỉnh dậy!`, 'warning');
         }
+        continue;
+      }
+
+      // === TÊ LIỆT HOÀN TOÀN KHI DÍNH BẪY GẤU (`isTrapped && trapParalyzeTimer > 0`) ===
+      // Khóa chặt tại tọa độ bẫy: KHÔNG thể cất cánh, KHÔNG thể di chuyển, KHÔNG thể xoay hướng hay tấn công!
+      if (dino.isTrapped && dino.trapParalyzeTimer > 0) {
+        dino.isFlying = false;
+        dino.position.set(dino.trapLockX, dino.trapLockY, dino.trapLockZ);
+        dino.velocityY = 0;
+        dino.knockbackVelX = 0;
+        dino.knockbackVelZ = 0;
+        dino.group.position.copy(dino.position);
+        dino.group.rotation.y = dino.yaw;
+        this.updateDinoCameraProximityFade(dino, cameraPos);
+        this.animateDinoPose(dino, dt, elapsed, 0);
         continue;
       }
 
@@ -7042,10 +7202,14 @@ export class DinoManager {
           const targetY = Math.min(this.world.waterLevel - 0.85, Math.max(groundY + 1.0, -2.2));
           dino.position.y += (targetY - dino.position.y) * Math.min(1, dt * 3);
         } else if (cfg.habitat === 'air' && dino.isFlying) {
+          // Wyvern Bão Táp hoang dã bay tuần tra cao 12–28m và chủ động sà xuống tấn công mục tiêu mặt đất (<= 6.5m dễ dụ sập Bẫy Gấu!)
+          const patrolMin = dino.species === 'storm_wyvern' ? groundY + 12 : groundY + 5.5;
           const desiredY =
             dino.aiState === 'chase' || dino.aiState === 'attack'
-              ? Math.max(groundY + 1.6, playerPos.y + 1.2)
-              : Math.max(groundY + 5.5, dino.targetAltitude);
+              ? dino.species === 'storm_wyvern'
+                ? Math.max(groundY + 2.2, playerPos.y + 1.4)
+                : Math.max(groundY + 1.6, playerPos.y + 1.2)
+              : Math.max(patrolMin, dino.targetAltitude);
           dino.position.y += (desiredY - dino.position.y) * Math.min(1, dt * 2.4);
         } else if (cfg.habitat === 'semi_aquatic' || cfg.canSwim) {
           // Lưỡng cư đi sát đáy khi nước nông (<= maxSafeWadeDepth) và nổi bơi mượt ở mực SEA_LEVEL - dinoHeight * 0.35 khi ra sâu
@@ -7509,10 +7673,21 @@ export class DinoManager {
       return;
     }
 
-    // Hoạt ảnh cánh linh hoạt (xếp gọn dọc thân khi đậu mặt đất, sải rộng đập nhịp nhàng khi bay)
+    // Hoạt ảnh cánh linh hoạt (xếp rũ khi dính Bẫy Gấu, xếp gọn dọc thân khi đậu mặt đất, sải rộng đập nhịp nhàng khi bay)
     if (dino.wings) {
       const [wingL, wingR] = dino.wings;
-      if (dino.isFlying) {
+      if (dino.isTrapped && dino.trapParalyzeTimer > 0) {
+        // Cánh rũ xuống sát đất & vùng vẫy nhẹ tại chỗ khi bị Bẫy Gấu khống chế!
+        const struggle = Math.sin(elapsed * 12 + dino.animSeed) * 0.08;
+        wingL.rotation.z += (-0.82 + struggle - wingL.rotation.z) * Math.min(1, dt * 8);
+        wingR.rotation.z += (0.82 - struggle - wingR.rotation.z) * Math.min(1, dt * 8);
+        wingL.rotation.y += (-0.28 - wingL.rotation.y) * Math.min(1, dt * 7);
+        wingR.rotation.y += (0.28 - wingR.rotation.y) * Math.min(1, dt * 7);
+        if (dino.outerWings) {
+          dino.outerWings[0].rotation.z += (1.05 - dino.outerWings[0].rotation.z) * Math.min(1, dt * 8);
+          dino.outerWings[1].rotation.z += (-1.05 - dino.outerWings[1].rotation.z) * Math.min(1, dt * 8);
+        }
+      } else if (dino.isFlying) {
         dino.wingPhase += dt * (moveSpeed > 10 ? 9.5 : 6.2);
         const flap = Math.sin(dino.wingPhase) * 0.54;
         wingL.rotation.z = flap;
@@ -7537,12 +7712,12 @@ export class DinoManager {
       }
     }
 
-    // Hoạt ảnh bước đi của chân (hoặc giãy giụa mạnh khi bị trói dây Bola!)
-    if (dino.isBolaTrapped) {
-      dino.bodyPivot.rotation.z += Math.sin(elapsed * 14 + dino.animSeed) * 0.065;
+    // Hoạt ảnh bước đi của chân (hoặc giãy giụa tại chỗ khi bị trói dây Bola / dính Bẫy Gấu!)
+    if (dino.isBolaTrapped || (dino.isTrapped && dino.trapParalyzeTimer > 0)) {
+      dino.bodyPivot.rotation.z += Math.sin(elapsed * 13 + dino.animSeed) * 0.055;
       dino.legs.forEach((leg, idx) => {
         const sign = idx % 2 === 0 ? 1 : -1;
-        leg.rotation.x = Math.sin(elapsed * 16 + dino.animSeed + idx * 1.1) * 0.24 * sign;
+        leg.rotation.x = Math.sin(elapsed * 14 + dino.animSeed + idx * 1.1) * 0.2 * sign;
       });
     } else if (moveSpeed > 0.2 && !dino.isFlying) {
       dino.walkPhase += dt * (4.5 + moveSpeed * 0.85);

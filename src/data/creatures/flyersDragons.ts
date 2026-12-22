@@ -5,7 +5,57 @@ import { defineCreature } from './helpers';
  * Nhóm 4: Thú bay (12 loài) & 12 Rồng Dragontopia (24 loài)
  */
 export const FLYERS_DRAGONS_CREATURES: CreatureConfig[] = [
-  // === 12 THÚ BAY ===
+  // === 13 THÚ BAY (BAO GỒM WYVERN BÃO TÁP BẬC CAO 30.000 HP) ===
+  defineCreature({
+    id: 'storm_wyvern',
+    name: 'Wyvern Bão Táp',
+    category: 'flyer',
+    rarity: 'mythic',
+    habitat: 'air',
+    biomes: ['desert', 'snow', 'jungle'],
+    sizeClass: 'large',
+    archetype: 'dragon',
+    role: 'Thú Bay Bậc Cao (30.000 HP • Siêu Thể Lực)',
+    behavior: 'aggressive',
+    diet: 'carnivore',
+    canMount: true,
+    canFly: true,
+    canBeAlpha: false,
+    supportsAlpha: false,
+    saddleItemId: 'wyvern_saddle',
+    hp: 30000,
+    torpor: 2400,
+    stamina: 3500,
+    damage: 240,
+    speed: 22,
+    flySpeed: 26,
+    sprintFlySpeed: 40,
+    flyStaminaDrainMult: 0.4,
+    weight: 1650,
+    specialAbility:
+      '30.000 HP • 3.500 Thể lực (-60% hao Stamina bay) • Tốc bay 26/40 • [F] Đập Cánh Lốc Gió • Dùng Bẫy Gấu kéo xuống đất & tê liệt 20s!',
+    description:
+      'Chúa tể bầu trời bậc cao chỉ xuất hiện hiếm (~2%) ở các quần đảo Núi lửa, Tuyết và Rừng rậm sâu (xa > 450m). Sở hữu sải cánh bão tố khổng lồ, thể lực bền bỉ bay xuyên nhiều quần đảo — hãy dụ nó sà thấp vào Bẫy Gấu để khống chế tê liệt 20 giây và bắn gây mê!',
+    skill: {
+      type: 'wing_gust',
+      name: 'Đập Cánh Lốc Gió',
+      description:
+        'Đập mạnh đôi cánh bão tố tạo lốc xoáy gây sát thương diện rộng và đẩy lùi kẻ địch xung quanh!',
+      cooldown: 6,
+      staminaCost: 28,
+      colorHex: 0x38bdf8,
+      damageMultiplier: 1.5,
+    },
+    scaleAxis: 'wingspan',
+    targetSize: 13.5,
+    primaryColor: 0x1e3a5f,
+    secondaryColor: 0x93c5fd,
+    accentColor: 0x38bdf8,
+    emissiveColor: 0x0ea5e9,
+    skinPattern: 'scales',
+    accessories: { wings: true, horns: true, crest: true, spikes: true, tailSpikes: true },
+  }),
+
   defineCreature({
     id: 'argentavis',
     name: 'Argentavis',

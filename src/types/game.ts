@@ -84,7 +84,7 @@ export type BuildingItemKey =
   | 'dragon_trophy'
   | 'sovereign_trophy';
 
-export type TrapItemKey = 'stone_pillar' | 'large_bear_trap' | BuildingItemKey;
+export type TrapItemKey = 'stone_pillar' | 'bear_trap' | 'large_bear_trap' | BuildingItemKey;
 
 export type BoatItemKey = 'wooden_raft' | 'motorboat';
 
@@ -112,6 +112,7 @@ export type SaddleItemKey =
   | 'saddle_tier2'
   | 'saddle_apex'
   | 'saddle_dragon'
+  | 'wyvern_saddle'
   | 'rex_saddle'
   | 'spino_saddle'
   | 'giga_saddle'
@@ -208,7 +209,8 @@ export type CreatureSkillType =
   | 'radar_pulse'
   | 'shell_fortress'
   | 'water_surge'
-  | 'seismic_roar';
+  | 'seismic_roar'
+  | 'wing_gust';
 
 export type CreatureScaleAxis = 'height' | 'length' | 'wingspan';
 
@@ -335,6 +337,7 @@ export type DinoSpecies =
   | 'fire_wyvern'
   | 'lightning_wyvern'
   | 'ice_wyvern'
+  | 'storm_wyvern'
   | 'snow_owl'
   | 'rock_drake'
   | 'griffin'
@@ -738,6 +741,8 @@ export interface CreatureConfig {
   runSpeed: number;
   swimSpeed?: number;
   flySpeed?: number;
+  sprintFlySpeed?: number;
+  flyStaminaDrainMult?: number;
   wildDamage: number;
   riddenDamage: number;
   attackRange: number;

@@ -1579,8 +1579,9 @@ export class PlayerController {
 
       if (mount.isFlying) {
         const flyBase = cfg.flySpeed ?? 16;
+        const flySprint = cfg.sprintFlySpeed ?? flyBase * 1.45;
         let speed =
-          (wantsSprint ? flyBase * 1.45 : flyBase) *
+          (wantsSprint ? flySprint : flyBase) *
           rallySpeedMult *
           (mountEncumbered ? 0.35 : 1);
 
@@ -1595,9 +1596,10 @@ export class PlayerController {
           mount.yaw += diff * Math.min(1, dt * 7.5);
         }
 
-        const vertSpeed = 12.5;
+        const vertSpeed = mount.species === 'storm_wyvern' ? 15.5 : 12.5;
+        const maxFlightY = mount.species === 'storm_wyvern' ? 110 : 82;
         if (ascending && mount.stamina > 2 && !mountEncumbered) {
-          mount.position.y = Math.min(82, mount.position.y + vertSpeed * dt);
+          mount.position.y = Math.min(maxFlightY, mount.position.y + vertSpeed * dt);
         } else if (descending) {
           mount.position.y -= vertSpeed * 1.15 * dt;
         } else if (mount.stamina <= 1) {
@@ -1614,8 +1616,9 @@ export class PlayerController {
           mount.isGrounded = false;
         }
 
-        // Tiêu hao Stamina nhẹ khi bay, nhiều hơn khi tăng tốc
-        const drain = wantsSprint ? 15 : ascending ? 9 : 4.2;
+        // Tiêu hao Stamina khi bay (Wyvern Bão Táp giảm 60% hao Stamina `flyStaminaDrainMult = 0.4` để bay xuyên nhiều quần đảo!)
+        const baseDrain = wantsSprint ? 15 : ascending ? 9 : 4.2;
+        const drain = baseDrain * (cfg.flyStaminaDrainMult ?? 1.0);
         mount.stamina = Math.max(0, mount.stamina - drain * dt);
       } else {
         // Đi bộ trên mặt đất khi đã hạ cánh (lội sông nông theo chiều cao thực tế `maxSafeWadeDepth` & trượt quanh vật cản)

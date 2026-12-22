@@ -180,6 +180,15 @@ type NetPacket =
   | { type: 'resources_trampled'; resourceIds: string[] }
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
   | { type: 'dino_bola'; dinoId: string }
+  | {
+      type: 'dino_bear_trap';
+      dinoId: string;
+      trapId: string;
+      duration: number;
+      x: number;
+      y: number;
+      z: number;
+    }
   | { type: 'dino_balm'; dinoId: string; multiplier: number }
   | {
       type: 'dino_tame_progress';
@@ -264,6 +273,14 @@ export interface MultiplayerHandlers {
     dinos: SerializedTamedDino[]
   ) => void;
   applyRemotePlayerShot?: (shot: NetPlayerShotPayload) => void;
+  applyRemoteDinoBearTrapped?: (
+    dinoId: string,
+    trapId: string,
+    duration: number,
+    x: number,
+    y: number,
+    z: number
+  ) => void;
   onNetworkRoleChanged: (role: MultiplayerRole) => void;
 }
 
@@ -1006,6 +1023,19 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'dino_bear_trap') {
+      this.handlers.applyRemoteDinoBearTrapped?.(
+        packet.dinoId,
+        packet.trapId,
+        packet.duration,
+        packet.x,
+        packet.y,
+        packet.z
+      );
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
     if (packet.type === 'chat') {
       const sender = this.members.find((m) => m.peerId === conn.peer);
       const cleanMsg: ChatMessage = {
@@ -1112,6 +1142,18 @@ export class MultiplayerManager {
       if (packet.peerId !== this.selfPeerId) {
         this.handlers.applyRemotePlayerShot?.(packet.shot);
       }
+      return;
+    }
+
+    if (packet.type === 'dino_bear_trap') {
+      this.handlers.applyRemoteDinoBearTrapped?.(
+        packet.dinoId,
+        packet.trapId,
+        packet.duration,
+        packet.x,
+        packet.y,
+        packet.z
+      );
       return;
     }
 
@@ -1382,6 +1424,18 @@ export class MultiplayerManager {
   public emitPlayerShot(shot: NetPlayerShotPayload): void {
     if (this.role === 'solo' || !this.selfPeerId) return;
     this.sendEvent({ type: 'player_shot', peerId: this.selfPeerId, shot });
+  }
+
+  public emitDinoBearTrapped(
+    dinoId: string,
+    trapId: string,
+    duration: number,
+    x: number,
+    y: number,
+    z: number
+  ): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({ type: 'dino_bear_trap', dinoId, trapId, duration, x, y, z });
   }
 
   public emitPlayerRosterTransfer(

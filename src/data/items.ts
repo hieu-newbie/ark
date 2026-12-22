@@ -921,6 +921,17 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     weight: 3.0,
     accentColor: 'text-slate-300',
   },
+  bear_trap: {
+    id: 'bear_trap',
+    name: 'Bẫy Gấu',
+    shortName: 'Bẫy Gấu',
+    description:
+      'Bẫy hàm răng cưa thép (Lv 22). Đặt xuống đất: khi Wyvern Bão Táp / thú bay sà thấp (<= 6.5m) hoặc quái vừa/lớn đi qua bán kính 3.5m sẽ bật khép, kéo xuống đất và làm tê liệt hoàn toàn (20s cho Wyvern / 10s cho thú cạn)!',
+    category: 'trap',
+    stackable: true,
+    weight: 4.5,
+    accentColor: 'text-orange-300',
+  },
   large_bear_trap: {
     id: 'large_bear_trap',
     name: 'Bẫy gấu lớn',
@@ -1211,6 +1222,19 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     saddleTier: 'saddle_dragon',
     accentColor: 'text-fuchsia-300',
   },
+  wyvern_saddle: {
+    id: 'wyvern_saddle',
+    name: 'Yên Wyvern Bão Táp',
+    shortName: 'Yên Wyvern',
+    description:
+      'Yên bay khí động học gia cường kim loại (+45 Giáp, Lv 55) rèn tại Bàn Rèn dành cho Wyvern Bão Táp và các loài Wyvern.',
+    category: 'saddle',
+    stackable: false,
+    weight: 6.0,
+    armor: 45,
+    saddleTier: 'wyvern_saddle',
+    accentColor: 'text-sky-300',
+  },
   rex_saddle: {
     id: 'rex_saddle',
     name: 'Yên T-Rex',
@@ -1334,7 +1358,7 @@ export function isPlaceableTrap(itemId: ItemId): boolean {
   return ITEMS[itemId].category === 'trap';
 }
 
-const PURE_TRAP_IDS: ReadonlySet<ItemId> = new Set(['stone_pillar', 'large_bear_trap']);
+const PURE_TRAP_IDS: ReadonlySet<ItemId> = new Set(['stone_pillar', 'bear_trap', 'large_bear_trap']);
 
 export function isPureTrapItem(itemId: ItemId): boolean {
   return PURE_TRAP_IDS.has(itemId);
@@ -1381,11 +1405,23 @@ export function getAcceptedSaddleIds(
     species === 'spinosaurus' ||
     species === 'giganotosaurus' ||
     species === 'titanosaur' ||
-    primarySaddle === 'saddle_dragon';
+    species === 'storm_wyvern' ||
+    primarySaddle === 'saddle_dragon' ||
+    primarySaddle === 'wyvern_saddle';
   if (supportsMythicSaddle) {
     list.push('mythic_apex_saddle');
   }
   if (primarySaddle && !list.includes(primarySaddle)) list.push(primarySaddle);
+  if (species === 'storm_wyvern') {
+    if (!list.includes('wyvern_saddle')) list.push('wyvern_saddle');
+    if (!list.includes('saddle_dragon')) list.push('saddle_dragon');
+  } else if (
+    species === 'fire_wyvern' ||
+    species === 'lightning_wyvern' ||
+    species === 'ice_wyvern'
+  ) {
+    if (!list.includes('wyvern_saddle')) list.push('wyvern_saddle');
+  }
   if (species === 'rex' || species === 'spinosaurus') {
     if (!list.includes('saddle_tier2')) list.push('saddle_tier2');
   } else if (species === 'giganotosaurus' || species === 'titanosaur') {

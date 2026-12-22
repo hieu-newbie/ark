@@ -126,6 +126,7 @@ export const GLB_OVERRIDES: Partial<
   fire_wyvern: { targetSize: 10.0, scaleAxis: 'wingspan', rotationY: 0 },
   lightning_wyvern: { targetSize: 10.0, scaleAxis: 'wingspan', rotationY: 0 },
   ice_wyvern: { targetSize: 10.0, scaleAxis: 'wingspan', rotationY: 0 },
+  storm_wyvern: { targetSize: 13.5, scaleAxis: 'wingspan', rotationY: 0 },
   drathorak: { targetSize: 12.0, scaleAxis: 'wingspan', rotationY: 0 },
 };
 
@@ -3372,13 +3373,14 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
       bodyPivot.add(spine);
     }
 
-    // Chóp đuôi rồng hình mũi giáo hoặc chùy nguyên tố
-    const tailTip = acc.tailClub
+    // Chóp đuôi rồng hình mũi giáo hoặc chùy nguyên tố (Wyvern Bão Táp có bộ 3 gai bão tố sắc bén ở chóp đuôi!)
+    const tailTip: THREE.Object3D = acc.tailClub
       ? new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), glowMat)
       : (() => {
+          const tipGroup = new THREE.Group();
           const spShape = new THREE.Shape();
           spShape.moveTo(0, 0.12);
-          spShape.bezierCurveTo(0.42, -0.18, 0.34, -0.56, 0, -0.82);
+          spShape.bezierCurveTo(0.42, -0.18, 0.34, -0.56, 0, -0.88);
           spShape.bezierCurveTo(-0.34, -0.56, -0.42, -0.18, 0, 0.12);
           const g = new THREE.ExtrudeGeometry(spShape, {
             depth: 0.06,
@@ -3389,7 +3391,27 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
           });
           g.rotateX(Math.PI / 2);
           g.computeVertexNormals();
-          return new THREE.Mesh(g, glowMat);
+          const spear = new THREE.Mesh(g, glowMat);
+          markNoCastShadow(spear);
+          tipGroup.add(spear);
+          if (config.id === 'storm_wyvern') {
+            for (const side of [-1, 1]) {
+              const barb = createCurvedHornMesh(
+                [
+                  new THREE.Vector3(side * 0.12, 0.05, -0.14),
+                  new THREE.Vector3(side * 0.44, 0.14, -0.48),
+                ],
+                0.065,
+                0.012,
+                fangMat,
+                5,
+                6
+              );
+              markNoCastShadow(barb);
+              tipGroup.add(barb);
+            }
+          }
+          return tipGroup;
         })();
 
     const tailRes = buildOrganicTail(0.44, 3.25, dorsalHex, ventralHex, counterShadedMat, tailTip);

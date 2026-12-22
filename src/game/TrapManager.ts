@@ -10,6 +10,7 @@ import {
   TrapItemKey,
 } from '../types/game';
 import { disposeObjectGroup } from './ToolMeshFactory';
+import { soundManager } from './SoundManager';
 import { World } from './World';
 
 export interface PlacedTrap {
@@ -38,8 +39,18 @@ interface TrapParticle {
 }
 
 const PILLAR_COLLIDER_RADIUS = 0.62;
-const BEAR_TRAP_TRIGGER_RADIUS = 2.0;
-const BEAR_TRAP_HOLD_SECONDS = 12;
+const BEAR_TRAP_TRIGGER_RADIUS = 3.5;
+const BEAR_TRAP_AERIAL_MAX_HEIGHT = 6.5;
+const BEAR_TRAP_FLYER_HOLD_SECONDS = 20;
+const BEAR_TRAP_GROUND_HOLD_SECONDS = 10;
+
+export interface BearTrapTriggerResult {
+  trapId: string;
+  duration: number;
+  trapX: number;
+  trapY: number;
+  trapZ: number;
+}
 
 function getStructureSpecs(kind: TrapItemKey): {
   placeDist: number;
@@ -50,6 +61,7 @@ function getStructureSpecs(kind: TrapItemKey): {
   switch (kind) {
     case 'stone_pillar':
       return { placeDist: 3.8, radius: PILLAR_COLLIDER_RADIUS, blocksMovement: true, isHeatSource: false };
+    case 'bear_trap':
     case 'large_bear_trap':
       return { placeDist: 3.4, radius: 0.9, blocksMovement: false, isHeatSource: false };
     case 'campfire':
@@ -116,44 +128,8 @@ export class TrapManager {
     this.quality = quality;
   }
 
-  private playBearTrapSnapSound(): void {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(340, now);
-      osc.frequency.exponentialRampToValueAtTime(65, now + 0.14);
-      gain.gain.setValueAtTime(0.24, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.19);
-
-      const clank = ctx.createOscillator();
-      const clankGain = ctx.createGain();
-      clank.type = 'triangle';
-      clank.frequency.setValueAtTime(1180, now);
-      clank.frequency.exponentialRampToValueAtTime(420, now + 0.09);
-      clankGain.gain.setValueAtTime(0.18, now);
-      clankGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-      clank.connect(clankGain).connect(ctx.destination);
-      clank.start(now);
-      clank.stop(now + 0.12);
-
-      window.setTimeout(() => {
-        ctx.close().catch(() => undefined);
-      }, 300);
-    } catch {
-      // Trình duyệt chưa cho phép phát âm thanh tự động
-    }
+  private playBearTrapSnapSound(pos?: THREE.Vector3): void {
+    soundManager.playBearTrapSnap(pos);
   }
 
   private createTrapMesh(
@@ -205,7 +181,7 @@ export class TrapManager {
       return { group };
     }
 
-    if (kind === 'large_bear_trap') {
+    if (kind === 'bear_trap' || kind === 'large_bear_trap') {
       const toothMat = makeMat(0xe2e8f0, 0.75, 0.3);
       const plateMat = makeMat(0x991b1b, 0.35, 0.6);
 
@@ -708,34 +684,76 @@ export class TrapManager {
     }
   }
 
+  /**
+   * Kiểm tra kích hoạt Bẫy Gấu (`bear_trap` / `large_bear_trap`, bán kính 3.5m):
+   * - Kéo Wyvern Bão Táp / thú bay sà thấp (độ cao cách mặt đất <= 6.5m) xuống đất & làm tê liệt hoàn toàn 20 giây!
+   * - Giữ chân thú săn mồi / quái vừa & lớn trên mặt đất trong 10 giây (12 giây với Bẫy gấu lớn).
+   */
   public tryTriggerBearTrap(
     dinoId: string,
     dinoPos: THREE.Vector3,
     sizeClass: DinoSizeClass,
+    isFlyer: boolean,
+    isStormWyvern: boolean,
     dinoDisplayName: string
-  ): number {
-    if (sizeClass !== 'large') return 0;
+  ): BearTrapTriggerResult | null {
+    if (!isStormWyvern && !isFlyer && sizeClass !== 'medium' && sizeClass !== 'large') {
+      return null;
+    }
 
     for (const trap of this.traps) {
-      if (trap.kind !== 'large_bear_trap' || trap.triggered) continue;
+      if ((trap.kind !== 'bear_trap' && trap.kind !== 'large_bear_trap') || trap.triggered) {
+        continue;
+      }
       const dx = dinoPos.x - trap.position.x;
       const dz = dinoPos.z - trap.position.z;
-      if (dx * dx + dz * dz <= BEAR_TRAP_TRIGGER_RADIUS * BEAR_TRAP_TRIGGER_RADIUS) {
-        trap.triggered = true;
-        trap.trappedDinoId = dinoId;
-        trap.expireTimer = BEAR_TRAP_HOLD_SECONDS;
-        this.playBearTrapSnapSound();
-        this.spawnParticles(trap.position, 0xf59e0b, 10);
-        useGameStore
-          .getState()
-          .pushNotice(
-            `Bẫy gấu lớn đã sập! Giữ chân ${dinoDisplayName} tại chỗ trong ${BEAR_TRAP_HOLD_SECONDS} giây!`,
-            'levelup'
-          );
-        return BEAR_TRAP_HOLD_SECONDS;
+      if (dx * dx + dz * dz > BEAR_TRAP_TRIGGER_RADIUS * BEAR_TRAP_TRIGGER_RADIUS) {
+        continue;
       }
+      const heightAboveTrap = dinoPos.y - trap.position.y;
+      if (heightAboveTrap > BEAR_TRAP_AERIAL_MAX_HEIGHT) {
+        continue;
+      }
+
+      const holdSeconds =
+        isStormWyvern || isFlyer
+          ? BEAR_TRAP_FLYER_HOLD_SECONDS
+          : trap.kind === 'large_bear_trap'
+          ? 12
+          : BEAR_TRAP_GROUND_HOLD_SECONDS;
+
+      trap.triggered = true;
+      trap.trappedDinoId = dinoId;
+      trap.expireTimer = holdSeconds;
+      this.playBearTrapSnapSound(trap.position);
+      this.spawnParticles(trap.position, 0xf59e0b, 12);
+      useGameStore
+        .getState()
+        .pushNotice(
+          isStormWyvern || isFlyer
+            ? `🪤 Bẫy Gấu đã kéo ${dinoDisplayName} xuống đất & làm tê liệt hoàn toàn ${holdSeconds} giây!`
+            : `🪤 Bẫy Gấu đã sập! Làm tê liệt ${dinoDisplayName} tại chỗ trong ${holdSeconds} giây!`,
+          'levelup'
+        );
+      return {
+        trapId: trap.id,
+        duration: holdSeconds,
+        trapX: trap.position.x,
+        trapY: trap.position.y,
+        trapZ: trap.position.z,
+      };
     }
-    return 0;
+    return null;
+  }
+
+  /** Đồng bộ trạng thái Bẫy Gấu vừa sập từ đồng đội trong phòng Co-op */
+  public applyRemoteBearTrapTriggered(trapId: string, duration: number): void {
+    const trap = this.traps.find((t) => t.id === trapId);
+    if (!trap || trap.triggered) return;
+    trap.triggered = true;
+    trap.expireTimer = Math.max(1, duration);
+    this.playBearTrapSnapSound(trap.position);
+    this.spawnParticles(trap.position, 0xf59e0b, 10);
   }
 
   public findNearestTrap(playerPos: THREE.Vector3, maxDist = 4.6): TrapHint | null {
@@ -828,7 +846,7 @@ export class TrapManager {
         trap.flameMesh.scale.set(flicker, 1 + Math.cos(this.elapsed * 21 + i) * 0.2, flicker);
       }
 
-      if (trap.kind === 'large_bear_trap' && trap.triggered) {
+      if ((trap.kind === 'bear_trap' || trap.kind === 'large_bear_trap') && trap.triggered) {
         if (trap.snapProgress < 1) {
           trap.snapProgress = Math.min(1, trap.snapProgress + dt * 10);
           const angle = trap.snapProgress * 0.92;

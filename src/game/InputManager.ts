@@ -578,10 +578,12 @@ export class InputManager {
 
   public isDescending(): boolean {
     if (!this.isActivelyPlaying()) return false;
+    const ridingCarryMount = Boolean(useGameStore.getState().riddenDino?.canCarry);
     return (
       this.keys.has('ControlLeft') ||
       this.keys.has('ControlRight') ||
       this.keys.has('KeyQ') ||
+      (!ridingCarryMount && this.keys.has('KeyC')) ||
       this.mobileDescendHeld
     );
   }

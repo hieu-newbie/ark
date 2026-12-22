@@ -555,6 +555,10 @@ export class Engine {
           soundManager.playGunShoot(shot.kind === 'plasma' ? 'tek' : 'rifle');
         }
       },
+      applyRemoteDinoBearTrapped: (dinoId, trapId, duration, x, y, z) => {
+        this.traps.applyRemoteBearTrapTriggered(trapId, duration);
+        this.dinos.applyRemoteDinoBearTrapped(dinoId, duration, x, y, z);
+      },
       onNetworkRoleChanged: (role) => {
         this.dinos.setNetworkClientMode(role === 'client');
         this.dinos.setLocalOwnerIdentity(
@@ -582,6 +586,8 @@ export class Engine {
       this.multiplayer.emitResourcesTrampled(resourceIds);
     this.dinos.onClientDinoHit = (hit) => this.multiplayer.emitDinoHit(hit);
     this.dinos.onClientBolaHit = (dinoId) => this.multiplayer.emitDinoBola(dinoId);
+    this.dinos.onDinoBearTrapped = (dinoId, trapId, duration, x, y, z) =>
+      this.multiplayer.emitDinoBearTrapped(dinoId, trapId, duration, x, y, z);
     this.dinos.onDinoBalmApplied = (dinoId, mult) => this.multiplayer.emitDinoBalm(dinoId, mult);
     this.dinos.onDinoTameProgress = (dinoId, prog, cd, mult) =>
       this.multiplayer.emitDinoTameProgress(dinoId, prog, cd, mult);
