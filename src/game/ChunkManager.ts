@@ -55,6 +55,9 @@ const STARTER_PLACEMENTS: Array<{ id: string; kind: ResourceNodeKind; x: number;
   { id: 'starter-3', kind: 'bush', x: -4.2, z: 244 },
   { id: 'starter-4', kind: 'bush', x: 2.5, z: 241 },
   { id: 'starter-5', kind: 'metal_rock', x: -13.5, z: 233 },
+  { id: 'starter-6', kind: 'bush', x: -9.5, z: 247 },
+  { id: 'starter-7', kind: 'bush', x: 9.8, z: 244 },
+  { id: 'starter-8', kind: 'bush', x: -1.2, z: 236 },
 ];
 
 export function chunkKey(cx: number, cz: number): string {
@@ -520,10 +523,12 @@ export class ChunkManager {
       { kind: 'tree', maxCount: 10, attempts: 24, minGap: 8.5 },
       { kind: 'rock', maxCount: 5, attempts: 14, minGap: 7.0 },
       { kind: 'metal_rock', maxCount: 4, attempts: 18, minGap: 8.8 },
-      { kind: 'bush', maxCount: 5, attempts: 16, minGap: 6.5 },
+      // Tăng gấp 3.5x mật độ bụi quả (18 bụi/chunk ở Bãi biển, Rừng rậm, Đầm lầy + rải thêm ở Sa mạc & Vùng Tuyết)
+      { kind: 'bush', maxCount: 18, attempts: 56, minGap: 4.5 },
       { kind: 'fish', maxCount: 2, attempts: 10, minGap: 18.0 },
     ];
 
+    let harshBiomeBushCount = 0;
     for (const spec of specs) {
       let placed = 0;
       for (let a = 0; a < spec.attempts && placed < spec.maxCount; a++) {
@@ -542,8 +547,11 @@ export class ChunkManager {
               (biome === 'snow' && y > 13.0) ||
               y > 14.2;
             if (!goodMetalSpot) continue;
-          } else if (spec.kind === 'bush' && biome === 'snow' && y > 18) {
-            continue;
+          } else if (spec.kind === 'bush') {
+            if (biome === 'desert' || biome === 'snow') {
+              // Rải thêm bụi quả chịu hạn ở Sa mạc & bụi quả dại ở Vùng Tuyết (tối đa 10 bụi/chunk, đến độ cao 28m)
+              if (y > 28 || harshBiomeBushCount >= 10) continue;
+            }
           }
         }
 
@@ -557,6 +565,9 @@ export class ChunkManager {
         chunkGroup.add(node.group);
         outResources.push(node);
         placed += 1;
+        if (spec.kind === 'bush' && (biome === 'desert' || biome === 'snow')) {
+          harshBiomeBushCount += 1;
+        }
       }
     }
   }

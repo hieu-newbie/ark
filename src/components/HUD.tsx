@@ -322,6 +322,10 @@ export const HUD: React.FC<HUDProps> = ({
   const ingotCount = countItemInList(items, 'metal_ingot');
   const charcoalCount = countItemInList(items, 'charcoal');
   const fishCount = countItemInList(items, 'raw_fish');
+  const berryCount = countItemInList(items, 'berry');
+  const stimberryCount = countItemInList(items, 'stimberry');
+  const tropicalFruitCount = countItemInList(items, 'tropical_fruit');
+  const totalEdibleFruitCount = berryCount + stimberryCount + tropicalFruitCount;
   const narcoCount = countItemInList(items, 'narcoberry');
   const meatCount = countItemInList(items, 'raw_meat');
   const cookedMeatCount = countItemInList(items, 'cooked_meat');
@@ -556,8 +560,8 @@ export const HUD: React.FC<HUDProps> = ({
         >
           {resourceItems.map((res) => {
             const Icon = res.icon;
-            const qty = countItemInList(items, res.key);
             const isBerry = res.key === 'berry';
+            const qty = isBerry ? totalEdibleFruitCount : countItemInList(items, res.key);
             const canEat = isBerry && qty > 0;
 
             if (isBerry) {
@@ -567,7 +571,7 @@ export const HUD: React.FC<HUDProps> = ({
                   type="button"
                   onClick={() => eatBerry()}
                   disabled={!canEat}
-                  title="Bấm để ăn Quả mọng (hoặc phím F)"
+                  title={`Tổng hoa quả ăn được: ${totalEdibleFruitCount} (Quả mọng: ${berryCount} • Quả kích thích: ${stimberryCount} • Trái cây nhiệt đới: ${tropicalFruitCount}) • Bấm ăn nhanh hoặc phím [F]`}
                   className={`flex items-center gap-1 rounded-xl border px-2 py-1 text-xs transition ${
                     canEat
                       ? 'border-rose-400/50 bg-rose-500/20 text-white hover:bg-rose-500/35 active:scale-95 cursor-pointer'
@@ -651,6 +655,26 @@ export const HUD: React.FC<HUDProps> = ({
             >
               <Cherry className="w-3.5 h-3.5 text-purple-400" />
               <span className="font-bold tabular-nums">{narcoCount}</span>
+            </div>
+          )}
+
+          {stimberryCount > 0 && (
+            <div
+              title="Quả kích thích (+25 Thể lực, -5 Nước)"
+              className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/15 px-2 py-1 text-xs text-amber-200"
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-300" />
+              <span className="font-bold tabular-nums">{stimberryCount}</span>
+            </div>
+          )}
+
+          {tropicalFruitCount > 0 && (
+            <div
+              title="Dừa & Trái cây nhiệt đới (+20 Thức ăn, +20 Nước)"
+              className="flex items-center gap-1 rounded-xl border border-lime-400/35 bg-lime-500/15 px-2 py-1 text-xs text-lime-200"
+            >
+              <Apple className="w-3.5 h-3.5 text-lime-300" />
+              <span className="font-bold tabular-nums">{tropicalFruitCount}</span>
             </div>
           )}
 

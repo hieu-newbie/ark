@@ -2064,10 +2064,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const foodAdd = def.foodRestore ?? 0;
     const waterAdd = def.waterRestore ?? 0;
     const hpAdd = def.hpRestore ?? 0;
+    const staminaAdd = def.staminaRestore ?? 0;
 
     const toastMsg =
       target.itemId === 'medical_brew'
         ? `Đã uống ${def.name} (+${hpAdd} Máu, +${waterAdd} Nước)`
+        : target.itemId === 'stimulant'
+        ? `Đã uống ${def.name} (+${staminaAdd} Thể lực, tỉnh táo hoàn toàn, ${waterAdd} Nước)`
+        : target.itemId === 'stimberry'
+        ? `Đã ăn ${def.name} (+${staminaAdd} Thể lực, giảm buồn ngủ, ${waterAdd} Nước)`
+        : target.itemId === 'tropical_fruit'
+        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước, +${hpAdd} Máu)`
         : target.itemId === 'bison_milk'
         ? `Đã uống ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước, +${hpAdd} Máu)`
         : target.itemId === 'egg'
@@ -2080,7 +2087,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
         : `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước)`;
 
-    if (target.itemId === 'medical_brew' || target.itemId === 'bison_milk') {
+    if (
+      target.itemId === 'medical_brew' ||
+      target.itemId === 'bison_milk' ||
+      target.itemId === 'stimulant'
+    ) {
       soundManager.playDrink();
     } else {
       soundManager.playEat();
@@ -2091,13 +2102,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       hotbar: nextHotbar,
       stats: {
         ...state.stats,
-        food: Math.min(state.stats.maxFood, state.stats.food + foodAdd),
-        water: Math.min(state.stats.maxWater, state.stats.water + waterAdd),
-        hp: Math.min(state.stats.maxHp, state.stats.hp + hpAdd),
+        food: Math.max(0, Math.min(state.stats.maxFood, state.stats.food + foodAdd)),
+        water: Math.max(0, Math.min(state.stats.maxWater, state.stats.water + waterAdd)),
+        hp: Math.max(0, Math.min(state.stats.maxHp, state.stats.hp + hpAdd)),
         stamina:
           target.itemId === 'narcoberry'
             ? Math.max(0, state.stats.stamina - 15)
-            : state.stats.stamina,
+            : Math.max(0, Math.min(state.stats.maxStamina, state.stats.stamina + staminaAdd)),
       },
       toasts: [...state.toasts, makeToast(toastMsg)].slice(-6),
     });
@@ -2281,6 +2292,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!recipe) return false;
     if (!state.unlockedEngrams.includes(recipe.engramId)) return false;
 
+    if (recipe.waterCost && state.stats.water < recipe.waterCost) {
+      return false;
+    }
+
     const resolvedConsumption: Array<{ itemId: ItemId; amount: number }> = [];
     for (const ing of recipe.ingredients) {
       if (countItemInList(state.items, ing.itemId) >= ing.amount) {
@@ -2382,6 +2397,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       items: nextItems,
       hotbar: nextHotbar,
+      ...(recipe.waterCost
+        ? {
+            stats: {
+              ...state.stats,
+              water: Math.max(0, state.stats.water - recipe.waterCost),
+            },
+          }
+        : {}),
       level: prog.level,
       xp: prog.xp,
       nextLevelXp: prog.nextLevelXp,
@@ -2400,7 +2423,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   eatBerry: () => {
     const state = get();
-    const berryItem = state.items.find((it) => it.itemId === 'berry');
+    const berryItem =
+      state.items.find((it) => it.itemId === 'berry') ??
+      state.items.find((it) => it.itemId === 'tropical_fruit') ??
+      state.items.find((it) => it.itemId === 'stimberry');
     if (!berryItem) return false;
     return get().useItemByUid(berryItem.uid);
   },

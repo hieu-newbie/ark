@@ -48,6 +48,7 @@ interface CloudBankEntry {
 }
 
 const RESPAWN_SECONDS = 45;
+const BUSH_RESPAWN_SECONDS = 30;
 const GRID_CELL_SIZE = 32;
 const CLOUD_WRAP_SPAN = 920; // Lặp vô hạn mây trên diện tích 920x920 bám quanh người chơi
 
@@ -194,8 +195,22 @@ export class World {
 
   private foliage!: FoliageSystem;
   private sharedLeafFrondGeom = createBroadLeafFrondGeometry();
-  private sharedBerryGeom = new THREE.IcosahedronGeometry(0.072, 0);
+  private sharedBushStemGeom = new THREE.CylinderGeometry(0.08, 0.14, 0.38, 5);
+  private sharedBerryGeom = new THREE.IcosahedronGeometry(0.108, 0);
   private sharedGeoms: Set<THREE.BufferGeometry>;
+  private cachedBushMats!: {
+    stem: THREE.MeshStandardMaterial;
+    lushDark: THREE.MeshStandardMaterial;
+    lushBright: THREE.MeshStandardMaterial;
+    desertDark: THREE.MeshStandardMaterial;
+    desertBright: THREE.MeshStandardMaterial;
+    snowDark: THREE.MeshStandardMaterial;
+    snowBright: THREE.MeshStandardMaterial;
+    berryRed: THREE.MeshStandardMaterial;
+    berryPurple: THREE.MeshStandardMaterial;
+    berryBlue: THREE.MeshStandardMaterial;
+    berryYellow: THREE.MeshStandardMaterial;
+  };
 
   private particleGeometry = new THREE.BoxGeometry(0.16, 0.16, 0.16);
   private quality: GraphicsQuality;
@@ -238,6 +253,7 @@ export class World {
     );
     this.sharedGeoms = new Set<THREE.BufferGeometry>([
       this.sharedLeafFrondGeom,
+      this.sharedBushStemGeom,
       this.sharedBerryGeom,
       this.contactShadowGeom,
     ]);
@@ -682,6 +698,145 @@ export class World {
       }),
     };
 
+    // Bộ Material dùng chung qua MaterialCache cho toàn bộ bụi quả (không tạo trùng lặp khi tăng 3.5x mật độ)
+    this.cachedBushMats = {
+      stem: MaterialCache.getOrCreate(
+        'bush-shared-stem',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x6b472a,
+            map: tex.barkDiffuse,
+            roughness: 0.95,
+            metalness: 0.0,
+            flatShading: true,
+          })
+      ),
+      lushDark: MaterialCache.getOrCreate(
+        'bush-shared-leaf-lush-dark',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x267c33,
+            map: tex.foliageDiffuse,
+            bumpMap: tex.foliageBump,
+            bumpScale: 0.14,
+            roughness: 0.9,
+            metalness: 0.0,
+            flatShading: true,
+            side: THREE.DoubleSide,
+          })
+      ),
+      lushBright: MaterialCache.getOrCreate(
+        'bush-shared-leaf-lush-bright',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x4ca942,
+            map: tex.foliageDiffuse,
+            bumpMap: tex.foliageBump,
+            bumpScale: 0.12,
+            roughness: 0.88,
+            metalness: 0.0,
+            flatShading: true,
+            side: THREE.DoubleSide,
+          })
+      ),
+      desertDark: MaterialCache.getOrCreate(
+        'bush-shared-leaf-desert-dark',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x4f7a3a,
+            map: tex.foliageDiffuse,
+            roughness: 0.92,
+            metalness: 0.0,
+            flatShading: true,
+            side: THREE.DoubleSide,
+          })
+      ),
+      desertBright: MaterialCache.getOrCreate(
+        'bush-shared-leaf-desert-bright',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x769948,
+            map: tex.foliageDiffuse,
+            roughness: 0.9,
+            metalness: 0.0,
+            flatShading: true,
+            side: THREE.DoubleSide,
+          })
+      ),
+      snowDark: MaterialCache.getOrCreate(
+        'bush-shared-leaf-snow-dark',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x245e52,
+            map: tex.foliageDiffuse,
+            roughness: 0.91,
+            metalness: 0.0,
+            flatShading: true,
+            side: THREE.DoubleSide,
+          })
+      ),
+      snowBright: MaterialCache.getOrCreate(
+        'bush-shared-leaf-snow-bright',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x3b8672,
+            map: tex.foliageDiffuse,
+            roughness: 0.89,
+            metalness: 0.0,
+            flatShading: true,
+            side: THREE.DoubleSide,
+          })
+      ),
+      berryRed: MaterialCache.getOrCreate(
+        'bush-shared-berry-red',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0xf43f5e,
+            emissive: 0x9f1239,
+            emissiveIntensity: 0.34,
+            roughness: 0.78,
+            metalness: 0.0,
+            flatShading: true,
+          })
+      ),
+      berryPurple: MaterialCache.getOrCreate(
+        'bush-shared-berry-purple',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0xa855f7,
+            emissive: 0x6b21a8,
+            emissiveIntensity: 0.34,
+            roughness: 0.78,
+            metalness: 0.0,
+            flatShading: true,
+          })
+      ),
+      berryBlue: MaterialCache.getOrCreate(
+        'bush-shared-berry-blue',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x38bdf8,
+            emissive: 0x0369a1,
+            emissiveIntensity: 0.36,
+            roughness: 0.76,
+            metalness: 0.0,
+            flatShading: true,
+          })
+      ),
+      berryYellow: MaterialCache.getOrCreate(
+        'bush-shared-berry-yellow',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: 0xfacc15,
+            emissive: 0xa16207,
+            emissiveIntensity: 0.36,
+            roughness: 0.78,
+            metalness: 0.0,
+            flatShading: true,
+          })
+      ),
+    };
+
     // Thêm hiệu ứng gió đung đưa mượt trên GPU cho tán lá cây (tự tắt ở khoảng cách > 40m từ camera)
     applyCanopyWindSway(this.sharedMats.palmLeaf, this.canopyWindUniform, this.canopyCamPosUniform, 0.11, 'ark-canopy-palm-v2');
     applyCanopyWindSway(this.sharedMats.palmLeafLight, this.canopyWindUniform, this.canopyCamPosUniform, 0.12, 'ark-canopy-palm-l-v2');
@@ -877,10 +1032,18 @@ export class World {
       maxHp = 40;
       this.populateFishShoalMesh(group, rand);
     } else {
-      name = biome === 'desert' ? 'Bụi xương rồng quả' : 'Bụi quả mọng';
-      radius = 0.8 * baseScale;
-      maxHp = 50;
-      this.populateBushMesh(group, rand);
+      name =
+        biome === 'desert'
+          ? 'Bụi quả chịu hạn'
+          : biome === 'snow'
+          ? 'Bụi quả dại vùng tuyết'
+          : biome === 'jungle' && rand() < 0.35
+          ? 'Cây quả nhiệt đới tầm thấp'
+          : 'Bụi quả mọng';
+      radius = 0.85 * baseScale;
+      // Mỗi bụi quả chịu được 3–4 lần hái trước khi biến mất & tự mọc lại sau 30 giây
+      maxHp = 80;
+      this.populateBushMesh(group, biome, rand);
     }
 
     const posY = kind === 'fish' ? this.waterLevel - 0.18 : y - 0.15;
@@ -1320,24 +1483,29 @@ export class World {
     }
   }
 
-  private populateBushMesh(group: THREE.Group, rand: () => number): void {
-    const stem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.14, 0.36, 5),
-      this.sharedMats.jungleTrunk
-    );
-    stem.position.y = 0.18;
+  private populateBushMesh(group: THREE.Group, biome: BiomeId, rand: () => number): void {
+    const bm = this.cachedBushMats;
+    const leafDark =
+      biome === 'desert' ? bm.desertDark : biome === 'snow' ? bm.snowDark : bm.lushDark;
+    const leafBright =
+      biome === 'desert' ? bm.desertBright : biome === 'snow' ? bm.snowBright : bm.lushBright;
+
+    const stem = new THREE.Mesh(this.sharedBushStemGeom, bm.stem);
+    stem.position.y = 0.19;
+    stem.castShadow = false;
     group.add(stem);
 
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2 + (rand() - 0.5) * 0.25;
       const leaf = new THREE.Mesh(
         this.sharedLeafFrondGeom,
-        i % 2 === 0 ? this.sharedMats.bushLeaf : this.sharedMats.bushLeafBright
+        i % 2 === 0 ? leafDark : leafBright
       );
-      leaf.position.set(Math.cos(a) * 0.08, 0.22 + rand() * 0.08, Math.sin(a) * 0.08);
-      leaf.rotation.set(0.08 + rand() * 0.14, a, (rand() - 0.5) * 0.2);
-      const s = 1.05 + rand() * 0.28;
-      leaf.scale.set(s * 1.15, s, s * 1.15);
+      leaf.position.set(Math.cos(a) * 0.08, 0.26 + rand() * 0.08, Math.sin(a) * 0.08);
+      leaf.rotation.set(0.06 + rand() * 0.14, a, (rand() - 0.5) * 0.2);
+      const s = 1.12 + rand() * 0.28;
+      leaf.scale.set(s * 1.18, s * 1.08, s * 1.18);
+      leaf.castShadow = false;
       group.add(leaf);
     }
 
@@ -1345,37 +1513,44 @@ export class World {
       const a = (i / 3) * Math.PI * 2 + 0.45 + rand() * 0.25;
       const leaf = new THREE.Mesh(
         this.sharedLeafFrondGeom,
-        i === 0 ? this.sharedMats.bushLeafBright : this.sharedMats.bushLeaf
+        i === 0 ? leafBright : leafDark
       );
-      leaf.position.set(0, 0.36 + rand() * 0.08, 0);
-      leaf.rotation.set(-0.28 - rand() * 0.16, a, (rand() - 0.5) * 0.18);
-      const s = 0.86 + rand() * 0.22;
-      leaf.scale.set(s * 1.1, s, s);
+      leaf.position.set(0, 0.42 + rand() * 0.08, 0);
+      leaf.rotation.set(-0.26 - rand() * 0.16, a, (rand() - 0.5) * 0.18);
+      const s = 0.92 + rand() * 0.24;
+      leaf.scale.set(s * 1.14, s * 1.05, s * 1.05);
+      leaf.castShadow = false;
       group.add(leaf);
     }
 
-    const berryMats = [
-      this.sharedMats.berryRed,
-      this.sharedMats.berryPurple,
-      this.sharedMats.berryYellow,
-    ];
-    const primaryIdx = Math.floor(rand() * 2);
-    for (let i = 0; i < 11; i++) {
-      const a = (i / 11) * Math.PI * 2 + rand() * 0.35;
-      const r = 0.28 + rand() * 0.48;
+    // Gắn 14 cụm quả tươi sáng (Đỏ, Tím, Xanh lam, Vàng) nhô rõ trên tán lá để dễ nhận diện từ xa
+    const berryPalette = [bm.berryRed, bm.berryPurple, bm.berryBlue, bm.berryYellow];
+    const primaryIdx =
+      biome === 'snow'
+        ? 2
+        : biome === 'desert'
+        ? 3
+        : Math.floor(rand() * 4);
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + rand() * 0.3;
+      const isCrownCluster = i >= 9;
+      const r = isCrownCluster ? 0.14 + rand() * 0.34 : 0.36 + rand() * 0.48;
       const mat =
         i % 4 === 0
-          ? berryMats[2]
+          ? berryPalette[(primaryIdx + 3) % 4]
           : i % 3 === 0
-          ? berryMats[1 - primaryIdx]
-          : berryMats[primaryIdx];
+          ? berryPalette[(primaryIdx + 2) % 4]
+          : i % 2 === 0
+          ? berryPalette[(primaryIdx + 1) % 4]
+          : berryPalette[primaryIdx];
       const berry = new THREE.Mesh(this.sharedBerryGeom, mat);
       berry.position.set(
         Math.cos(a) * r,
-        0.38 + (1 - r / 0.85) * 0.24 + (rand() - 0.5) * 0.08,
+        isCrownCluster ? 0.64 + rand() * 0.18 : 0.46 + (1 - r / 0.95) * 0.22 + (rand() - 0.5) * 0.06,
         Math.sin(a) * r
       );
-      berry.scale.setScalar(0.85 + rand() * 0.35);
+      berry.scale.setScalar(0.95 + rand() * 0.38);
+      berry.castShadow = false;
       group.add(berry);
     }
   }
@@ -1520,15 +1695,43 @@ export class World {
         mountSpecies === 'gargantar'
           ? 'stone_pick'
           : 'stone_hatchet';
-      const baseGains = this.hitResource(node, 45, preferredTool, 1);
+      const hitDamage = node.kind === 'bush' ? 25 : 45;
+      const baseGains = this.hitResource(node, hitDamage, preferredTool, 1);
       const boosted: Partial<Record<ResourceItemKey, number>> = {};
+
+      const isBerryHarvester =
+        mountSpecies === 'parasaur' ||
+        mountSpecies === 'trike' ||
+        mountSpecies === 'moschops' ||
+        mountSpecies === 'giant_bison' ||
+        mountSpecies === 'stegosaurus' ||
+        mountSpecies === 'brontosaurus' ||
+        mountSpecies === 'titanosaur' ||
+        mountSpecies === 'therizinosaurus';
 
       (Object.keys(baseGains) as ResourceItemKey[]).forEach((key) => {
         const v = baseGains[key] ?? 0;
         if (v <= 0) return;
 
         let mult = yieldMultiplier;
-        if (
+        const isFruitKey =
+          key === 'berry' ||
+          key === 'narcoberry' ||
+          key === 'stimberry' ||
+          key === 'tropical_fruit';
+
+        if (node.kind === 'bush' && isBerryHarvester && isFruitKey) {
+          // Thú cưỡi hái quả chuyên dụng nhân 2.5x – 3x sản lượng hoa quả!
+          mult =
+            mountSpecies === 'stegosaurus' ||
+            mountSpecies === 'brontosaurus' ||
+            mountSpecies === 'titanosaur' ||
+            mountSpecies === 'therizinosaurus'
+              ? 3.0
+              : mountSpecies === 'trike' || mountSpecies === 'giant_bison'
+              ? 2.8
+              : 2.5;
+        } else if (
           (mountSpecies === 'ankylosaurus' || mountSpecies === 'magmasaur' || mountSpecies === 'dunkleosteus') &&
           (key === 'metal' || key === 'flint')
         ) {
@@ -1542,11 +1745,11 @@ export class World {
           mult = 4;
         } else if (
           (mountSpecies === 'therizinosaurus' || mountSpecies === 'brontosaurus' || mountSpecies === 'stegosaurus') &&
-          (key === 'wood' || key === 'fiber' || key === 'berry' || key === 'thatch')
+          (key === 'wood' || key === 'fiber' || key === 'thatch')
         ) {
           mult = Math.max(4, yieldMultiplier);
         }
-        boosted[key] = v * mult;
+        boosted[key] = Math.max(1, Math.round(v * mult));
       });
 
       if ((mountSpecies === 'boaratos' || mountSpecies === 'magmasaur') && (node.kind === 'tree' || node.kind === 'rock')) {
@@ -1583,7 +1786,9 @@ export class World {
   ): Partial<Record<ResourceItemKey, number>> {
     if (node.depleted) return {};
 
-    node.hp = Math.max(0, node.hp - damage);
+    // Đảm bảo mỗi bụi quả luôn chịu được 3–4 lần hái trước khi biến mất
+    const appliedDamage = node.kind === 'bush' ? Math.min(damage, 26) : damage;
+    node.hp = Math.max(0, node.hp - appliedDamage);
     node.shakeTimer = 0.28;
     this.spawnHitParticles(node);
 
@@ -1619,6 +1824,12 @@ export class World {
         gains = { wood: scaleYield(randInt(1, 2)), thatch: scaleYield(randInt(5, 8)) };
       } else {
         gains = { wood: scaleYield(randInt(1, 2)), thatch: scaleYield(randInt(2, 3)) };
+      }
+      // Chặt/lắc Cây cọ (dừa) Bãi biển luôn rơi Dừa & Trái cây nhiệt đới; Cây rừng rậm có 35% tỉ lệ rơi thêm
+      if (node.biome === 'beach') {
+        gains.tropical_fruit = scaleYield(randInt(1, 2));
+      } else if (node.biome === 'jungle' && Math.random() < 0.35) {
+        gains.tropical_fruit = scaleYield(1);
       }
     } else if (node.kind === 'rock') {
       if (toolId === 'metal_pick') {
@@ -1665,31 +1876,30 @@ export class World {
       const fishMult = toolId === 'metal_pick' || toolId === 'metal_sickle' ? 2 : 1;
       gains = { raw_fish: scaleYield(randInt(2, 4) * fishMult) };
     } else {
-      const narcoDrop =
-        Math.random() < 0.4 ? Math.max(1, Math.round(randInt(1, 2) * harvestMult)) : 0;
-      if (toolId === 'metal_sickle') {
-        gains = {
-          fiber: scaleYield(randInt(3, 5) * 5),
-          berry: scaleYield(randInt(2, 4)),
-          ...(narcoDrop > 0 ? { narcoberry: narcoDrop } : {}),
-        };
-      } else {
-        gains = {
-          fiber: scaleYield(randInt(3, 5)),
-          berry: scaleYield(randInt(2, 4)),
-          ...(narcoDrop > 0 ? { narcoberry: narcoDrop } : {}),
-        };
-      }
+      // Hái bụi quả: 3–6 Quả mọng, 1–3 Quả gây mê, 1–2 Quả kích thích, 2–4 Sợi (+ Trái cây nhiệt đới ở Rừng rậm)
+      const fiberBase = randInt(2, 4);
+      const fiberYield =
+        toolId === 'metal_sickle' ? scaleYield(fiberBase * 5) : scaleYield(fiberBase);
+      const tropicalDrop =
+        node.biome === 'jungle' && Math.random() < 0.4 ? scaleYield(randInt(1, 2)) : 0;
+      gains = {
+        berry: scaleYield(randInt(3, 6)),
+        narcoberry: scaleYield(randInt(1, 3)),
+        stimberry: scaleYield(randInt(1, 2)),
+        fiber: fiberYield,
+        ...(tropicalDrop > 0 ? { tropical_fruit: tropicalDrop } : {}),
+      };
     }
 
+    const respawnSec = node.kind === 'bush' ? BUSH_RESPAWN_SECONDS : RESPAWN_SECONDS;
     if (node.hp <= 0) {
       node.depleted = true;
-      node.respawnTimer = RESPAWN_SECONDS;
+      node.respawnTimer = respawnSec;
       node.group.visible = false;
-      this.depletedTimers.set(node.id, RESPAWN_SECONDS);
+      this.depletedTimers.set(node.id, respawnSec);
     }
 
-    this.onResourceHit?.(node.id, damage, node.depleted);
+    this.onResourceHit?.(node.id, appliedDamage, node.depleted);
     return gains;
   }
 
@@ -1782,11 +1992,12 @@ export class World {
       this.spawnHitParticles(node);
     }
     if (depleted || node.hp <= 0) {
+      const rSec = node.kind === 'bush' ? BUSH_RESPAWN_SECONDS : RESPAWN_SECONDS;
       node.hp = 0;
       node.depleted = true;
-      node.respawnTimer = RESPAWN_SECONDS;
+      node.respawnTimer = rSec;
       node.group.visible = false;
-      this.depletedTimers.set(resourceId, RESPAWN_SECONDS);
+      this.depletedTimers.set(resourceId, rSec);
     }
   }
 
@@ -1955,6 +2166,7 @@ export class World {
     this.cloudPuffGeom.dispose();
     this.cloudMats.forEach((m) => m.dispose());
     this.sharedLeafFrondGeom.dispose();
+    this.sharedBushStemGeom.dispose();
     this.sharedBerryGeom.dispose();
     this.particleGeometry.dispose();
     Object.values(this.sharedMats).forEach((m) => m.dispose());

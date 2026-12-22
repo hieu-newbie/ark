@@ -823,13 +823,15 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filteredUnlockedRecipes.map((recipe) => {
                 const outDef = ITEMS[recipe.outputItemId];
-                const canAfford = recipe.ingredients.every((ing) => {
+                const hasEnoughIngredients = recipe.ingredients.every((ing) => {
                   const hasMain = countItemInList(items, ing.itemId) >= ing.amount;
                   const hasAlt =
                     Boolean(ing.altItemId && ing.altAmount) &&
                     countItemInList(items, ing.altItemId!) >= ing.altAmount!;
                   return hasMain || hasAlt;
                 });
+                const hasEnoughWater = !recipe.waterCost || stats.water >= recipe.waterCost;
+                const canAfford = hasEnoughIngredients && hasEnoughWater;
                 const isCraftingThis = craftingRecipeId === recipe.id;
 
                 return (
@@ -848,6 +850,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                             {recipe.outputQuantity > 1 && (
                               <span className="rounded-md bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
                                 x{recipe.outputQuantity}
+                              </span>
+                            )}
+                            {recipe.craftedAt === 'mortar_pestle' && (
+                              <span className="rounded-md border border-purple-400/45 bg-purple-950/75 px-1.5 py-0.5 text-[10px] font-bold text-purple-200">
+                                ⚗️ Cối giã
                               </span>
                             )}
                             {recipe.craftedAt === 'smithy' && (
@@ -901,6 +908,17 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                             </span>
                           );
                         })}
+                        {recipe.waterCost && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold tabular-nums ${
+                              hasEnoughWater
+                                ? 'border-sky-400/45 bg-sky-500/15 text-sky-200'
+                                : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                            }`}
+                          >
+                            💧 Nước: {Math.floor(stats.water)}/{recipe.waterCost}
+                          </span>
+                        )}
                       </div>
                     </div>
 

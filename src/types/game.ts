@@ -18,6 +18,9 @@ export type ResourceItemKey =
   | 'fiber'
   | 'berry'
   | 'narcoberry'
+  | 'stimberry'
+  | 'stimulant'
+  | 'tropical_fruit'
   | 'raw_meat'
   | 'cooked_meat'
   | 'raw_fish'
@@ -448,6 +451,7 @@ export interface ItemDefinition {
   foodRestore?: number;
   waterRestore?: number;
   hpRestore?: number;
+  staminaRestore?: number;
   isWaterContainer?: boolean;
   armor?: number;
   armorSlot?: ArmorSlot;
@@ -474,7 +478,8 @@ export interface RecipeDefinition {
   outputQuantity: number;
   xpReward: number;
   craftTimeMs: number;
-  craftedAt?: 'smithy' | 'fabricator';
+  craftedAt?: 'mortar_pestle' | 'smithy' | 'fabricator';
+  waterCost?: number;
   ingredients: RecipeIngredient[];
 }
 

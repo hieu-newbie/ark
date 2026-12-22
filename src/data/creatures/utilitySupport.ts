@@ -579,7 +579,9 @@ export const UTILITY_SUPPORT_CREATURES: CreatureConfig[] = [
     damage: 18,
     speed: 7.4,
     weight: 260,
-    weightReductions: { berry: 0.5, narcoberry: 0.5, fiber: 0.5 },
+    weightReductions: { berry: 0.5, narcoberry: 0.5, stimberry: 0.5, tropical_fruit: 0.5, fiber: 0.5 },
+    harvestKinds: ['bush'],
+    harvestMultiplier: 3,
     specialAbility:
       'Thuần thụ động bằng Quả mọng • Chuyên gia tự tìm ăn (x2.0) gom cực nhiều Quả gây mê & Sợi!',
     description:

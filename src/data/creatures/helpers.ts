@@ -249,11 +249,11 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
 
   const acceptedFoods: ItemId[] =
     c.diet === 'herbivore'
-      ? ['berry']
+      ? ['berry', 'tropical_fruit']
       : c.diet === 'piscivore'
       ? ['raw_fish', 'raw_meat']
       : c.diet === 'omnivore'
-      ? ['berry', 'raw_meat', 'raw_fish']
+      ? ['berry', 'tropical_fruit', 'raw_meat', 'raw_fish']
       : ['raw_meat', 'raw_fish'];
 
   const isPassive = (c.tameType ?? 'knockout') === 'passive';

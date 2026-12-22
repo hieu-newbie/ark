@@ -315,12 +315,13 @@ export const ENGRAMS: EngramDefinition[] = [
   {
     id: 'mortar_pestle',
     name: 'Cối giã thuốc',
-    description: 'Đặt trạm bào chế và mở khóa công thức chế Thuốc độc gây mê hiệu suất x2!',
+    description:
+      'Đặt trạm bào chế và mở khóa chế Thuốc độc gây mê hiệu suất x2 cùng Thuốc Hồi Thể Lực (20 Quả kích thích + 2 Nước)!',
     requiredLevel: 18,
     cost: 4,
     category: 'armor_survival',
     iconItemId: 'mortar_pestle',
-    unlocksRecipes: ['recipe_mortar_pestle', 'recipe_poison_narcotic_x2'],
+    unlocksRecipes: ['recipe_mortar_pestle', 'recipe_poison_narcotic_x2', 'recipe_stimulant'],
   },
 
   // === LV 19 ===
@@ -1204,11 +1205,23 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 2,
     xpReward: 24,
     craftTimeMs: 800,
+    craftedAt: 'mortar_pestle',
     ingredients: [
       { itemId: 'spoiled_meat', amount: 2 },
       { itemId: 'dino_poop', amount: 1 },
       { itemId: 'narcoberry', amount: 5 },
     ],
+  },
+  {
+    id: 'recipe_stimulant',
+    engramId: 'mortar_pestle',
+    outputItemId: 'stimulant',
+    outputQuantity: 2,
+    xpReward: 28,
+    craftTimeMs: 800,
+    craftedAt: 'mortar_pestle',
+    waterCost: 2,
+    ingredients: [{ itemId: 'stimberry', amount: 20 }],
   },
 
   // === LV 19 ===

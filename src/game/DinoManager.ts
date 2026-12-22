@@ -4014,22 +4014,29 @@ export class DinoManager {
     const rate = this.getEffectiveForageRate(dino);
     const isMoschops = dino.species === 'moschops';
     const isOvis = dino.species === 'ovis';
+    const dinoBiome = getBiomeAt(dino.position.x, dino.position.z);
 
-    const berries = Math.max(1, Math.round(randInt(3, 8) * rate));
+    // Tăng gấp 2x năng suất hoa quả của Gia súc Tự tìm quả (Dodo, Parasaur, Moschops, Trike, Ovis...)
+    const berries = Math.max(2, Math.round(randInt(3, 8) * rate * 2));
     const narcos = Math.max(
-      1,
-      Math.round(randInt(1, 3) * (isMoschops ? rate * 1.4 : rate))
+      2,
+      Math.round(randInt(1, 3) * (isMoschops ? rate * 1.4 : rate) * 2)
     );
+    const stims = Math.max(1, Math.round(randInt(1, 2) * rate * 2));
     const fibers = Math.max(
-      1,
-      Math.round(randInt(2, 5) * (isMoschops ? rate * 1.3 : isOvis ? rate * 1.35 : rate))
+      2,
+      Math.round(randInt(2, 5) * (isMoschops ? rate * 1.3 : isOvis ? rate * 1.35 : rate) * 1.5)
     );
 
     const loot: Partial<Record<ItemId, number>> = {
       berry: berries,
       narcoberry: narcos,
+      stimberry: stims,
       fiber: fibers,
     };
+    if ((dinoBiome === 'beach' || dinoBiome === 'jungle') && Math.random() < 0.35) {
+      loot.tropical_fruit = Math.max(1, Math.round(rate * 2));
+    }
 
     // Sản phẩm phụ đặc trưng theo loài gia súc!
     if (dino.species === 'dodo' && Math.random() < 0.25) {

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Anvil,
+  Apple,
   Axe,
   BedDouble,
   Beef,
@@ -77,7 +78,16 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
       return <Sprout className={cls} />;
     case 'berry':
     case 'narcoberry':
+    case 'stimberry':
       return <Cherry className={cls} />;
+    case 'stimulant':
+      return (
+        <FlaskConical
+          className={`${className} text-yellow-200 drop-shadow-[0_0_6px_rgba(250,204,21,0.8)]`}
+        />
+      );
+    case 'tropical_fruit':
+      return <Apple className={cls} />;
     case 'raw_meat':
       return <Beef className={cls} />;
     case 'cooked_meat':
