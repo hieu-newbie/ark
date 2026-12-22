@@ -70,6 +70,8 @@ export interface NetDinoState {
   isBolaTrapped?: boolean;
   bolaRemaining?: number;
   isEatingCorpse?: boolean;
+  aggroTargetType?: 'none' | 'player' | 'dino' | 'tamed_ally';
+  pendingPlayerAggro?: boolean;
   isAutoForaging?: boolean;
   isAttackingTarget?: boolean;
   isForageBagFull?: boolean;
