@@ -108,9 +108,10 @@ function chooseGridSpacing(viewSpan: number): number {
 
 interface MinimapProps {
   onOpenMap: () => void;
+  compact?: boolean;
 }
 
-export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
+export const Minimap: React.FC<MinimapProps> = ({ onOpenMap, compact = false }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastDrawMsRef = useRef<number>(0);
   const pendingDrawTimerRef = useRef<number | null>(null);
@@ -390,19 +391,29 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap }) => {
       title="Mở Bản đồ Thế giới Vô hạn (Phím M)"
       className="group relative flex flex-col items-center cursor-pointer active:scale-95 transition"
     >
-      <div className="relative h-24 w-24 sm:h-28 sm:w-28 rounded-full border-2 border-white/25 bg-slate-950/75 shadow-xl shadow-black/50 backdrop-blur-md overflow-hidden group-hover:border-emerald-400/70 transition">
+      <div
+        className={`relative rounded-full border-2 border-white/25 bg-slate-950/75 shadow-xl shadow-black/50 backdrop-blur-md overflow-hidden group-hover:border-emerald-400/70 transition ${
+          compact ? 'h-20 w-20' : 'h-24 w-24 sm:h-28 sm:w-28'
+        }`}
+      >
         <canvas
           ref={canvasRef}
           width={120}
           height={120}
           className="h-full w-full block"
         />
-        <span className="pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 rounded bg-slate-950/80 px-1 text-[9px] font-black text-amber-300 leading-tight">
+        <span className="pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 rounded bg-slate-950/80 px-1 text-[8px] sm:text-[9px] font-black text-amber-300 leading-tight">
           B
         </span>
       </div>
-      <span className="mt-1 rounded-full border border-white/15 bg-slate-950/80 px-2 py-0.5 text-[10px] font-bold text-slate-200 backdrop-blur-md whitespace-nowrap">
-        {BIOME_CONFIGS[currentBiome].shortName} • [M]
+      <span
+        className={`rounded-full border border-white/15 bg-slate-950/80 font-bold text-slate-200 backdrop-blur-md whitespace-nowrap ${
+          compact ? 'mt-0.5 px-1.5 py-0 text-[9px] leading-tight' : 'mt-1 px-2 py-0.5 text-[10px]'
+        }`}
+      >
+        {compact
+          ? BIOME_CONFIGS[currentBiome].shortName
+          : `${BIOME_CONFIGS[currentBiome].shortName} • [M]`}
       </span>
     </button>
   );

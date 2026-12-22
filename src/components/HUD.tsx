@@ -20,7 +20,9 @@ import {
   Gem,
   Heart,
   Layers,
+  Maximize2,
   Menu,
+  Minimize2,
   Moon,
   Mountain,
   Package,
@@ -59,6 +61,7 @@ import { Minimap } from './WorldMapModal';
 
 interface HUDProps {
   isMobileMode: boolean;
+  isCompactMobile?: boolean;
   onOpenMenu: () => void;
   onOpenLobby: () => void;
   onSavePersonalAndReturn: () => void;
@@ -101,6 +104,7 @@ function getPhaseInfo(hours: number): { label: string; icon: 'sun' | 'sunrise' |
 
 export const HUD: React.FC<HUDProps> = ({
   isMobileMode,
+  isCompactMobile,
   onOpenMenu,
   onOpenLobby,
   onSavePersonalAndReturn,
@@ -191,6 +195,53 @@ export const HUD: React.FC<HUDProps> = ({
   const eatBerry = useGameStore((s) => s.eatBerry);
   const drinkWater = useGameStore((s) => s.drinkWater);
   const respawn = useGameStore((s) => s.respawn);
+
+  const compact = isCompactMobile ?? isMobileMode;
+
+  // Trạng thái Toàn màn hình (Fullscreen) kèm fallback WebKit cho trình duyệt di động
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => {
+    if (typeof document === 'undefined') return false;
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+  });
+
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const handleToggleFullscreen = () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) {
+          void doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          void doc.webkitExitFullscreen();
+        }
+      } else if (root.requestFullscreen) {
+        void root.requestFullscreen();
+      } else if (root.webkitRequestFullscreen) {
+        void root.webkitRequestFullscreen();
+      }
+    } catch {
+      // Một số trình duyệt iOS Safari hạn chế Fullscreen API ngoài chế độ PWA
+    }
+  };
 
   // Tự động ẩn dòng gợi ý khóa chuột sau 10 giây hoặc ngay khi đã khóa chuột
   const [lockHintVisible, setLockHintVisible] = useState(true);
@@ -367,7 +418,155 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
         </div>
       )}
-      {/* Thanh trên cùng */}
+      {/* Thanh trên cùng: trên Mobile gom thành 1 hàng gọn duy nhất (cao <= 32px), ẩn thanh tài nguyên hàng 2 */}
+      {compact ? (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto flex items-center gap-1 flex-nowrap overflow-x-auto px-2 py-1"
+        >
+          <button
+            type="button"
+            onClick={onOpenMenu}
+            aria-label="Mở Cài đặt"
+            title="Cài đặt, Lưu game & Multiplier"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-slate-950/78 text-slate-100 backdrop-blur-md active:scale-95 transition cursor-pointer"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+
+          {mpRole !== 'solo' && mpRoomCode && (
+            <button
+              type="button"
+              onClick={onOpenLobby}
+              title="Mở sảnh Co-op"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-sky-400/60 bg-sky-500/25 px-2 py-1 text-[11px] font-extrabold text-sky-100 backdrop-blur-md active:scale-95 transition cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5 text-sky-300" />
+              <span className="font-mono">{mpRoomCode}</span>
+              <span className="text-[10px] text-emerald-300 tabular-nums">{mpMembers.length}/4</span>
+            </button>
+          )}
+
+          {showFps && (
+            <div
+              className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-2 py-1 text-[10px] font-black font-mono tabular-nums backdrop-blur-md ${
+                currentFps >= fpsLimit - 6
+                  ? 'border-emerald-400/55 bg-slate-950/80 text-emerald-300'
+                  : currentFps >= 26
+                  ? 'border-amber-400/55 bg-slate-950/80 text-amber-300'
+                  : 'border-rose-400/60 bg-slate-950/80 text-rose-300'
+              }`}
+            >
+              {currentFps} FPS
+            </div>
+          )}
+
+          <div className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-slate-950/75 px-2 py-1 text-[11px] font-bold text-white backdrop-blur-md whitespace-nowrap tabular-nums">
+            {phase.icon === 'sun' && <Sun className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+            {phase.icon === 'sunrise' && <Sunrise className="w-3.5 h-3.5 text-orange-300 shrink-0" />}
+            {phase.icon === 'sunset' && <Sunset className="w-3.5 h-3.5 text-rose-300 shrink-0" />}
+            {phase.icon === 'moon' && <Moon className="w-3.5 h-3.5 text-sky-300 shrink-0" />}
+            <span>
+              N{dayCount} • {formatGameClock(timeOfDay)}
+            </span>
+          </div>
+
+          <div
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold backdrop-blur-md whitespace-nowrap tabular-nums ${
+              tempStatus === 'cold'
+                ? 'border-sky-400/70 bg-sky-950/85 text-sky-100'
+                : tempStatus === 'hot'
+                ? 'border-orange-400/70 bg-orange-950/85 text-orange-100'
+                : isWarmByTorch
+                ? 'border-amber-400/65 bg-amber-950/80 text-amber-100'
+                : 'border-white/15 bg-slate-950/75 text-slate-100'
+            }`}
+          >
+            {tempStatus === 'cold' ? (
+              <Snowflake className="w-3.5 h-3.5 text-sky-300 animate-pulse shrink-0" />
+            ) : tempStatus === 'hot' ? (
+              <Flame className="w-3.5 h-3.5 text-orange-400 animate-pulse shrink-0" />
+            ) : isWarmByTorch ? (
+              <Flame className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            ) : (
+              <Thermometer className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+            )}
+            <span>
+              {biomeName} {temperatureC}°C
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleInventory}
+            title="Mở Túi đồ / Chế tạo / Engram"
+            className={`relative flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap ${
+              unspentPoints > 0
+                ? 'border-amber-400/75 bg-amber-500/25 text-amber-100'
+                : 'border-white/15 bg-slate-950/75 text-slate-100'
+            }`}
+          >
+            <Backpack className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+            <span>Túi đồ</span>
+            {unspentPoints > 0 && (
+              <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black text-slate-950 animate-pulse">
+                {unspentPoints}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTamedDinos}
+            title={`Quản lý đàn thú (${tamedDinoCount}/${MAX_TAMED_DINOS})`}
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap tabular-nums ${
+              tamedDinoCount >= MAX_TAMED_DINOS
+                ? 'border-rose-400/80 bg-rose-500/25 text-rose-100'
+                : tamedDinoCount > 0
+                ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100'
+                : 'border-white/15 bg-slate-950/75 text-slate-100'
+            }`}
+          >
+            <span className="text-xs leading-none" aria-hidden="true">
+              🦖
+            </span>
+            <span>
+              {tamedDinoCount}/{MAX_TAMED_DINOS}
+            </span>
+          </button>
+
+          {!riddenDino && !mountedBoatSnapshot && (
+            <button
+              type="button"
+              onClick={toggleCameraMode}
+              title="Đổi góc nhìn 1P/3P"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-slate-950/75 px-2 py-1 text-[11px] font-bold text-slate-100 backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap"
+            >
+              <Eye className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span>{cameraMode === 'first' ? '1P' : '3P'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            aria-label={isFullscreen ? 'Thoát toàn màn hình' : 'Bật toàn màn hình'}
+            title={isFullscreen ? 'Thoát toàn màn hình' : 'Bật toàn màn hình (ẩn thanh địa chỉ)'}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border backdrop-blur-md active:scale-95 transition cursor-pointer ${
+              isFullscreen
+                ? 'border-emerald-400/75 bg-emerald-500/25 text-emerald-200'
+                : 'border-white/20 bg-slate-950/78 text-slate-100 hover:bg-slate-900'
+            }`}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+        </div>
+      ) : (
       <div className="flex flex-wrap items-start justify-between gap-1.5 sm:gap-2 p-2 sm:p-3.5">
         {/* Góc trên trái */}
         <div
@@ -739,129 +938,218 @@ export const HUD: React.FC<HUDProps> = ({
           )}
         </div>
       </div>
+      )}
 
-      {/* Hàng 2 ngay dưới thanh trên cùng (luôn nằm dưới thanh tài nguyên, tuyệt đối không đè nhau) */}
-      {!anyModalOpen && !isDead && (
-        <div className="flex items-start justify-between gap-2 px-2 sm:px-3.5">
-          {/* Góc trên trái hàng 2: Bảng chỉ số gọn cho chế độ Mobile (tự chảy dưới thanh tài nguyên, không bao giờ đè) */}
-          {isMobileMode && (
-            <div className="pointer-events-none shrink-0 rounded-2xl border border-white/15 bg-slate-950/72 p-2 backdrop-blur-md shadow-xl grid grid-cols-2 gap-x-2.5 gap-y-1 w-[212px]">
-              {riddenDino && (
-                <div className="col-span-2 flex items-center gap-1.5 mb-0.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between text-[10px] leading-none mb-0.5">
-                      <span className="font-bold text-emerald-300 truncate">
-                        Máu {riddenDino.displayName}
-                      </span>
-                      <span className="font-bold text-emerald-200 tabular-nums">
-                        {riddenDino.hp}/{riddenDino.maxHp}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-                      <div
-                        className="h-full rounded-full bg-emerald-400 transition-all duration-150"
-                        style={{
-                          width: `${Math.max(0, Math.min(100, (riddenDino.hp / riddenDino.maxHp) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="col-span-2 flex items-center gap-1.5">
-                <Award className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+      {/* Bố cục Mobile tách biệt hoàn toàn: Bảng chỉ số góc trên trái (165px, top-11 left-2) & Minimap 80x80px góc trên phải (top-11 right-2) */}
+      {compact && !anyModalOpen && !isDead && (
+        <>
+          <div
+            style={{
+              top: 'calc(44px + env(safe-area-inset-top, 0px))',
+              left: 'calc(8px + env(safe-area-inset-left, 0px))',
+            }}
+            className="pointer-events-none fixed z-20 w-[165px] rounded-xl border border-white/15 bg-slate-950/82 p-1.5 backdrop-blur-md shadow-xl grid grid-cols-2 gap-x-2 gap-y-1"
+          >
+            {riddenDino && (
+              <div className="col-span-2 flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between text-[10px] leading-none mb-1">
-                    <span className="font-bold text-emerald-300 flex items-center gap-1.5">
-                      <span>
-                        Cấp {level}/{MAX_LEVEL}
-                      </span>
-                      {hasArmorEquipped && (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/25 px-1 text-[9px] font-extrabold text-sky-200">
-                          <Shield className="w-2.5 h-2.5" />
-                          {armorSummary.totalArmor}
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-slate-300 tabular-nums">
-                      {level >= MAX_LEVEL ? 'TỐI ĐA' : `${xp}/${nextLevelXp} XP`}
+                  <div className="flex items-center justify-between text-[10px] leading-none mb-0.5">
+                    <span className="font-bold text-emerald-300 truncate">{riddenDino.displayName}</span>
+                    <span className="font-bold text-emerald-200 tabular-nums">
+                      {riddenDino.hp}/{riddenDino.maxHp}
                     </span>
                   </div>
                   <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-300 transition-all duration-200"
-                      style={{ width: `${xpPct}%` }}
+                      className="h-full rounded-full bg-emerald-400 transition-all duration-150"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, (riddenDino.hp / riddenDino.maxHp) * 100))}%`,
+                      }}
                     />
                   </div>
                 </div>
               </div>
+            )}
 
-              {statItems.map((item) => {
-                const Icon = item.icon;
-                const pct = Math.max(0, Math.min(100, (item.value / item.max) * 100));
-                return (
-                  <div key={item.key} className="flex items-center gap-1.5">
-                    <Icon
-                      className={`w-3.5 h-3.5 shrink-0 ${item.iconClass} ${
-                        item.warn ? 'animate-pulse' : ''
-                      }`}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between text-[10px] leading-none mb-0.5">
-                        <span className="font-medium text-slate-200 truncate">{item.label}</span>
-                        <span
-                          className={`font-bold tabular-nums ${
-                            item.warn ? 'text-rose-300' : 'text-slate-300'
-                          }`}
-                        >
-                          {Math.ceil(item.value)}
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-                        <div
-                          className={`h-full rounded-full transition-all duration-150 ${item.barClass}`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-
-              <div className="col-span-2 flex items-center gap-1.5 pt-0.5">
-                <Scale
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    isEncumbered ? 'text-rose-400 animate-pulse' : 'text-indigo-300'
-                  }`}
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between text-[10px] leading-none mb-0.5">
-                    <span className="font-medium text-slate-200 truncate">
-                      Trọng lượng{shoulderPetId ? ' (-50%)' : ''}
-                    </span>
-                    <span
-                      className={`font-bold tabular-nums ${
-                        isEncumbered ? 'text-rose-400' : 'text-slate-300'
-                      }`}
-                    >
-                      {currentWeight}/{stats.maxWeight}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-                    <div
-                      className={`h-full rounded-full transition-all duration-150 ${
-                        isEncumbered ? 'bg-rose-500' : 'bg-indigo-400'
-                      }`}
-                      style={{ width: `${weightPct}%` }}
-                    />
-                  </div>
+            <div className="col-span-2 flex items-center gap-1">
+              <Award className="w-3 h-3 text-emerald-400 shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between text-[10px] leading-none mb-0.5">
+                  <span className="font-bold text-emerald-300 flex items-center gap-1">
+                    <span>Lv.{level}</span>
+                    {hasArmorEquipped && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/25 px-1 text-[9px] font-extrabold text-sky-200">
+                        <Shield className="w-2.5 h-2.5" />
+                        {armorSummary.totalArmor}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-slate-300 tabular-nums text-[9px]">
+                    {level >= MAX_LEVEL ? 'MAX' : `${xp}/${nextLevelXp}`}
+                  </span>
+                </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-300 transition-all duration-200"
+                    style={{ width: `${xpPct}%` }}
+                  />
                 </div>
               </div>
             </div>
-          )}
 
+            {statItems.map((item) => {
+              const Icon = item.icon;
+              const pct = Math.max(0, Math.min(100, (item.value / item.max) * 100));
+              return (
+                <div key={item.key} className="flex items-center gap-1">
+                  <Icon
+                    className={`w-3 h-3 shrink-0 ${item.iconClass} ${
+                      item.warn ? 'animate-pulse' : ''
+                    }`}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between text-[10px] leading-none mb-0.5">
+                      <span className="font-medium text-slate-200 truncate">{item.label}</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          item.warn ? 'text-rose-300' : 'text-slate-200'
+                        }`}
+                      >
+                        {Math.ceil(item.value)}
+                      </span>
+                    </div>
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                      <div
+                        className={`h-full rounded-full transition-all duration-150 ${item.barClass}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            <div className="col-span-2 flex items-center gap-1">
+              <Scale
+                className={`w-3 h-3 shrink-0 ${
+                  isEncumbered ? 'text-rose-400 animate-pulse' : 'text-indigo-300'
+                }`}
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between text-[10px] leading-none mb-0.5">
+                  <span className="font-medium text-slate-200 truncate">
+                    Nặng{shoulderPetId ? ' (-50%)' : ''}
+                  </span>
+                  <span
+                    className={`font-bold tabular-nums ${
+                      isEncumbered ? 'text-rose-400' : 'text-slate-200'
+                    }`}
+                  >
+                    {currentWeight}/{stats.maxWeight}
+                  </span>
+                </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className={`h-full rounded-full transition-all duration-150 ${
+                      isEncumbered ? 'bg-rose-500' : 'bg-indigo-400'
+                    }`}
+                    style={{ width: `${weightPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Minimap 80x80px cố định góc trên phải (top-11 right-2), tách hoàn toàn cụm nút cảm ứng nửa dưới */}
+          <div
+            style={{
+              top: 'calc(44px + env(safe-area-inset-top, 0px))',
+              right: 'calc(8px + env(safe-area-inset-right, 0px))',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="pointer-events-auto fixed z-20 flex flex-col items-end gap-1"
+          >
+            <Minimap onOpenMap={onToggleWorldMap} compact />
+
+            {shoulderPetId && (
+              <button
+                type="button"
+                onClick={onReleaseShoulderPet}
+                title="Thả thú vai"
+                className="flex items-center gap-1 rounded-full border border-amber-400/60 bg-amber-950/85 px-2 py-0.5 text-[9px] font-bold text-amber-200 shadow backdrop-blur-md cursor-pointer"
+              >
+                <Cat className="w-3 h-3 text-amber-300" />
+                <span>Thả vai</span>
+              </button>
+            )}
+
+            {isEncumbered && (
+              <div className="flex items-center gap-1 rounded-full border border-rose-500/70 bg-rose-950/90 px-2 py-0.5 text-[9px] font-bold text-rose-200 shadow animate-pulse">
+                <Scale className="w-3 h-3 text-rose-400" />
+                <span>Quá tải!</span>
+              </div>
+            )}
+          </div>
+
+          {/* Thanh Máu Boss trên Mobile (đặt gọn top-11 giữa màn hình) */}
+          {activeBossHud && (
+            <div
+              style={{ top: 'calc(44px + env(safe-area-inset-top, 0px))' }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-20 w-[250px] rounded-2xl border-2 border-rose-400/80 bg-slate-950/90 px-2.5 py-1.5 shadow-2xl backdrop-blur-md space-y-1"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-black text-white truncate">
+                    {activeBossHud.name}
+                  </div>
+                  <div className="text-[9px] text-amber-200 font-semibold truncate">
+                    {activeBossHud.phaseLabel} • {activeBossHud.alliedDinosAlive}/
+                    {activeBossHud.alliedDinosTotal} thú
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="rounded bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 text-[10px] font-mono font-extrabold text-amber-200 tabular-nums">
+                    {Math.floor(activeBossHud.timeRemainingSec / 60)}:
+                    {String(activeBossHud.timeRemainingSec % 60).padStart(2, '0')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onRetreatBoss}
+                    className="rounded bg-white/10 border border-white/20 px-1.5 py-0.5 text-[9px] font-bold text-slate-200 cursor-pointer"
+                  >
+                    Rút
+                  </button>
+                </div>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800 border border-rose-400/40">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-rose-600 via-orange-500 to-amber-400 transition-all duration-150"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, (activeBossHud.hp / Math.max(1, activeBossHud.maxHp)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[9px] font-bold tabular-nums text-rose-200">
+                <span>
+                  {activeBossHud.hp.toLocaleString('vi-VN')}/{activeBossHud.maxHp.toLocaleString('vi-VN')}
+                </span>
+                <span>{Math.ceil((activeBossHud.hp / Math.max(1, activeBossHud.maxHp)) * 100)}%</span>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Hàng 2 dành riêng cho PC (giữ nguyên 100% giao diện PC) */}
+      {!compact && !anyModalOpen && !isDead && (
+        <div className="flex items-start justify-between gap-2 px-2 sm:px-3.5">
           {/* Gợi ý khóa chuột PC hoặc Thanh Máu Boss Cuối Game (Obelisk Boss Arena) */}
           <div className="flex-1 flex flex-col items-center gap-1.5 pt-0.5 min-w-0">
             {activeBossHud && (
@@ -1030,7 +1318,7 @@ export const HUD: React.FC<HUDProps> = ({
       )}
 
       {/* TargetHUD */}
-      <TargetHUD />
+      <TargetHUD isCompactMobile={compact} />
 
       {/* Tâm ngắm */}
       {!isDead && !anyModalOpen && !mountedBoatSnapshot && (
@@ -1100,8 +1388,8 @@ export const HUD: React.FC<HUDProps> = ({
       {!isDead && !anyModalOpen && !riddenDino && !mountedBoatSnapshot && interactableDino && (
         <div
           style={{
-            bottom: isMobileMode
-              ? 'calc(146px + env(safe-area-inset-bottom, 0px))'
+            bottom: compact
+              ? 'calc(84px + env(safe-area-inset-bottom, 0px))'
               : 'calc(112px + env(safe-area-inset-bottom, 0px))',
           }}
           onPointerDown={(e) => e.stopPropagation()}
@@ -1208,8 +1496,8 @@ export const HUD: React.FC<HUDProps> = ({
         interactablePoop && (
         <div
           style={{
-            bottom: isMobileMode
-              ? 'calc(96px + env(safe-area-inset-bottom, 0px))'
+            bottom: compact
+              ? 'calc(84px + env(safe-area-inset-bottom, 0px))'
               : 'calc(112px + env(safe-area-inset-bottom, 0px))',
           }}
           onPointerDown={(e) => e.stopPropagation()}
@@ -1490,8 +1778,8 @@ export const HUD: React.FC<HUDProps> = ({
         interactableTrap && (
         <div
           style={{
-            bottom: isMobileMode
-              ? 'calc(96px + env(safe-area-inset-bottom, 0px))'
+            bottom: compact
+              ? 'calc(84px + env(safe-area-inset-bottom, 0px))'
               : 'calc(112px + env(safe-area-inset-bottom, 0px))',
           }}
           onPointerDown={(e) => e.stopPropagation()}
@@ -1550,8 +1838,8 @@ export const HUD: React.FC<HUDProps> = ({
         isNearWater && (
         <div
           style={{
-            bottom: isMobileMode
-              ? 'calc(96px + env(safe-area-inset-bottom, 0px))'
+            bottom: compact
+              ? 'calc(84px + env(safe-area-inset-bottom, 0px))'
               : 'calc(112px + env(safe-area-inset-bottom, 0px))',
           }}
           onPointerDown={(e) => e.stopPropagation()}
@@ -1569,8 +1857,8 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
-      {/* Bảng chỉ số sinh tồn + Cấp độ + Trọng lượng cho PC (Mobile đã nằm tự nhiên dưới hàng 1 để không bao giờ đè tài nguyên) */}
-      {!anyModalOpen && !isMobileMode && (
+      {/* Bảng chỉ số sinh tồn + Cấp độ + Trọng lượng cho PC (Mobile đã đặt cố định ở top-11 left-2) */}
+      {!anyModalOpen && !compact && (
         <div className="fixed z-20 bottom-[96px] xl:bottom-3.5 left-3 flex flex-col gap-1 w-[198px] xl:w-[216px] rounded-2xl border border-white/15 bg-slate-950/70 p-2 backdrop-blur-md shadow-xl">
           {riddenDino && (
             <div className={`${isMobileMode ? 'col-span-2' : ''} flex items-center gap-1.5 mb-0.5`}>

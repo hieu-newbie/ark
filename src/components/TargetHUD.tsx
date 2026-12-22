@@ -17,7 +17,11 @@ import {
 import { HABITAT_LABELS, RARITY_LABELS } from '../data/dinos';
 import { useGameStore } from '../store/gameStore';
 
-export const TargetHUD: React.FC = () => {
+interface TargetHUDProps {
+  isCompactMobile?: boolean;
+}
+
+export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false }) => {
   const targetDino = useGameStore((s) => s.targetDino);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
@@ -26,6 +30,9 @@ export const TargetHUD: React.FC = () => {
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
   const activeStationId = useGameStore((s) => s.activeStationId);
+  const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
+  const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
+  const activeObeliskId = useGameStore((s) => s.activeObeliskId);
   const isDead = useGameStore((s) => s.isDead);
 
   if (
@@ -37,6 +44,9 @@ export const TargetHUD: React.FC = () => {
     isLobbyOpen ||
     activeDinoModalId ||
     activeStationId ||
+    activeBoatModalId ||
+    activeSupplyDropId ||
+    activeObeliskId ||
     isDead
   ) {
     return null;
@@ -136,42 +146,65 @@ export const TargetHUD: React.FC = () => {
     : 'border-white/20';
 
   return (
-    <div className="pointer-events-none fixed top-[104px] xl:top-[66px] left-1/2 -translate-x-1/2 z-20 w-[264px] sm:w-[308px] select-none">
+    <div
+      style={
+        isCompactMobile
+          ? { top: 'calc(44px + env(safe-area-inset-top, 0px))' }
+          : undefined
+      }
+      className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-20 select-none ${
+        isCompactMobile
+          ? 'w-[230px]'
+          : 'top-[104px] xl:top-[66px] w-[264px] sm:w-[308px]'
+      }`}
+    >
       <div
-        className={`rounded-2xl border ${borderColor} bg-slate-950/82 px-3.5 py-2.5 backdrop-blur-md shadow-xl`}
+        className={`rounded-2xl border ${borderColor} bg-slate-950/88 backdrop-blur-md shadow-xl ${
+          isCompactMobile ? 'p-2' : 'px-3.5 py-2.5'
+        }`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {isTamed && <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />}
-            {isUnclaimed && !isDeadDino && <Shield className="w-4 h-4 text-amber-400 shrink-0" />}
-            {isAlpha && !isDeadDino && <Flame className="w-4 h-4 text-rose-500 shrink-0 animate-pulse" />}
-            {isTek && !isTamed && !isDeadDino && <Cpu className="w-4 h-4 text-sky-400 shrink-0" />}
-            {isUnconscious && <Moon className="w-4 h-4 text-fuchsia-400 shrink-0" />}
-            {isDeadDino && <Skull className="w-4 h-4 text-slate-400 shrink-0" />}
-            <span className={`text-xs sm:text-sm font-extrabold truncate ${nameColor}`}>
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1 min-w-0">
+            {isTamed && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+            {isUnclaimed && !isDeadDino && <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+            {isAlpha && !isDeadDino && <Flame className="w-3.5 h-3.5 text-rose-500 shrink-0 animate-pulse" />}
+            {isTek && !isTamed && !isDeadDino && <Cpu className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+            {isUnconscious && <Moon className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />}
+            {isDeadDino && <Skull className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+            <span
+              className={`font-extrabold truncate ${nameColor} ${
+                isCompactMobile ? 'text-[12px] leading-tight' : 'text-xs sm:text-sm'
+              }`}
+            >
               {targetDino.displayName} • Cấp {targetDino.level}
             </span>
           </div>
-          <span className="text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums">
+          <span className="text-[10px] font-semibold text-slate-300 shrink-0 tabular-nums">
             {targetDino.distance}m
           </span>
         </div>
 
-        <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px]">
-          <span className="font-semibold text-slate-300 truncate">{statusLabel}</span>
-          <div className="flex items-center gap-1 shrink-0">
-            {targetDino.rarity === 'mythic' && (
-              <span className="rounded bg-fuchsia-500/30 border border-fuchsia-400/50 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
-                {RARITY_LABELS.mythic}
+        <div
+          className={`mt-0.5 flex items-center justify-between gap-1 ${
+            isCompactMobile ? 'text-[10px]' : 'text-[10px]'
+          }`}
+        >
+          <span className="font-semibold text-slate-200 truncate">{statusLabel}</span>
+          {!isCompactMobile && (
+            <div className="flex items-center gap-1 shrink-0">
+              {targetDino.rarity === 'mythic' && (
+                <span className="rounded bg-fuchsia-500/30 border border-fuchsia-400/50 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
+                  {RARITY_LABELS.mythic}
+                </span>
+              )}
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-slate-300">
+                {sizeLabel}
               </span>
-            )}
-            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-slate-300">
-              {sizeLabel}
-            </span>
-            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-slate-300">
-              {HABITAT_LABELS[targetDino.habitat]}
-            </span>
-          </div>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-slate-300">
+                {HABITAT_LABELS[targetDino.habitat]}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Cảnh báo Phase 3.6, 3.8, Gia súc, Hiệu ứng Thuần hóa x10 & Thời gian nghỉ tiêu hóa Titanosaur */}
@@ -262,18 +295,18 @@ export const TargetHUD: React.FC = () => {
               : 'Đánh vào xác bằng Cuốc/Rìu/Giáo để thu Thịt sống & Da'}
           </div>
         ) : (
-          <div className="mt-2 space-y-1.5">
+          <div className={isCompactMobile ? 'mt-1 space-y-1' : 'mt-2 space-y-1.5'}>
             <div>
-              <div className="flex items-center justify-between text-[10px] mb-0.5">
+              <div className="flex items-center justify-between text-[11px] leading-tight mb-0.5">
                 <span className="flex items-center gap-1 text-rose-300 font-semibold">
                   <Heart className="w-3 h-3" />
                   Máu
                 </span>
-                <span className="text-slate-200 font-bold tabular-nums">
+                <span className="text-white font-bold tabular-nums">
                   {targetDino.hp.toLocaleString('vi-VN')}/{targetDino.maxHp.toLocaleString('vi-VN')}
                 </span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">
                 <div
                   className={`h-full rounded-full transition-all duration-150 ${
                     isTamed ? 'bg-emerald-400' : isUnclaimed ? 'bg-amber-400' : 'bg-rose-500'
@@ -285,16 +318,16 @@ export const TargetHUD: React.FC = () => {
 
             {!isTamed && !isUnclaimed && !isAlpha && targetDino.tameType === 'knockout' && (
               <div>
-                <div className="flex items-center justify-between text-[10px] mb-0.5">
+                <div className="flex items-center justify-between text-[11px] leading-tight mb-0.5">
                   <span className="flex items-center gap-1 text-fuchsia-300 font-semibold">
                     <Sparkles className="w-3 h-3" />
-                    Độ mê (Torpor)
+                    Độ mê
                   </span>
-                  <span className="text-slate-200 font-bold tabular-nums">
+                  <span className="text-white font-bold tabular-nums">
                     {targetDino.torpor}/{targetDino.maxTorpor}
                   </span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-purple-500 to-fuchsia-400 transition-all duration-150"
                     style={{ width: `${torporPct}%` }}

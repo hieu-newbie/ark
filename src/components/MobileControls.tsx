@@ -8,7 +8,6 @@ import {
   Columns3,
   DoorOpen,
   Droplets,
-  Eye,
   Flame,
   FlaskConical,
   Footprints,
@@ -53,7 +52,7 @@ interface MobileControlsProps {
   onUseSkill: () => void;
 }
 
-const JOYSTICK_MAX_RADIUS = 40;
+const JOYSTICK_MAX_RADIUS = 32;
 
 const stopTouchPropagation = (e: React.SyntheticEvent) => {
   e.stopPropagation();
@@ -80,7 +79,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onToggleCarry,
   onUseSkill,
 }) => {
-  const cameraMode = useGameStore((s) => s.cameraMode);
   const isSprinting = useGameStore((s) => s.isSprinting);
   const isNearWater = useGameStore((s) => s.isNearWater);
   const isSpyglassZoomed = useGameStore((s) => s.isSpyglassZoomed);
@@ -109,7 +107,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
   const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
   const activeObeliskId = useGameStore((s) => s.activeObeliskId);
-  const toggleCameraMode = useGameStore((s) => s.toggleCameraMode);
   const toggleSpyglassZoom = useGameStore((s) => s.toggleSpyglassZoom);
 
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
@@ -460,11 +457,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       />
 
       <div className="pointer-events-none fixed inset-0 z-30 select-none touch-none">
-        {/* === JOYSTICK DI CHUYỂN GÓC DƯỚI TRÁI (CÓ SAFE AREA CHO TAI THỎ / THANH VUỐT ĐÁY) === */}
+        {/* === JOYSTICK DI CHUYỂN GÓC DƯỚI TRÁI (104px, bottom-3 left-3, TÁCH RỜI BẢNG CHỈ SỐ & CHAT) === */}
         <div
           style={{
-            left: 'calc(14px + env(safe-area-inset-left, 0px))',
-            bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
+            left: 'calc(12px + env(safe-area-inset-left, 0px))',
+            bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
           }}
           onTouchStart={stopTouchPropagation}
           onTouchMove={stopTouchPropagation}
@@ -476,16 +473,16 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             onPointerMove={handleJoystickMove}
             onPointerUp={handleJoystickEnd}
             onPointerCancel={handleJoystickEnd}
-            className={`relative flex h-[124px] w-[124px] items-center justify-center rounded-full border-2 backdrop-blur-md transition-colors touch-none ${
+            className={`relative flex h-[104px] w-[104px] items-center justify-center rounded-full border-2 backdrop-blur-md transition-colors touch-none ${
               joyActive
                 ? 'border-emerald-400/80 bg-slate-900/55 shadow-[0_0_20px_rgba(52,211,153,0.28)]'
-                : 'border-white/25 bg-slate-950/40'
+                : 'border-white/25 bg-slate-950/42'
             }`}
           >
-            <div className="h-[60px] w-[60px] rounded-full border border-white/10" />
+            <div className="h-[48px] w-[48px] rounded-full border border-white/10" />
             <div
               style={{ transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)` }}
-              className={`absolute h-[52px] w-[52px] rounded-full border-2 shadow-lg transition-colors ${
+              className={`absolute h-[42px] w-[42px] rounded-full border-2 shadow-lg transition-colors ${
                 joyActive
                   ? 'border-emerald-300 bg-emerald-400/85'
                   : 'border-white/40 bg-white/30'
@@ -494,7 +491,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </div>
         </div>
 
-        {/* === CỤM NÚT VÒNG CUNG NGÓN CÁI BÊN PHẢI (THUMB ARC, KHOẢNG CÁCH >=12px, CÓ SAFE AREA) === */}
+        {/* === CỤM NÚT VÒNG CUNG NGÓN CÁI BÊN PHẢI (NỬA DƯỚI MÀN HÌNH, CÁCH MINIMAP >= 36px, KHOẢNG CÁCH NÚT >= 10px) === */}
         <div
           style={{
             right: 'calc(12px + env(safe-area-inset-right, 0px))',
@@ -504,13 +501,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           onTouchStart={stopTouchPropagation}
           onTouchMove={stopTouchPropagation}
           onContextMenu={(e) => e.preventDefault()}
-          className="pointer-events-none fixed z-30 h-[204px] w-[206px] touch-none"
+          className="pointer-events-none fixed z-30 h-[164px] w-[166px] touch-none"
         >
-          {/* 1. NÚT CHÍNH (64x64px) — Góc dưới phải: Thu thập / ⚔️ Tấn công / Hạ thủy thuyền (ẩn khi lái thuyền) */}
+          {/* 1. NÚT CHÍNH (56x56px) — Góc dưới cùng phải (bottom-3 right-3): Thu thập / ⚔️ Tấn công / Hạ thủy thuyền */}
           {!mountedBoatSnapshot && (
           <button
             type="button"
-            style={{ right: 4, bottom: 4 }}
+            style={{ right: 0, bottom: 0 }}
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -565,7 +562,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 ? 'Ném Bola'
                 : 'Thu thập hoặc Đánh'
             }
-            className={`pointer-events-auto absolute flex h-[64px] w-[64px] flex-col items-center justify-center rounded-full border-2 shadow-xl backdrop-blur-md select-none touch-none transition ${
+            className={`pointer-events-auto absolute flex h-[56px] w-[56px] flex-col items-center justify-center rounded-full border-2 shadow-xl backdrop-blur-md select-none touch-none transition ${
               harvestHeld
                 ? riddenDino
                   ? 'scale-95 ring-4 ring-rose-300/85 brightness-110'
@@ -580,27 +577,27 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 ? 'border-emerald-300 bg-emerald-500/75 text-slate-950 shadow-emerald-900/60'
                 : holdingBola || holdingSpyglass
                 ? 'border-yellow-300 bg-yellow-500/65 text-slate-950'
-                : 'border-amber-300/70 bg-amber-500/40 text-amber-100'
+                : 'border-amber-300/75 bg-amber-500/45 text-amber-100'
             }`}
           >
             {riddenDino ? (
-              <Swords className="w-6 h-6" />
+              <Swords className="w-5 h-5" />
             ) : holdingBoat ? (
-              <Sailboat className="w-6 h-6" />
+              <Sailboat className="w-5 h-5" />
             ) : holdingCryopodFilled ? (
-              <Snowflake className="w-6 h-6" />
+              <Snowflake className="w-5 h-5" />
             ) : holdingSpyglass ? (
-              <Binoculars className="w-6 h-6" />
+              <Binoculars className="w-5 h-5" />
             ) : holdingBuilding ? (
-              <Hammer className="w-6 h-6" />
+              <Hammer className="w-5 h-5" />
             ) : holdingTrap ? (
-              <Columns3 className="w-6 h-6" />
+              <Columns3 className="w-5 h-5" />
             ) : holdingBola ? (
-              <Orbit className="w-6 h-6" />
+              <Orbit className="w-5 h-5" />
             ) : (
-              <Pickaxe className="w-6 h-6" />
+              <Pickaxe className="w-5 h-5" />
             )}
-            <span className="text-[9px] font-extrabold leading-none mt-0.5">
+            <span className="text-[8.5px] font-extrabold leading-none mt-0.5">
               {riddenDino
                 ? 'Tấn công'
                 : holdingBoat
@@ -620,11 +617,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </button>
           )}
 
-          {/* 2. VÒNG CUNG TRONG — Trái nút chính (50x50px, cách 16px): Nhảy / Bay lên / Nổi lên (ẩn khi lái thuyền) */}
+          {/* 2. NÚT PHỤ 1 (42x42px) — Bên trái nút Thu thập (cách 10px): Nhảy / Bay lên / Nổi lên */}
           {!mountedBoatSnapshot && (
           <button
             type="button"
-            style={{ right: 84, bottom: 4 }}
+            style={{ right: 66, bottom: 4 }}
             onTouchStart={stopTouchPropagation}
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -645,83 +642,98 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               if (showVerticalControls) input?.setMobileAscend(false);
             }}
             aria-label={isFlyer ? 'Bay lên' : isAquatic ? 'Nổi lên' : 'Nhảy'}
-            className="pointer-events-auto absolute flex h-[50px] w-[50px] flex-col items-center justify-center rounded-full border-2 border-sky-300/70 bg-slate-950/72 text-white shadow-xl backdrop-blur-md active:scale-90 transition"
+            className="pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 border-sky-300/75 bg-slate-950/78 text-white shadow-xl backdrop-blur-md active:scale-90 transition"
           >
-            <ArrowUp className="w-5 h-5" />
-            <span className="text-[9px] font-bold leading-none">
+            <ArrowUp className="w-4 h-4" />
+            <span className="text-[8px] font-bold leading-none">
               {isFlyer ? 'Bay lên' : isAquatic ? 'Nổi lên' : 'Nhảy'}
             </span>
           </button>
           )}
 
-          {/* 3. VÒNG CUNG TRONG — Chéo trên trái (48x48px, cách 22px & 16px): Tương tác [E] (Chỉ sáng nổi bật khi gần mục tiêu hợp lệ) */}
-          <button
-            type="button"
-            style={{ right: 66, bottom: 68 }}
-            disabled={!interactActive}
-            onTouchStart={stopTouchPropagation}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              if (interactActive && interactAction) {
-                interactAction();
-              }
-            }}
-            aria-label={interactLabel}
-            className={`pointer-events-auto absolute flex h-[48px] w-[48px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md transition ${
-              interactActive ? 'active:scale-90' : 'cursor-default'
-            } ${interactClass}`}
-          >
-            {interactIcon}
-            <span className="text-[8.5px] font-extrabold leading-none mt-0.5 max-w-[44px] truncate">
-              {interactLabel}
-            </span>
-          </button>
+          {/* 3. NÚT PHỤ 2 (42x42px) — Phía trên-trái nút Thu thập: Tương tác [E] (CHỈ HIỆN KHI ĐỨNG GẦN MỤC TIÊU HỢP LỆ) */}
+          {interactActive && (
+            <button
+              type="button"
+              style={{ right: 56, bottom: 56 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                if (interactAction) {
+                  interactAction();
+                }
+              }}
+              aria-label={interactLabel}
+              className={`pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${interactClass}`}
+            >
+              {interactIcon}
+              <span className="text-[7.5px] font-extrabold leading-none mt-0.5 max-w-[38px] truncate">
+                {interactLabel}
+              </span>
+            </button>
+          )}
 
-          {/* 4. VÒNG CUNG TRONG — Ngay trên nút chính (46x46px, cách 16px): Chạy nhanh */}
+          {/* 4. NÚT PHỤ 3 (42x42px) — Phía trên nút Thu thập (cách 10px): Chạy nhanh */}
           <button
             type="button"
-            style={{ right: 6, bottom: 84 }}
+            style={{ right: 4, bottom: 66 }}
             onTouchStart={stopTouchPropagation}
             onPointerDown={(e) => {
               e.stopPropagation();
               input?.toggleMobileSprint();
             }}
             aria-label="Chạy nhanh"
-            className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+            className={`pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
               isSprinting
-                ? 'border-amber-300 bg-amber-500/45 text-amber-100 ring-2 ring-amber-300/50'
-                : 'border-white/25 bg-slate-950/65 text-slate-200'
+                ? 'border-amber-300 bg-amber-500/50 text-amber-100 ring-2 ring-amber-300/50'
+                : 'border-white/25 bg-slate-950/72 text-slate-200'
             }`}
           >
             <Footprints className="w-4 h-4" />
-            <span className="text-[9px] font-bold leading-none mt-0.5">Chạy</span>
+            <span className="text-[8px] font-bold leading-none mt-0.5">Chạy</span>
           </button>
 
-          {/* 5. VÒNG CUNG NGOÀI — Trên cùng bên phải (46x46px, cách Chạy 12px): Đèn pha Thuyền Máy / Kỹ năng [F] / Góc nhìn */}
+          {/* 5. NÚT PHỤ 4 (42x42px) — Mép phải phía trên nút Chạy (cách Chạy 10px, cách đáy Minimap >= 40px): Huýt sáo */}
+          <button
+            type="button"
+            style={{ right: 4, bottom: 118 }}
+            onTouchStart={stopTouchPropagation}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              input?.triggerWhistle();
+            }}
+            aria-label="Huýt sáo ra lệnh thú"
+            className="pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 border-cyan-400/70 bg-cyan-500/35 text-cyan-100 shadow-lg backdrop-blur-md active:scale-90 transition"
+          >
+            <Megaphone className="w-4 h-4 text-cyan-200" />
+            <span className="text-[7.5px] font-bold leading-none mt-0.5">Huýt</span>
+          </button>
+
+          {/* 6. NÚT NGỮ CẢNH (42x42px) — Đèn pha Thuyền Máy / Kỹ năng thú cưỡi [F] (nằm thấp bên trái Huýt sáo, không chạm Minimap) */}
           {mountedBoatSnapshot?.hasHeadlight ? (
             <button
               type="button"
-              style={{ right: 6, bottom: 142 }}
+              style={{ right: 56, bottom: 108 }}
               onTouchStart={stopTouchPropagation}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onToggleBoatHeadlight(mountedBoatSnapshot.id);
               }}
               aria-label="Bật tắt đèn pha thuyền"
-              className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+              className={`pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
                 mountedBoatSnapshot.headlightOn
                   ? 'border-amber-300 bg-amber-500/60 text-amber-50 ring-2 ring-amber-300/60'
-                  : 'border-white/25 bg-slate-950/70 text-slate-200'
+                  : 'border-white/25 bg-slate-950/75 text-slate-200'
               }`}
             >
               <Lightbulb className="w-4 h-4 text-amber-200" />
-              <span className="text-[8.5px] font-extrabold leading-none mt-0.5">Đèn pha</span>
+              <span className="text-[7.5px] font-extrabold leading-none mt-0.5">Đèn pha</span>
             </button>
           ) : riddenDino?.skillName ? (
             <button
               type="button"
-              style={{ right: 6, bottom: 142 }}
+              style={{ right: 56, bottom: 108 }}
               disabled={riddenDino.skillCooldown > 0}
               onTouchStart={stopTouchPropagation}
               onPointerDown={(e) => {
@@ -729,119 +741,86 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 if (riddenDino.skillCooldown <= 0) onUseSkill();
               }}
               aria-label="Kỹ năng đặc biệt"
-              className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+              className={`pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
                 riddenDino.skillCooldown > 0
                   ? 'border-white/20 bg-slate-900/75 text-slate-400'
-                  : 'border-fuchsia-300 bg-gradient-to-br from-fuchsia-600/70 to-amber-500/60 text-white shadow-fuchsia-950/60'
+                  : 'border-fuchsia-300 bg-gradient-to-br from-fuchsia-600/75 to-amber-500/65 text-white shadow-fuchsia-950/60'
               }`}
             >
               <Flame className="w-4 h-4 text-amber-200" />
-              <span className="text-[8.5px] font-extrabold leading-none mt-0.5">
+              <span className="text-[7.5px] font-extrabold leading-none mt-0.5">
                 {riddenDino.skillCooldown > 0
                   ? `${Math.ceil(riddenDino.skillCooldown)}s`
                   : 'Kỹ năng'}
               </span>
             </button>
-          ) : !riddenDino && !mountedBoatSnapshot ? (
-            <button
-              type="button"
-              style={{ right: 6, bottom: 142 }}
-              onTouchStart={stopTouchPropagation}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                toggleCameraMode();
-              }}
-              aria-label="Đổi góc nhìn"
-              className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-white/25 bg-slate-950/65 text-slate-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-            >
-              <Eye className="w-4 h-4 text-emerald-300" />
-              <span className="text-[9px] font-bold leading-none mt-0.5">
-                {cameraMode === 'first' ? '1P' : '3P'}
-              </span>
-            </button>
           ) : null}
 
-          {/* 6. VÒNG CUNG NGOÀI — Trên Tương tác (46x46px, cách 12px): Huýt sáo ra lệnh đàn thú */}
-          <button
-            type="button"
-            style={{ right: 66, bottom: 128 }}
-            onTouchStart={stopTouchPropagation}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              input?.triggerWhistle();
-            }}
-            aria-label="Huýt sáo ra lệnh thú"
-            className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-cyan-400/65 bg-cyan-500/30 text-cyan-100 shadow-lg backdrop-blur-md active:scale-90 transition"
-          >
-            <Megaphone className="w-4 h-4 text-cyan-200" />
-            <span className="text-[8.5px] font-bold leading-none mt-0.5">Huýt sáo</span>
-          </button>
-
-          {/* 7. VÒNG CUNG NGOÀI — Trái Tương tác (46x46px, cách 12px): Cắp thú / Xoay 90° / Nhắm 3x */}
+          {/* 7. NÚT NGỮ CẢNH PHỤ (42x42px) — Cắp thú / Xoay 90° / Nhắm 3x */}
           {riddenDino?.canCarry ? (
             <button
               type="button"
-              style={{ right: 126, bottom: 68 }}
+              style={{ right: 108, bottom: 56 }}
               onTouchStart={stopTouchPropagation}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onToggleCarry();
               }}
               aria-label="Cắp thú"
-              className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+              className={`pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
                 riddenDino.carriedDinoName
                   ? 'border-fuchsia-300 bg-fuchsia-500/50 text-fuchsia-100'
                   : 'border-sky-300/80 bg-sky-500/40 text-sky-100'
               }`}
             >
               <Bird className="w-4 h-4" />
-              <span className="text-[8.5px] font-bold leading-none mt-0.5">
+              <span className="text-[7.5px] font-bold leading-none mt-0.5">
                 {riddenDino.carriedDinoName ? 'Thả thú' : 'Cắp thú'}
               </span>
             </button>
           ) : !riddenDino && !mountedBoatSnapshot && (holdingBuilding || holdingBoat) ? (
             <button
               type="button"
-              style={{ right: 126, bottom: 68 }}
+              style={{ right: 108, bottom: 56 }}
               onTouchStart={stopTouchPropagation}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onRotateBuilding();
               }}
               aria-label={holdingBoat ? 'Xoay hướng thuyền' : 'Xoay công trình 90 độ'}
-              className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-emerald-400/80 bg-emerald-500/40 text-emerald-100 shadow-lg backdrop-blur-md active:scale-90 transition"
+              className="pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 border-emerald-400/80 bg-emerald-500/40 text-emerald-100 shadow-lg backdrop-blur-md active:scale-90 transition"
             >
               <RotateCw className="w-4 h-4" />
-              <span className="text-[8.5px] font-bold leading-none mt-0.5">
+              <span className="text-[7.5px] font-bold leading-none mt-0.5">
                 {holdingBoat ? 'Xoay' : 'Xoay 90°'}
               </span>
             </button>
           ) : !riddenDino && !mountedBoatSnapshot && holdingSpyglass ? (
             <button
               type="button"
-              style={{ right: 126, bottom: 68 }}
+              style={{ right: 108, bottom: 56 }}
               onTouchStart={stopTouchPropagation}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 toggleSpyglassZoom();
               }}
               aria-label="Nhắm Ống nhòm"
-              className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
+              className={`pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md active:scale-90 transition ${
                 isSpyglassZoomed
                   ? 'border-amber-300 bg-amber-500/50 text-amber-100'
                   : 'border-amber-400/75 bg-slate-950/75 text-amber-200'
               }`}
             >
               <Binoculars className="w-4 h-4" />
-              <span className="text-[8.5px] font-bold leading-none mt-0.5">Nhắm</span>
+              <span className="text-[7.5px] font-bold leading-none mt-0.5">Nhắm</span>
             </button>
           ) : null}
 
-          {/* 8. VÒNG CUNG NGOÀI — Trái nút Nhảy (46x46px, cách 12px): Hạ cánh / Lặn xuống (chỉ hiện khi cưỡi thú bay/bơi) */}
+          {/* 8. Hạ cánh / Lặn xuống (42x42px, bên trái nút Nhảy, chỉ hiện khi cưỡi thú bay/bơi) */}
           {showVerticalControls && (
             <button
               type="button"
-              style={{ right: 146, bottom: 6 }}
+              style={{ right: 116, bottom: 4 }}
               onTouchStart={stopTouchPropagation}
               onPointerDown={(e) => {
                 e.stopPropagation();
@@ -854,10 +833,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               onPointerLeave={() => input?.setMobileDescend(false)}
               onPointerCancel={() => input?.setMobileDescend(false)}
               aria-label={isFlyer ? 'Hạ cánh' : 'Lặn xuống'}
-              className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 border-amber-300/70 bg-slate-950/75 text-amber-200 shadow-xl backdrop-blur-md active:scale-90 transition"
+              className="pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 border-amber-300/70 bg-slate-950/78 text-amber-200 shadow-xl backdrop-blur-md active:scale-90 transition"
             >
-              <ArrowDown className="w-5 h-5" />
-              <span className="text-[8.5px] font-bold leading-none">
+              <ArrowDown className="w-4 h-4" />
+              <span className="text-[8px] font-bold leading-none">
                 {isFlyer ? 'Hạ cánh' : 'Lặn'}
               </span>
             </button>

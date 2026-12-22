@@ -29,6 +29,9 @@ export const App: React.FC = () => {
   const engineRef = useRef<Engine | null>(null);
   const [inputManager, setInputManager] = useState<InputManager | null>(null);
   const [hasTouch, setHasTouch] = useState<boolean>(detectTouchDevice);
+  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 920 : false
+  );
   const [inventoryInitialTab, setInventoryInitialTab] = useState<
     'inventory' | 'crafting' | 'engrams' | 'dinodex'
   >('inventory');
@@ -60,7 +63,10 @@ export const App: React.FC = () => {
   const closeObeliskModal = useGameStore((s) => s.closeObeliskModal);
 
   useEffect(() => {
-    const onResize = () => setHasTouch(detectTouchDevice());
+    const onResize = () => {
+      setHasTouch(detectTouchDevice());
+      setIsNarrowViewport(window.innerWidth < 920);
+    };
     const blockGesture = (e: Event) => e.preventDefault();
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
@@ -94,6 +100,11 @@ export const App: React.FC = () => {
     if (controlMode === 'pc') return false;
     return hasTouch;
   }, [controlMode, hasTouch]);
+
+  const isCompactMobile = useMemo(() => {
+    if (controlMode === 'pc') return false;
+    return isMobileMode || isNarrowViewport;
+  }, [controlMode, isMobileMode, isNarrowViewport]);
 
   const handleContinueGame = () => {
     engineRef.current?.loadSavedGame();
@@ -483,6 +494,7 @@ export const App: React.FC = () => {
         <>
           <HUD
             isMobileMode={isMobileMode}
+            isCompactMobile={isCompactMobile}
             onOpenMenu={handleOpenSettings}
             onOpenLobby={handleOpenLobby}
             onSavePersonalAndReturn={handleSavePersonalAndReturn}
@@ -508,8 +520,13 @@ export const App: React.FC = () => {
             onReleaseShoulderPet={handleReleaseShoulder}
             onRequestLock={handleRequestLock}
           />
-          <ChatBox isMobileMode={isMobileMode} onSendChat={handleSendChat} />
+          <ChatBox
+            isMobileMode={isMobileMode}
+            isCompactMobile={isCompactMobile}
+            onSendChat={handleSendChat}
+          />
           <Hotbar
+            isCompactMobile={isCompactMobile}
             onDismount={handleDismountDino}
             onExitBoat={handleExitBoat}
             onToggleBoatHeadlight={handleToggleBoatHeadlight}

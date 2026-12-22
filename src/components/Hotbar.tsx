@@ -16,6 +16,7 @@ import { RifleAmmoKey } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
 interface HotbarProps {
+  isCompactMobile?: boolean;
   onDismount?: () => void;
   onExitBoat?: () => void;
   onToggleBoatHeadlight?: (boatId: string) => void;
@@ -24,6 +25,7 @@ interface HotbarProps {
 }
 
 export const Hotbar: React.FC<HotbarProps> = ({
+  isCompactMobile = false,
   onDismount,
   onExitBoat,
   onToggleBoatHeadlight,
@@ -245,10 +247,14 @@ export const Hotbar: React.FC<HotbarProps> = ({
 
   return (
     <div
-      style={{ bottom: 'calc(10px + env(safe-area-inset-bottom, 0px))' }}
+      style={{
+        bottom: isCompactMobile
+          ? 'calc(8px + env(safe-area-inset-bottom, 0px))'
+          : 'calc(10px + env(safe-area-inset-bottom, 0px))',
+      }}
       className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 select-none max-w-[96vw]"
     >
-      {activeHotbarIndex === null && (
+      {activeHotbarIndex === null && !isCompactMobile && (
         <div className="pointer-events-none flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/70 px-3 py-0.5 text-[10px] font-semibold text-slate-300 backdrop-blur-md shadow">
           <span>Tay không (Fist)</span>
           <span className="text-slate-400">• Hái quả / Đấm gây Mê</span>
@@ -258,7 +264,9 @@ export const Hotbar: React.FC<HotbarProps> = ({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
-          className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-slate-950/80 px-3 py-0.5 text-[11px] font-semibold text-slate-100 backdrop-blur-md shadow"
+          className={`pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/15 bg-slate-950/85 font-semibold text-slate-100 backdrop-blur-md shadow ${
+            isCompactMobile ? 'px-2.5 py-0.5 text-[10px]' : 'px-3 py-0.5 text-[11px]'
+          }`}
         >
           <span>
             {activeItem.cryoData
@@ -383,7 +391,9 @@ export const Hotbar: React.FC<HotbarProps> = ({
       <div
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
-        className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 rounded-2xl border border-white/15 bg-slate-950/70 p-1.5 backdrop-blur-md shadow-2xl"
+        className={`pointer-events-auto flex items-center border border-white/15 bg-slate-950/78 backdrop-blur-md shadow-2xl ${
+          isCompactMobile ? 'gap-1.5 rounded-xl p-1' : 'gap-1 sm:gap-1.5 rounded-2xl p-1.5'
+        }`}
       >
         {hotbar.map((uid, idx) => {
           const item = uid ? items.find((it) => it.uid === uid) ?? null : null;
@@ -412,14 +422,18 @@ export const Hotbar: React.FC<HotbarProps> = ({
                   ? `${item.cryoData ? `Cryopod: ${item.cryoData.displayName}` : ITEMS[item.itemId].name} (Phím ${idx + 1}${isSelected ? ' • Bấm lại để về Tay không' : ''})`
                   : `Ô trống ${idx + 1}${isSelected ? ' • Bấm lại để bỏ chọn' : ''}`
               }
-              className={`relative flex min-w-[44px] min-h-[44px] h-11 w-11 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-xl border-2 transition cursor-pointer active:scale-95 ${
+              className={`relative flex flex-col items-center justify-center rounded-xl border-2 transition cursor-pointer active:scale-95 ${
+                isCompactMobile
+                  ? 'min-w-[42px] min-h-[42px] h-[42px] w-[42px]'
+                  : 'min-w-[44px] min-h-[44px] h-11 w-11 sm:h-14 sm:w-14'
+              } ${
                 isSelected
                   ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_12px_rgba(52,211,153,0.45)] -translate-y-0.5'
-                  : 'border-white/15 bg-slate-900/75 hover:border-white/30'
+                  : 'border-white/15 bg-slate-900/80 hover:border-white/30'
               }`}
             >
               <span
-                className={`absolute top-0.5 left-1 text-[9px] font-bold leading-none ${
+                className={`absolute top-0.5 left-1 text-[8px] sm:text-[9px] font-bold leading-none ${
                   isSelected ? 'text-emerald-300' : 'text-slate-400'
                 }`}
               >
@@ -428,13 +442,22 @@ export const Hotbar: React.FC<HotbarProps> = ({
 
               {item ? (
                 <>
-                  <ItemIcon itemId={item.itemId} className="w-5 h-5 sm:w-6 sm:h-6" />
-                  <span className="mt-0.5 hidden sm:block max-w-[48px] truncate text-[9px] font-medium text-slate-200 leading-none">
-                    {item.cryoData ? item.cryoData.name : ITEMS[item.itemId].shortName}
-                  </span>
+                  <ItemIcon
+                    itemId={item.itemId}
+                    className={isCompactMobile ? 'w-[18px] h-[18px]' : 'w-5 h-5 sm:w-6 sm:h-6'}
+                  />
+                  {!isCompactMobile && (
+                    <span className="mt-0.5 hidden sm:block max-w-[48px] truncate text-[9px] font-medium text-slate-200 leading-none">
+                      {item.cryoData ? item.cryoData.name : ITEMS[item.itemId].shortName}
+                    </span>
+                  )}
 
                   {ITEMS[item.itemId].stackable && (
-                    <span className="absolute bottom-0.5 right-1 rounded bg-slate-950/80 px-1 text-[10px] font-bold text-white tabular-nums leading-tight">
+                    <span
+                      className={`absolute bottom-0.5 right-0.5 rounded bg-slate-950/85 px-1 font-bold text-white tabular-nums leading-tight ${
+                        isCompactMobile ? 'text-[9px]' : 'text-[10px]'
+                      }`}
+                    >
                       {item.quantity}
                     </span>
                   )}

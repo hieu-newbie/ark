@@ -4,6 +4,7 @@ import { useGameStore } from '../store/gameStore';
 
 interface ChatBoxProps {
   isMobileMode: boolean;
+  isCompactMobile?: boolean;
   onSendChat: (text: string) => void;
 }
 
@@ -14,7 +15,11 @@ const QUICK_CHATS = [
   'Về căn cứ!',
 ];
 
-export const ChatBox: React.FC<ChatBoxProps> = ({ isMobileMode, onSendChat }) => {
+export const ChatBox: React.FC<ChatBoxProps> = ({
+  isMobileMode,
+  isCompactMobile = false,
+  onSendChat,
+}) => {
   const chatMessages = useGameStore((s) => s.chatMessages);
   const isChatOpen = useGameStore((s) => s.isChatOpen);
   const setChatOpen = useGameStore((s) => s.setChatOpen);
@@ -24,23 +29,33 @@ export const ChatBox: React.FC<ChatBoxProps> = ({ isMobileMode, onSendChat }) =>
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isSettingsOpen = useGameStore((s) => s.isSettingsOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
+  const isTamedDinosOpen = useGameStore((s) => s.isTamedDinosOpen);
   const isLobbyOpen = useGameStore((s) => s.isLobbyOpen);
   const activeDinoModalId = useGameStore((s) => s.activeDinoModalId);
   const activeStationId = useGameStore((s) => s.activeStationId);
+  const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
+  const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
+  const activeObeliskId = useGameStore((s) => s.activeObeliskId);
 
   const [draft, setDraft] = useState('');
   const [recentActive, setRecentActive] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
+  const compact = isMobileMode || isCompactMobile;
+
   const anyModalOpen =
     isDead ||
     isInventoryOpen ||
     isSettingsOpen ||
     isWorldMapOpen ||
+    isTamedDinosOpen ||
     isLobbyOpen ||
     Boolean(activeDinoModalId) ||
-    Boolean(activeStationId);
+    Boolean(activeStationId) ||
+    Boolean(activeBoatModalId) ||
+    Boolean(activeSupplyDropId) ||
+    Boolean(activeObeliskId);
 
   useEffect(() => {
     if (chatMessages.length === 0) return;
@@ -80,10 +95,10 @@ export const ChatBox: React.FC<ChatBoxProps> = ({ isMobileMode, onSendChat }) =>
   return (
     <div
       style={
-        isMobileMode
+        compact
           ? {
               left: 'calc(12px + env(safe-area-inset-left, 0px))',
-              bottom: 'calc(154px + env(safe-area-inset-bottom, 0px))',
+              bottom: 'calc(144px + env(safe-area-inset-bottom, 0px))',
             }
           : {
               left: 'calc(12px + env(safe-area-inset-left, 0px))',
@@ -91,51 +106,76 @@ export const ChatBox: React.FC<ChatBoxProps> = ({ isMobileMode, onSendChat }) =>
       }
       onPointerDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
-      className={`pointer-events-none fixed z-20 flex flex-col gap-1.5 transition-opacity duration-500 ${
-        isMobileMode
-          ? 'w-[220px] sm:w-[260px]'
+      className={`pointer-events-none fixed z-30 flex flex-col gap-1.5 transition-opacity duration-500 ${
+        compact
+          ? isChatOpen
+            ? 'w-[250px]'
+            : 'w-auto'
           : 'top-[112px] xl:top-[76px] w-[285px] sm:w-[310px]'
-      } ${dimmed ? 'opacity-55 hover:opacity-100' : 'opacity-100'}`}
+      } ${dimmed ? 'opacity-70 hover:opacity-100' : 'opacity-100'}`}
     >
-      {/* Nút mở Chat nhanh */}
+      {/* Nút mở Chat nhanh: trên Mobile là nút tròn nhỏ gọn 34x34px phía trên Joystick, hoàn toàn tách rời bảng chỉ số */}
       <div className="pointer-events-auto flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setChatOpen(!isChatOpen)}
-          title={isMobileMode ? 'Mở Chat nhanh' : 'Mở khung Chat (Phím Enter)'}
-          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold backdrop-blur-md active:scale-95 transition cursor-pointer ${
-            isChatOpen
-              ? 'border-sky-400/80 bg-sky-950/90 text-sky-100'
-              : 'border-white/15 bg-slate-950/65 text-slate-200 hover:bg-slate-900/85'
-          }`}
-        >
-          <MessageSquare className="w-3.5 h-3.5 text-sky-300" />
-          <span>{isMobileMode ? 'Chat' : 'Chat [Enter]'}</span>
-          {mpRole !== 'solo' && mpRoomCode && (
-            <span className="rounded bg-emerald-500/25 border border-emerald-400/40 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200">
-              {mpRoomCode}
-            </span>
-          )}
-        </button>
+        {compact ? (
+          <button
+            type="button"
+            onClick={() => setChatOpen(!isChatOpen)}
+            aria-label="Mở Chat nhanh"
+            title="Mở Chat nhanh"
+            className={`relative flex h-[34px] w-[34px] items-center justify-center rounded-full border shadow-lg backdrop-blur-md active:scale-95 transition cursor-pointer ${
+              isChatOpen
+                ? 'border-sky-400/90 bg-sky-950/90 text-sky-100'
+                : 'border-white/20 bg-slate-950/80 text-sky-300 hover:bg-slate-900/90'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            {recentActive && !isChatOpen && (
+              <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950" />
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setChatOpen(!isChatOpen)}
+            title="Mở khung Chat (Phím Enter)"
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold backdrop-blur-md active:scale-95 transition cursor-pointer ${
+              isChatOpen
+                ? 'border-sky-400/80 bg-sky-950/90 text-sky-100'
+                : 'border-white/15 bg-slate-950/65 text-slate-200 hover:bg-slate-900/85'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-sky-300" />
+            <span>Chat [Enter]</span>
+            {mpRole !== 'solo' && mpRoomCode && (
+              <span className="rounded bg-emerald-500/25 border border-emerald-400/40 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200">
+                {mpRoomCode}
+              </span>
+            )}
+          </button>
+        )}
 
         {isChatOpen && (
           <button
             type="button"
             onClick={() => setChatOpen(false)}
             aria-label="Đóng khung chat"
-            className="flex min-w-[40px] min-h-[40px] h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-slate-300 hover:bg-slate-900 active:scale-95 transition cursor-pointer"
+            className={`flex items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-slate-300 hover:bg-slate-900 active:scale-95 transition cursor-pointer ${
+              compact ? 'h-[34px] w-[34px]' : 'min-w-[40px] min-h-[40px] h-10 w-10'
+            }`}
           >
             <X className="w-4 h-4" />
           </button>
         )}
       </div>
 
-      {/* Danh sách tin nhắn */}
-      {visibleMessages.length > 0 && (
+      {/* Danh sách tin nhắn (trên Mobile chỉ hiện khi đang mở hoặc vừa có tin mới) */}
+      {visibleMessages.length > 0 && (!compact || isChatOpen || recentActive) && (
         <div
           ref={listRef}
-          className={`rounded-2xl border border-white/10 bg-slate-950/70 backdrop-blur-md px-2.5 py-2 space-y-1 text-[11px] sm:text-xs leading-snug ${
-            isChatOpen ? 'pointer-events-auto max-h-[160px] overflow-y-auto' : 'max-h-[108px] overflow-hidden'
+          className={`rounded-2xl border border-white/15 bg-slate-950/82 backdrop-blur-md px-2.5 py-1.5 space-y-1 text-[11px] leading-snug ${
+            compact ? 'max-w-[230px]' : ''
+          } ${
+            isChatOpen ? 'pointer-events-auto max-h-[120px] overflow-y-auto' : 'max-h-[82px] overflow-hidden'
           }`}
         >
           {visibleMessages.map((msg) => (
