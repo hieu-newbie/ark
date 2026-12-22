@@ -32,6 +32,15 @@ interface BurstParticle {
 const MAX_AMBIENT_PC = 150;
 const MAX_AMBIENT_MOBILE = 70;
 const MAX_BURST = 120;
+const MAX_FECES_FLY_PILES = 16;
+const MAX_FECES_FLIES = MAX_FECES_FLY_PILES * 2;
+
+export interface FecesFlyAnchor {
+  x: number;
+  y: number;
+  z: number;
+  phase: number;
+}
 
 /**
  * Hệ thống Hạt Môi Trường & Tác Động InstancedMesh (GPU-friendly, 0 cấp phát rác bộ nhớ trong vòng lặp):
@@ -49,6 +58,7 @@ export class ParticleSystem {
   private readonly burstMesh: THREE.InstancedMesh;
   private readonly burstPool: BurstParticle[] = [];
   private burstCursor = 0;
+  private readonly fecesFlyMesh: THREE.InstancedMesh;
 
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
@@ -127,6 +137,21 @@ export class ParticleSystem {
       });
     }
     this.group.add(this.burstMesh);
+
+    // 3. InstancedMesh 2 đốm hạt bay vòng nhẹ phía trên các bãi phân gần người chơi (<= 18m)
+    const flyGeom = new THREE.IcosahedronGeometry(0.036, 0);
+    const flyMat = new THREE.MeshBasicMaterial({
+      color: 0xd9f99d,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    this.fecesFlyMesh = new THREE.InstancedMesh(flyGeom, flyMat, MAX_FECES_FLIES);
+    this.fecesFlyMesh.frustumCulled = false;
+    this.fecesFlyMesh.castShadow = false;
+    this.fecesFlyMesh.receiveShadow = false;
+    this.fecesFlyMesh.count = 0;
+    this.group.add(this.fecesFlyMesh);
 
     this.applyQuality(quality);
   }
@@ -340,10 +365,47 @@ export class ParticleSystem {
     }
   }
 
+  /** Cập nhật 2 đốm hạt nhỏ bay vòng nhẹ phía trên mỗi bãi phân trong bán kính 18m (0 cấp phát GC) */
+  public updateFecesFlies(elapsed: number, piles: ReadonlyArray<FecesFlyAnchor>): void {
+    const pileCount = Math.min(piles.length, MAX_FECES_FLY_PILES);
+    if (pileCount === 0) {
+      if (this.fecesFlyMesh.count !== 0) {
+        this.fecesFlyMesh.count = 0;
+      }
+      return;
+    }
+
+    let idx = 0;
+    for (let i = 0; i < pileCount; i++) {
+      const p = piles[i];
+      for (let f = 0; f < 2; f++) {
+        const speed = f === 0 ? 3.2 : -2.65;
+        const ang = elapsed * speed + p.phase + f * Math.PI;
+        const radius = f === 0 ? 0.28 : 0.21;
+        const hoverY = 0.44 + f * 0.14 + Math.sin(elapsed * 4.4 + p.phase + f * 2.1) * 0.08;
+        this.dummy.position.set(
+          p.x + Math.cos(ang) * radius,
+          p.y + hoverY,
+          p.z + Math.sin(ang) * radius
+        );
+        this.dummy.rotation.set(0, ang, 0);
+        this.dummy.scale.setScalar(f === 0 ? 1.0 : 0.82);
+        this.dummy.updateMatrix();
+        this.fecesFlyMesh.setMatrixAt(idx, this.dummy.matrix);
+        idx += 1;
+      }
+    }
+
+    this.fecesFlyMesh.count = idx;
+    this.fecesFlyMesh.instanceMatrix.needsUpdate = true;
+  }
+
   public dispose(): void {
     this.ambientMesh.geometry.dispose();
     (this.ambientMesh.material as THREE.Material).dispose();
     this.burstMesh.geometry.dispose();
     (this.burstMesh.material as THREE.Material).dispose();
+    this.fecesFlyMesh.geometry.dispose();
+    (this.fecesFlyMesh.material as THREE.Material).dispose();
   }
 }

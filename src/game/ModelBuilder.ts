@@ -21,6 +21,7 @@ import {
   getIvoryMaterial,
   getLavaCracksEmissiveTexture,
   getSaddleMaterialSet,
+  getSharedFecesMaterial,
   getTekVariantMaterials,
   MaterialCache,
 } from './MaterialCache';
@@ -4884,4 +4885,64 @@ export function buildGlbDinoModel(
     glbRoot: modelHolder,
     glbAnimations: animations,
   };
+}
+
+let cachedSharedFecesGeometry: THREE.BufferGeometry | null = null;
+
+/**
+ * Tạo sẵn 1 BufferGeometry duy nhất hình khối xoắn 3 tầng (kích thước ~0.5 đơn vị)
+ * dùng chung cho cả bãi phân tự nhiên theo chunk lẫn phân do khủng long thải ra.
+ */
+export function getSharedFecesGeometry(): THREE.BufferGeometry {
+  if (cachedSharedFecesGeometry) return cachedSharedFecesGeometry;
+
+  // Hồ sơ mặt cắt xoắn 3 tầng rõ khối (đáy rộng -> tầng giữa -> chóp nhọn uốn nhẹ)
+  const profile: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.24, 0.0),
+    new THREE.Vector2(0.27, 0.055),
+    new THREE.Vector2(0.25, 0.125),
+    new THREE.Vector2(0.185, 0.16), // rãnh thắt tầng 1 -> 2
+    new THREE.Vector2(0.215, 0.215),
+    new THREE.Vector2(0.19, 0.285),
+    new THREE.Vector2(0.125, 0.32), // rãnh thắt tầng 2 -> 3
+    new THREE.Vector2(0.145, 0.365),
+    new THREE.Vector2(0.1, 0.425),
+    new THREE.Vector2(0.045, 0.475),
+    new THREE.Vector2(0.0, 0.5),
+  ];
+  const geom = new THREE.LatheGeometry(profile, 12);
+
+  // Uốn xoắn nhẹ theo chiều cao Y để tạo hình xoắn ốc 3 tầng tự nhiên dễ nhận ra
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const t = Math.min(1, Math.max(0, y / 0.5));
+    const swirlAngle = t * Math.PI * 3.1;
+    const swirlOffset = 0.028 * Math.sin(t * Math.PI);
+    const tipLean = t * t * 0.045;
+    pos.setXYZ(
+      i,
+      x + Math.cos(swirlAngle) * swirlOffset + tipLean,
+      y,
+      z + Math.sin(swirlAngle) * swirlOffset
+    );
+  }
+  pos.needsUpdate = true;
+  geom.computeVertexNormals();
+  cachedSharedFecesGeometry = geom;
+  return geom;
+}
+
+/**
+ * Dựng 1 Mesh phân nhẹ máy dùng chung BufferGeometry & MaterialCache (tắt bóng hoàn toàn).
+ */
+export function createSharedFecesMesh(): THREE.Mesh {
+  const mesh = new THREE.Mesh(getSharedFecesGeometry(), getSharedFecesMaterial());
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.userData = { isSharedGeom: true, isFecesMesh: true };
+  return mesh;
 }

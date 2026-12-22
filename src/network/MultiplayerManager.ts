@@ -117,6 +117,7 @@ export interface WorldSnapshotPayload {
   tamedDinos: SerializedTamedDino[];
   wildDinos: NetDinoState[];
   depletedResourceIds: string[];
+  collectedFeces?: Array<{ id: string; respawnSec: number }>;
 }
 
 export interface LocalPlayerPose {
@@ -178,6 +179,7 @@ type NetPacket =
   | { type: 'boat_state'; boat: SerializedBoat }
   | { type: 'resource_hit'; resourceId: string; damage: number; depleted: boolean }
   | { type: 'resources_trampled'; resourceIds: string[] }
+  | { type: 'feces_state'; fecesId: string; collected: boolean; respawnSec: number }
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
   | { type: 'dino_bola'; dinoId: string }
   | {
@@ -241,6 +243,7 @@ export interface MultiplayerHandlers {
   applyRemoteBoatState: (boat: SerializedBoat) => void;
   applyRemoteResourceHit: (resourceId: string, damage: number, depleted: boolean) => void;
   applyRemoteResourcesTrampled: (resourceIds: string[]) => void;
+  applyRemoteFecesState?: (fecesId: string, collected: boolean, respawnSec: number) => void;
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
   applyRemoteDinoBola: (dinoId: string) => void;
   applyRemoteDinoBalm: (dinoId: string, multiplier: number) => void;
@@ -873,6 +876,12 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'feces_state') {
+      this.handlers.applyRemoteFecesState?.(packet.fecesId, packet.collected, packet.respawnSec);
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
     if (packet.type === 'dino_hit') {
       this.handlers.applyRemoteDinoHit(packet.hit);
       return;
@@ -1135,6 +1144,11 @@ export class MultiplayerManager {
 
     if (packet.type === 'resources_trampled') {
       this.handlers.applyRemoteResourcesTrampled(packet.resourceIds);
+      return;
+    }
+
+    if (packet.type === 'feces_state') {
+      this.handlers.applyRemoteFecesState?.(packet.fecesId, packet.collected, packet.respawnSec);
       return;
     }
 
@@ -1419,6 +1433,11 @@ export class MultiplayerManager {
 
   public emitResourceHit(resourceId: string, damage: number, depleted: boolean): void {
     this.sendEvent({ type: 'resource_hit', resourceId, damage, depleted });
+  }
+
+  public emitFecesState(fecesId: string, collected: boolean, respawnSec: number): void {
+    if (this.role === 'solo') return;
+    this.sendEvent({ type: 'feces_state', fecesId, collected, respawnSec });
   }
 
   public emitPlayerShot(shot: NetPlayerShotPayload): void {

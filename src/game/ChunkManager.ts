@@ -6,7 +6,9 @@ import {
   getTerrainColorRGB,
   getTerrainHeight,
   getTerrainSlopeAngles,
+  WATER_LEVEL,
 } from './BiomeSystem';
+import { createSharedFecesMesh } from './ModelBuilder';
 import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 import { getWorldSeed } from './WorldGenerator';
 import type { WorldResourceNode } from './World';
@@ -40,6 +42,17 @@ export interface ChunkTrunkCollider {
   radius: number;
 }
 
+export interface ChunkFecesPile {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  mesh: THREE.Mesh;
+  collected: boolean;
+  respawnTimer: number;
+  phase: number;
+}
+
 export interface WorldChunk {
   key: string;
   cx: number;
@@ -47,6 +60,7 @@ export interface WorldChunk {
   group: THREE.Group;
   terrainMesh: THREE.Mesh;
   resources: WorldResourceNode[];
+  fecesPiles: ChunkFecesPile[];
   bgForestMeshes: THREE.InstancedMesh[];
   seaRockMesh: THREE.InstancedMesh | null;
   trunks: ChunkTrunkCollider[];
@@ -512,6 +526,7 @@ export class ChunkManager {
       group,
       terrainMesh,
       resources: [],
+      fecesPiles: [],
       bgForestMeshes: [],
       seaRockMesh: null,
       trunks: [],
@@ -579,6 +594,19 @@ export class ChunkManager {
         worldSeed,
         chunk.group,
         enableShadows
+      );
+    }
+
+    // 4. Rải 2–4 bãi phân tự nhiên mật độ vừa phải (cách nhau >= 30m) trên Bãi biển, Rừng rậm & Đầm lầy
+    if (chunk.maxHeight >= WATER_LEVEL - 0.2) {
+      this.populateChunkNaturalFeces(
+        chunk.cx,
+        chunk.cz,
+        minX,
+        minZ,
+        worldSeed,
+        chunk.fecesPiles,
+        chunk.group
       );
     }
 
@@ -1330,6 +1358,67 @@ export class ChunkManager {
     return mesh;
   }
 
+  /**
+   * Rải 2–4 bãi phân tự nhiên trên mỗi chunk 128x128 thuộc Bãi biển, Rừng rậm hoặc Đầm lầy:
+   * - Xác định theo worldSeed, cách nhau tối thiểu 30 đơn vị (mật độ vừa phải, không dày đặc).
+   * - Đặt trên mặt đất khô hoặc bùn nông (terrainHeight >= WATER_LEVEL - 0.2).
+   * - Dùng chung 1 BufferGeometry + 1 MeshStandardMaterial từ MaterialCache, tắt hoàn toàn bóng để nhẹ máy.
+   */
+  private populateChunkNaturalFeces(
+    cx: number,
+    cz: number,
+    minX: number,
+    minZ: number,
+    worldSeed: number,
+    outPiles: ChunkFecesPile[],
+    chunkGroup: THREE.Group
+  ): void {
+    const rand = createChunkPrng(worldSeed, cx, cz, 409);
+    const targetCount = 2 + Math.floor(rand() * 3); // 2..4 bãi mỗi chunk
+    const minSpacingSq = 30 * 30;
+
+    for (let attempt = 0; attempt < 32 && outPiles.length < targetCount; attempt++) {
+      const x = minX + 8 + rand() * (CHUNK_SIZE - 16);
+      const z = minZ + 8 + rand() * (CHUNK_SIZE - 16);
+      const biome = getBiomeAt(x, z);
+      if (biome !== 'beach' && biome !== 'jungle' && biome !== 'swamp') continue;
+
+      const y = getTerrainHeight(x, z);
+      if (y < WATER_LEVEL - 0.2) continue;
+
+      let tooClose = false;
+      for (let k = 0; k < outPiles.length; k++) {
+        const dx = outPiles[k].x - x;
+        const dz = outPiles[k].z - z;
+        if (dx * dx + dz * dz < minSpacingSq) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+
+      const mesh = createSharedFecesMesh();
+      const s = 0.94 + rand() * 0.22;
+      mesh.scale.setScalar(s);
+      mesh.position.set(x, y + 0.01, z);
+      mesh.rotation.y = rand() * Math.PI * 2;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      chunkGroup.add(mesh);
+
+      outPiles.push({
+        id: `feces_${cx}_${cz}_${outPiles.length}`,
+        x,
+        y,
+        z,
+        mesh,
+        collected: false,
+        respawnTimer: 0,
+        phase: rand() * Math.PI * 2,
+      });
+    }
+  }
+
   private unloadChunk(key: string, chunk: WorldChunk): void {
     this.chunks.delete(key);
     this.populateQueuedSet.delete(key);
@@ -1364,6 +1453,9 @@ export class ChunkManager {
         }
       });
     }
+
+    // 4. Dọn danh sách điểm phân tự nhiên của chunk (không dispose sharedFecesGeometry / sharedFecesMaterial)
+    chunk.fecesPiles.length = 0;
   }
 
   public dispose(): void {

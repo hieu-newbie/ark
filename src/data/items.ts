@@ -164,9 +164,9 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
   dino_poop: {
     id: 'dino_poop',
     name: 'Phân khủng long',
-    shortName: 'Phân thú',
+    shortName: 'Phân',
     description:
-      'Nhặt trên mặt đất gần khủng long (phát sinh mỗi 45–90s). Dùng kết hợp Thịt thối & Quả gây mê để chế Thuốc độc.',
+      'Tìm thấy tự nhiên trên Bãi biển, Rừng rậm, Đầm lầy (mọc lại sau 100s) hoặc do khủng long thải ra. Dùng kết hợp Thịt thối & Quả gây mê để chế Thuốc độc.',
     category: 'resource',
     stackable: true,
     weight: 0.3,

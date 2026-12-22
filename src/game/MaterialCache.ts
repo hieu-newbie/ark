@@ -984,3 +984,20 @@ export function getBossChitinMaterial(
     )
   );
 }
+
+/**
+ * Vật liệu Phân dùng chung cho cả bãi phân tự nhiên theo chunk lẫn phân khủng long thải ra
+ * (màu nâu đất ấm #6e4726, roughness 0.85, không tạo bóng để giữ mát máy & mượt FPS).
+ */
+export function getSharedFecesMaterial(): THREE.MeshStandardMaterial {
+  return MaterialCache.getOrCreate('shared-feces-warm-brown', () =>
+    tagSharedMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x6e4726,
+        roughness: 0.85,
+        metalness: 0.0,
+        flatShading: false,
+      })
+    )
+  );
+}

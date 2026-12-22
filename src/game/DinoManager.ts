@@ -36,6 +36,7 @@ import { buildDinoMesh, buildGlbDinoModel, computeSafeWadeDepth, DinoMeshRig } f
 import { FoliageInteractor } from './FoliageSystem';
 import { ClonedGLBModel, glbModelCache } from './GLBModelCache';
 import { NetDinoHitPayload, NetDinoState } from '../network/MultiplayerManager';
+import { FecesFlyAnchor } from './ParticleSystem';
 import { ProjectileManager } from './ProjectileManager';
 import { SerializedTamedDino, SerializedWildTamingDino } from './SaveManager';
 import { soundManager } from './SoundManager';
@@ -245,11 +246,12 @@ interface PoopEntity {
   mesh: THREE.Group;
   position: THREE.Vector3;
   life: number; // tự biến mất sau 180 giây (3 phút)
+  phase: number;
 }
 
 const CORPSE_DURATION = 22;
 const POOP_LIFETIME = 180;
-const MAX_POOPS = 26;
+const MAX_POOPS = 60;
 const TARGET_WILD_MIN = 22;
 const TARGET_WILD_MAX = 28;
 const ACTIVE_SPAWN_RADIUS = 180;
@@ -3229,15 +3231,35 @@ export class DinoManager {
     return actualCount;
   }
 
-  /** Tìm cục Phân khủng long gần người chơi nhất trong bán kính 3.5 đơn vị */
-  public findNearestPoop(playerPos: THREE.Vector3, maxDist = 3.5): PoopHint | null {
+  /** Tìm cục Phân khủng long gần người chơi nhất trong bán kính maxDist (ưu tiên cục đang nhìn tới) */
+  public findNearestPoop(
+    playerPos: THREE.Vector3,
+    maxDist = 3.5,
+    camPos?: THREE.Vector3,
+    lookDir?: THREE.Vector3
+  ): PoopHint | null {
     let best: PoopHint | null = null;
-    let bestDist = maxDist;
+    let bestScore = Infinity;
     for (let i = 0; i < this.poops.length; i++) {
       const p = this.poops[i];
-      const d = p.position.distanceTo(playerPos);
-      if (d <= bestDist) {
-        bestDist = d;
+      const dx = p.position.x - playerPos.x;
+      const dz = p.position.z - playerPos.z;
+      const dy = p.position.y - playerPos.y;
+      const d = Math.hypot(dx, dz);
+      if (d > maxDist || Math.abs(dy) > 2.6) continue;
+      let score = d;
+      if (camPos && lookDir) {
+        const vx = p.position.x - camPos.x;
+        const vy = p.position.y + 0.12 - camPos.y;
+        const vz = p.position.z - camPos.z;
+        const vLen = Math.hypot(vx, vy, vz) || 1;
+        const dot = (vx * lookDir.x + vy * lookDir.y + vz * lookDir.z) / vLen;
+        if (dot > 0.78) {
+          score -= 1.25 * dot;
+        }
+      }
+      if (score < bestScore) {
+        bestScore = score;
         best = { id: p.id, distance: Number(d.toFixed(1)) };
       }
     }
@@ -3250,10 +3272,29 @@ export class DinoManager {
     if (idx === -1) return false;
     const [poop] = this.poops.splice(idx, 1);
     this.spawnHitParticles(poop.position, 0x7c4a21);
+    soundManager.playPickBush(poop.position);
     this.group.remove(poop.mesh);
     disposeObjectGroup(poop.mesh);
     useGameStore.getState().addResources({ dino_poop: 1 }, 4);
     return true;
+  }
+
+  /** Thu thập tọa độ phân khủng long đang hiển thị trong bán kính 18m để hiển thị 2 đốm hạt bay vòng */
+  public collectNearbyPoopPositions(
+    focusPos: THREE.Vector3,
+    maxRadius: number,
+    out: FecesFlyAnchor[]
+  ): void {
+    const maxSq = maxRadius * maxRadius;
+    for (let i = 0; i < this.poops.length; i++) {
+      const p = this.poops[i];
+      if (!p.mesh.visible) continue;
+      const dx = p.position.x - focusPos.x;
+      const dz = p.position.z - focusPos.z;
+      if (dx * dx + dz * dz <= maxSq) {
+        out.push({ x: p.position.x, y: p.position.y - 0.1, z: p.position.z, phase: p.phase });
+      }
+    }
   }
 
   private spawnPoopBehind(dino: DinoEntity): void {
@@ -3261,19 +3302,18 @@ export class DinoManager {
     const px = dino.position.x - Math.sin(dino.yaw) * (dino.colliderRadius + 0.55);
     const pz = dino.position.z - Math.cos(dino.yaw) * (dino.colliderRadius + 0.55);
     const py = this.world.getTerrainHeight(px, pz);
-    if (py < this.world.waterLevel + 0.1) return;
+    if (py < this.world.waterLevel - 0.2) return;
 
     this.poopSeq += 1;
     const mesh = createDinoPoopMesh();
-    const scale = cfg.sizeClass === 'large' ? 1.25 : cfg.sizeClass === 'medium' ? 0.95 : 0.72;
+    const scale = cfg.sizeClass === 'large' ? 1.2 : cfg.sizeClass === 'medium' ? 1.0 : 0.85;
     mesh.scale.setScalar(scale);
-    mesh.position.set(px, py + 0.04, pz);
+    mesh.position.set(px, py + 0.01, pz);
     mesh.rotation.y = Math.random() * Math.PI * 2;
-    const recvShadow = this.quality !== 'low';
     mesh.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         child.castShadow = false;
-        child.receiveShadow = recvShadow;
+        child.receiveShadow = false;
       }
     });
     this.group.add(mesh);
@@ -3283,6 +3323,7 @@ export class DinoManager {
       mesh,
       position: new THREE.Vector3(px, py + 0.12, pz),
       life: POOP_LIFETIME,
+      phase: Math.random() * Math.PI * 2,
     });
   }
 

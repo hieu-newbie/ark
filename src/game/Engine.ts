@@ -12,7 +12,7 @@ import { FoliageInteractor } from './FoliageSystem';
 import { InputManager } from './InputManager';
 import { prewarmSharedCreatureMaterials } from './ModelBuilder';
 import { ObeliskBossManager } from './ObeliskBossManager';
-import { ParticleSystem } from './ParticleSystem';
+import { FecesFlyAnchor, ParticleSystem } from './ParticleSystem';
 import { PlayerController } from './PlayerController';
 import { ProjectileManager } from './ProjectileManager';
 import {
@@ -153,6 +153,7 @@ export class Engine {
   private lastSavePerfMs = 0;
   private cancelPendingIdleSave: (() => void) | null = null;
   private readonly lastPlayerIdlePos = new THREE.Vector3(99999, 0, 99999);
+  private readonly nearbyFecesBuf: FecesFlyAnchor[] = [];
   private currentQuality: GraphicsQuality;
   private disposed = false;
 
@@ -400,6 +401,7 @@ export class Engine {
           tamedDinos: this.dinos.serializeTamedDinos(),
           wildDinos: this.dinos.getNetDinoStates(focuses),
           depletedResourceIds: this.world.getDepletedResourceIds(),
+          collectedFeces: this.world.getCollectedFecesState(),
         };
       },
       applyWorldSnapshot: (snapshot: WorldSnapshotPayload) => {
@@ -419,6 +421,9 @@ export class Engine {
         this.dinos.restoreTamedDinos(snapshot.tamedDinos);
         this.dinos.applyHostDinoSync(snapshot.wildDinos);
         this.world.applyDepletedResourceIds(snapshot.depletedResourceIds);
+        if (snapshot.collectedFeces) {
+          this.world.applyCollectedFecesState(snapshot.collectedFeces);
+        }
         this.updateDayNight(0);
       },
       applyTimeAndMultipliers: (dayCount, timeOfDay, multipliers) => {
@@ -464,6 +469,9 @@ export class Engine {
       },
       applyRemoteResourcesTrampled: (resourceIds) => {
         this.world.applyRemoteTrampledResources(resourceIds, this.player.position);
+      },
+      applyRemoteFecesState: (fecesId, collected, respawnSec) => {
+        this.world.applyRemoteFecesChange(fecesId, collected, respawnSec);
       },
       applyRemoteDinoHit: (hit) => {
         this.dinos.applyRemoteDinoHit(hit);
@@ -586,6 +594,8 @@ export class Engine {
       this.multiplayer.emitResourceHit(resId, dmg, depleted);
     this.world.onResourcesTrampled = (resourceIds) =>
       this.multiplayer.emitResourcesTrampled(resourceIds);
+    this.world.onFecesChanged = (fecesId, collected, respawnSec) =>
+      this.multiplayer.emitFecesState(fecesId, collected, respawnSec);
     this.dinos.onClientDinoHit = (hit) => this.multiplayer.emitDinoHit(hit);
     this.dinos.onClientBolaHit = (dinoId) => this.multiplayer.emitDinoBola(dinoId);
     this.dinos.onDinoBearTrapped = (dinoId, trapId, duration, x, y, z) =>
@@ -1433,7 +1443,7 @@ export class Engine {
   public collectNearestPoop(): void {
     const poop = useGameStore.getState().interactablePoop;
     if (!poop) return;
-    this.dinos.collectPoop(poop.id);
+    this.player.collectFecesById(poop.id);
     useGameStore.getState().setInteractablePoop(null);
   }
 
@@ -1901,6 +1911,14 @@ export class Engine {
         this.currentBiomeId,
         this.currentNightFactor
       );
+      this.nearbyFecesBuf.length = 0;
+      this.world.collectNearbyNaturalFecesPositions(
+        this.player.position,
+        18,
+        this.nearbyFecesBuf
+      );
+      this.dinos.collectNearbyPoopPositions(this.player.position, 18, this.nearbyFecesBuf);
+      this.particles.updateFecesFlies(this.elapsed, this.nearbyFecesBuf);
       this.updateFixedLightPool(store.mountedBoatId);
 
       // Đồng bộ P2P Multiplayer (18Hz người chơi, 10Hz khủng long từ Host, nội suy đồng đội 3D)

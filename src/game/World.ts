@@ -4,6 +4,7 @@ import {
   BiomeId,
   DinoSpecies,
   GraphicsQuality,
+  PoopHint,
   ResourceItemKey,
   ResourceNodeData,
   ResourceNodeKind,
@@ -17,6 +18,7 @@ import {
   WATER_LEVEL,
 } from './BiomeSystem';
 import {
+  ChunkFecesPile,
   ChunkManager,
   ChunkTrunkCollider,
   classifyTreeTier,
@@ -25,6 +27,8 @@ import {
   worldToChunkCoord,
 } from './ChunkManager';
 import { FoliageInteractor, FoliageSystem } from './FoliageSystem';
+import { getSharedFecesMaterial } from './MaterialCache';
+import { FecesFlyAnchor } from './ParticleSystem';
 import { soundManager } from './SoundManager';
 import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 import { WaterSystem } from './WaterSystem';
@@ -185,6 +189,7 @@ export class World {
   public readonly water: WaterSystem;
   public onResourceHit?: (resourceId: string, damage: number, depleted: boolean) => void;
   public onResourcesTrampled?: (resourceIds: string[]) => void;
+  public onFecesChanged?: (fecesId: string, collected: boolean, respawnSec: number) => void;
 
   private terrainMaterial!: THREE.MeshStandardMaterial;
   private chunkManager!: ChunkManager;
@@ -202,6 +207,9 @@ export class World {
   private resources: WorldResourceNode[] = [];
   private resourceById = new Map<string, WorldResourceNode>();
   private depletedTimers = new Map<string, number>();
+  private naturalFeces: ChunkFecesPile[] = [];
+  private naturalFecesById = new Map<string, ChunkFecesPile>();
+  private collectedFecesTimers = new Map<string, number>();
   private spatialGrid = new Map<string, WorldResourceNode[]>();
   private bgTrunkGrid = new Map<string, ChunkTrunkCollider[]>();
   private particles: HitParticle[] = [];
@@ -315,6 +323,7 @@ export class World {
     return [
       this.terrainMaterial,
       this.contactShadowMat,
+      getSharedFecesMaterial(),
       ...Object.values(this.sharedMats),
       ...Object.values(this.cachedBushMats),
     ];
@@ -330,9 +339,12 @@ export class World {
 
     if (prevSeed !== nextSeed || this.chunkManager.getLoadedChunkCount() === 0) {
       this.depletedTimers.clear();
+      this.collectedFecesTimers.clear();
       this.chunkManager.clearAllChunks();
       this.resources = [];
       this.resourceById.clear();
+      this.naturalFeces = [];
+      this.naturalFecesById.clear();
       this.spatialGrid.clear();
       this.bgTrunkGrid.clear();
       this.chunkInteractableMeshes.clear();
@@ -447,6 +459,23 @@ export class World {
       }
       arr.push(t);
     }
+
+    // Đăng ký các bãi phân tự nhiên của chunk & đồng bộ bộ đếm hồi phục 100s nếu đã bị nhặt trước đó
+    for (let i = 0; i < chunk.fecesPiles.length; i++) {
+      const pile = chunk.fecesPiles[i];
+      const rem = this.collectedFecesTimers.get(pile.id);
+      if (rem !== undefined && rem > 0) {
+        pile.collected = true;
+        pile.respawnTimer = rem;
+        pile.mesh.visible = false;
+      } else {
+        pile.collected = false;
+        pile.respawnTimer = 0;
+        pile.mesh.visible = true;
+      }
+      this.naturalFeces.push(pile);
+      this.naturalFecesById.set(pile.id, pile);
+    }
   }
 
   private handleChunkUnloaded(chunk: WorldChunk): void {
@@ -489,6 +518,21 @@ export class World {
             if (arr.length === 0) this.bgTrunkGrid.delete(key);
           }
         }
+      }
+    }
+
+    if (chunk.fecesPiles.length > 0) {
+      const removedFecesIds = new Set<string>();
+      for (let i = 0; i < chunk.fecesPiles.length; i++) {
+        const pile = chunk.fecesPiles[i];
+        removedFecesIds.add(pile.id);
+        this.naturalFecesById.delete(pile.id);
+        if (pile.collected && pile.respawnTimer > 0) {
+          this.collectedFecesTimers.set(pile.id, pile.respawnTimer);
+        }
+      }
+      if (removedFecesIds.size > 0) {
+        this.naturalFeces = this.naturalFeces.filter((p) => !removedFecesIds.has(p.id));
       }
     }
   }
@@ -2250,6 +2294,133 @@ export class World {
     return Array.from(this.depletedTimers.keys());
   }
 
+  /** Tìm bãi phân tự nhiên gần nhất (ưu tiên bãi đang nằm trong hướng nhìn nếu có camPos/lookDir) */
+  public findNearestNaturalFeces(
+    pos: THREE.Vector3,
+    maxDist = 3.5,
+    camPos?: THREE.Vector3,
+    lookDir?: THREE.Vector3
+  ): PoopHint | null {
+    let best: PoopHint | null = null;
+    let bestScore = Infinity;
+    const maxSq = maxDist * maxDist;
+    for (let i = 0; i < this.naturalFeces.length; i++) {
+      const p = this.naturalFeces[i];
+      if (p.collected) continue;
+      const dx = p.x - pos.x;
+      const dz = p.z - pos.z;
+      const dy = p.y - pos.y;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > maxSq || Math.abs(dy) > 2.6) continue;
+      const dist = Math.sqrt(dSq);
+      let score = dist;
+      if (camPos && lookDir) {
+        const vx = p.x - camPos.x;
+        const vy = p.y + 0.22 - camPos.y;
+        const vz = p.z - camPos.z;
+        const vLen = Math.hypot(vx, vy, vz) || 1;
+        const dot = (vx * lookDir.x + vy * lookDir.y + vz * lookDir.z) / vLen;
+        if (dot > 0.78) {
+          score -= 1.25 * dot;
+        }
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = { id: p.id, distance: Number(dist.toFixed(1)) };
+      }
+    }
+    return best;
+  }
+
+  /** Nhặt 1 bãi phân tự nhiên -> ẩn đi và tự mọc lại sau 100 giây, đồng thời đồng bộ Co-op */
+  public collectNaturalFeces(
+    fecesId: string,
+    emitNet = true
+  ): { ok: boolean; x: number; y: number; z: number } {
+    const pile = this.naturalFecesById.get(fecesId);
+    if (!pile || pile.collected) {
+      return { ok: false, x: 0, y: 0, z: 0 };
+    }
+    const respawnSec = 100;
+    pile.collected = true;
+    pile.respawnTimer = respawnSec;
+    pile.mesh.visible = false;
+    this.collectedFecesTimers.set(pile.id, respawnSec);
+    if (emitNet) {
+      this.onFecesChanged?.(pile.id, true, respawnSec);
+    }
+    return { ok: true, x: pile.x, y: pile.y + 0.12, z: pile.z };
+  }
+
+  /** Thu thập tọa độ các bãi phân tự nhiên đang hiển thị trong bán kính 18m để hiển thị 2 đốm hạt bay vòng */
+  public collectNearbyNaturalFecesPositions(
+    focusPos: THREE.Vector3,
+    maxRadius: number,
+    out: FecesFlyAnchor[]
+  ): void {
+    const maxSq = maxRadius * maxRadius;
+    for (let i = 0; i < this.naturalFeces.length; i++) {
+      const p = this.naturalFeces[i];
+      if (p.collected || !p.mesh.visible) continue;
+      const dx = p.x - focusPos.x;
+      const dz = p.z - focusPos.z;
+      if (dx * dx + dz * dz <= maxSq) {
+        out.push({ x: p.x, y: p.y, z: p.z, phase: p.phase });
+      }
+    }
+  }
+
+  public getCollectedFecesState(): Array<{ id: string; respawnSec: number }> {
+    const out: Array<{ id: string; respawnSec: number }> = [];
+    for (const [id, rem] of this.collectedFecesTimers.entries()) {
+      if (rem > 0) {
+        out.push({ id, respawnSec: Number(rem.toFixed(1)) });
+      }
+    }
+    return out;
+  }
+
+  public applyCollectedFecesState(entries: Array<{ id: string; respawnSec: number }>): void {
+    this.collectedFecesTimers.clear();
+    for (let i = 0; i < this.naturalFeces.length; i++) {
+      const p = this.naturalFeces[i];
+      p.collected = false;
+      p.respawnTimer = 0;
+      p.mesh.visible = true;
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      const rem = Math.max(1, e.respawnSec);
+      this.collectedFecesTimers.set(e.id, rem);
+      const pile = this.naturalFecesById.get(e.id);
+      if (pile) {
+        pile.collected = true;
+        pile.respawnTimer = rem;
+        pile.mesh.visible = false;
+      }
+    }
+  }
+
+  public applyRemoteFecesChange(fecesId: string, collected: boolean, respawnSec: number): void {
+    const pile = this.naturalFecesById.get(fecesId);
+    if (collected) {
+      const rem = Math.max(1, respawnSec || 100);
+      this.collectedFecesTimers.set(fecesId, rem);
+      if (pile) {
+        pile.collected = true;
+        pile.respawnTimer = rem;
+        pile.mesh.visible = false;
+      }
+    } else {
+      this.collectedFecesTimers.delete(fecesId);
+      if (pile) {
+        pile.collected = false;
+        pile.respawnTimer = 0;
+        pile.mesh.visible = true;
+      }
+    }
+  }
+
   public applyDepletedResourceIds(ids: string[]): void {
     this.depletedTimers.clear();
     for (const id of ids) {
@@ -2502,13 +2673,47 @@ export class World {
     // 5. Thảm cỏ & dương xỉ tiền sử InstancedMesh tự tái tạo vô hạn quanh người chơi (ẩn ngoài 65m PC / 45m Mobile)
     this.foliage.update(elapsed, focusPos, camPos);
 
-    // 6. Đếm ngược hồi sinh tài nguyên cho cả các chunk đã unload
+    // 6. Đếm ngược hồi sinh tài nguyên & bãi phân tự nhiên (100s) cho cả các chunk đã unload
     for (const [id, rem] of this.depletedTimers.entries()) {
       const next = rem - dt;
       if (next <= 0) {
         this.depletedTimers.delete(id);
       } else {
         this.depletedTimers.set(id, next);
+      }
+    }
+    for (const [id, rem] of this.collectedFecesTimers.entries()) {
+      const next = rem - dt;
+      if (next <= 0) {
+        this.collectedFecesTimers.delete(id);
+      } else {
+        this.collectedFecesTimers.set(id, next);
+      }
+    }
+
+    // 6b. Cập nhật hồi phục 100s & Distance Culling cho các bãi phân tự nhiên đang tải
+    const detailCullEarly = this.isMobileDevice ? 45 : 65;
+    const detailCullEarlySq = detailCullEarly * detailCullEarly;
+    for (let i = 0; i < this.naturalFeces.length; i++) {
+      const pile = this.naturalFeces[i];
+      if (pile.collected) {
+        pile.respawnTimer -= dt;
+        if (pile.respawnTimer <= 0) {
+          pile.collected = false;
+          pile.respawnTimer = 0;
+          this.collectedFecesTimers.delete(pile.id);
+          const dx = pile.x - fx;
+          const dz = pile.z - fz;
+          pile.mesh.visible = dx * dx + dz * dz <= detailCullEarlySq;
+          this.onFecesChanged?.(pile.id, false, 0);
+        }
+        continue;
+      }
+      const dx = pile.x - fx;
+      const dz = pile.z - fz;
+      const inRange = dx * dx + dz * dz <= detailCullEarlySq;
+      if (pile.mesh.visible !== inRange) {
+        pile.mesh.visible = inRange;
       }
     }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ToolItemKey } from '../types/game';
+import { createSharedFecesMesh } from './ModelBuilder';
 import { getProceduralTextures } from './TextureGenerator';
 
 export interface ToolMeshRig {
@@ -738,35 +739,11 @@ export function createRifleProjectileMesh(
   return proj;
 }
 
-/** Tạo cục Phân khủng long 3D Low-Poly màu nâu nằm trên mặt đất */
+/** Tạo cục Phân 3D xoắn 3 tầng dùng chung BufferGeometry & MaterialCache (tắt hoàn toàn đổ/nhận bóng) */
 export function createDinoPoopMesh(): THREE.Group {
   const poop = new THREE.Group();
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: 0x523218,
-    roughness: 0.95,
-    metalness: 0.0,
-    flatShading: true,
-  });
-  const warmMat = new THREE.MeshStandardMaterial({
-    color: 0x6e4522,
-    roughness: 0.94,
-    metalness: 0.0,
-    flatShading: true,
-  });
-
-  const base = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), darkMat);
-  base.scale.set(1.25, 0.55, 1.15);
-  base.position.y = 0.12;
-
-  const mid = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), warmMat);
-  mid.scale.set(1.12, 0.62, 1.05);
-  mid.position.set(0.03, 0.26, -0.02);
-
-  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.18, 5), warmMat);
-  tip.position.set(0.02, 0.4, 0);
-  tip.rotation.z = -0.18;
-
-  poop.add(base, mid, tip);
+  const mesh = createSharedFecesMesh();
+  poop.add(mesh);
   return poop;
 }
 

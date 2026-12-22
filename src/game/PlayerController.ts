@@ -8,7 +8,7 @@ import {
   ITEMS,
   isToolOrWeapon,
 } from '../data/items';
-import { countItemInList, useGameStore } from '../store/gameStore';
+import { countItemInList, MAX_INVENTORY_SLOTS, useGameStore } from '../store/gameStore';
 import {
   BoatItemKey,
   BowAmmoKey,
@@ -892,7 +892,9 @@ export class PlayerController {
       this.camera.position,
       this.camLookDir
     );
-    const nearestPoop = this.dinos.findNearestPoop(this.position, 3.5);
+    // Tự động nhặt bãi phân (tự nhiên hoặc khủng long thải) khi lướt qua trong 1.8m và túi còn chỗ
+    this.tryAutoPickupNearbyFeces(this.position);
+    const nearestPoop = this.findNearestAnyFeces(this.position, 3.5);
     const nearestSupplyDrop = this.supplyDrops.findNearestDrop(this.position, 5.8);
     const nearestObelisk = this.bosses.findNearestObelisk(this.position, this.dinos);
     const nearestDungeon = this.dungeons.findInteractableDungeon(this.position);
@@ -1020,7 +1022,7 @@ export class PlayerController {
         );
         return;
       } else if (nearestPoop) {
-        this.dinos.collectPoop(nearestPoop.id);
+        this.collectFecesById(nearestPoop.id);
         store.setInteractablePoop(null);
       } else if (nearestSupplyDrop) {
         const check = this.supplyDrops.canOpenDrop(nearestSupplyDrop.id);
@@ -1842,6 +1844,8 @@ export class PlayerController {
     this.dinos.getRiderSeatWorldPosition(mount, this.seatPos);
 
     this.position.copy(mount.position);
+    // Tự động nhặt phân khi thú cưỡi đi lướt qua trong bán kính 1.8m và túi người chơi còn chỗ
+    this.tryAutoPickupNearbyFeces(mount.position);
     this.avatar.visible = true;
     this.fpsRig.visible = false;
     this.blobShadow.visible = false;
@@ -3259,6 +3263,50 @@ export class PlayerController {
         distance: Number(edgeDist.toFixed(1)),
       });
     }
+  }
+
+  /** Kiểm tra túi đồ người chơi còn chỗ (slot & trọng lượng) để tự nhặt Phân */
+  private canAutoPickupFeces(): boolean {
+    const store = useGameStore.getState();
+    if (store.isDead) return false;
+    const poopWeight = ITEMS.dino_poop.weight;
+    if (store.getPlayerWeight() + poopWeight > store.stats.maxWeight) {
+      return false;
+    }
+    const hasPoopStack = store.items.some((it) => it.itemId === 'dino_poop');
+    return hasPoopStack || store.items.length < MAX_INVENTORY_SLOTS;
+  }
+
+  /** Tìm bãi phân gần nhất (gộp cả phân tự nhiên theo chunk & phân khủng long thải ra) */
+  private findNearestAnyFeces(pos: THREE.Vector3, maxDist: number) {
+    const nat = this.world.findNearestNaturalFeces(pos, maxDist, this.camera.position, this.camLookDir);
+    const dyn = this.dinos.findNearestPoop(pos, maxDist, this.camera.position, this.camLookDir);
+    if (!nat) return dyn;
+    if (!dyn) return nat;
+    return nat.distance <= dyn.distance ? nat : dyn;
+  }
+
+  /** Tự động nhặt +1 Phân khi người chơi hoặc thú cưỡi đi qua trong bán kính 1.8 đơn vị */
+  private tryAutoPickupNearbyFeces(pos: THREE.Vector3): boolean {
+    if (!this.canAutoPickupFeces()) return false;
+    const nat = this.world.findNearestNaturalFeces(pos, 1.8);
+    const dyn = this.dinos.findNearestPoop(pos, 1.8);
+    const target =
+      nat && dyn ? (nat.distance <= dyn.distance ? nat : dyn) : nat ?? dyn;
+    if (!target) return false;
+    return this.collectFecesById(target.id);
+  }
+
+  /** Nhặt phân theo ID (hỗ trợ cả bãi phân tự nhiên `feces_*` lẫn phân khủng long `poop-*`) */
+  public collectFecesById(fecesId: string): boolean {
+    if (fecesId.startsWith('feces_')) {
+      const res = this.world.collectNaturalFeces(fecesId, true);
+      if (!res.ok) return false;
+      soundManager.playPickBush({ x: res.x, y: res.y, z: res.z });
+      useGameStore.getState().addResources({ dino_poop: 1 }, 4);
+      return true;
+    }
+    return this.dinos.collectPoop(fecesId);
   }
 
   public dispose(): void {

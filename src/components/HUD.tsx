@@ -1667,9 +1667,7 @@ export const HUD: React.FC<HUDProps> = ({
           >
             <CircleDot className="w-4 h-4 text-amber-400" />
             <span>
-              {isMobileMode
-                ? 'Chạm để Nhặt Phân khủng long'
-                : 'Nhấn [E] để Nhặt Phân khủng long'}
+              {isMobileMode ? 'Chạm để nhặt Phân' : 'Nhấn [E] để nhặt Phân'}
             </span>
           </button>
         </div>
