@@ -19,7 +19,6 @@ import {
   FlaskConical,
   Gem,
   Heart,
-  Layers,
   Maximize2,
   Menu,
   Minimize2,
@@ -371,7 +370,6 @@ export const HUD: React.FC<HUDProps> = ({
   ];
 
   const metalCount = countItemInList(items, 'metal');
-  const ingotCount = countItemInList(items, 'metal_ingot');
   const charcoalCount = countItemInList(items, 'charcoal');
   const fishCount = countItemInList(items, 'raw_fish');
   const berryCount = countItemInList(items, 'berry');
@@ -803,21 +801,11 @@ export const HUD: React.FC<HUDProps> = ({
 
           {metalCount > 0 && (
             <div
-              title="Quặng kim loại"
+              title="Kim loại"
               className="flex items-center gap-1 rounded-xl border border-yellow-400/40 bg-yellow-500/15 px-2 py-1 text-xs text-yellow-200"
             >
               <Gem className="w-3.5 h-3.5 text-yellow-300" />
               <span className="font-bold tabular-nums">{metalCount}</span>
-            </div>
-          )}
-
-          {ingotCount > 0 && (
-            <div
-              title="Thỏi kim loại"
-              className="flex items-center gap-1 rounded-xl border border-slate-300/45 bg-slate-500/25 px-2 py-1 text-xs text-slate-100"
-            >
-              <Layers className="w-3.5 h-3.5 text-slate-200" />
-              <span className="font-bold tabular-nums">{ingotCount}</span>
             </div>
           )}
 

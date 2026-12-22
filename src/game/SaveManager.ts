@@ -240,9 +240,15 @@ function sanitizeItems(raw: unknown): InventoryItem[] {
     if (!entry || typeof entry !== 'object') continue;
     const item = entry as Partial<InventoryItem>;
     if (typeof item.uid !== 'string' || typeof item.itemId !== 'string') continue;
-    if (!ITEMS[item.itemId as keyof typeof ITEMS]) continue;
-    const qty = typeof item.quantity === 'number' && item.quantity > 0 ? Math.floor(item.quantity) : 1;
-    const def = ITEMS[item.itemId as keyof typeof ITEMS];
+    // Quy đổi an toàn bản lưu cũ: metal_ingot -> metal x2, loại bỏ black_pearl không còn tồn tại
+    let resolvedItemId = item.itemId as string;
+    let qty = typeof item.quantity === 'number' && item.quantity > 0 ? Math.floor(item.quantity) : 1;
+    if (resolvedItemId === 'metal_ingot') {
+      resolvedItemId = 'metal';
+      qty *= 2;
+    }
+    if (!ITEMS[resolvedItemId as keyof typeof ITEMS]) continue;
+    const def = ITEMS[resolvedItemId as keyof typeof ITEMS];
     const spoilMax = def.spoilTime ?? def.spoilSeconds;
     const spoilRemaining =
       spoilMax !== undefined
@@ -252,7 +258,7 @@ function sanitizeItems(raw: unknown): InventoryItem[] {
         : undefined;
     valid.push({
       uid: item.uid,
-      itemId: item.itemId,
+      itemId: resolvedItemId as keyof typeof ITEMS,
       quantity: qty,
       ...(typeof item.durability === 'number' ? { durability: item.durability } : {}),
       ...(typeof item.maxDurability === 'number' ? { maxDurability: item.maxDurability } : {}),

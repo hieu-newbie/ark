@@ -438,7 +438,7 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
         {isDeadDino ? (
           <div className="mt-2 rounded-lg bg-white/5 px-2 py-1 text-[10px] text-amber-200 text-center">
             {targetDino.habitat === 'aquatic'
-              ? 'Đánh vào xác để thu Thịt cá, Da thú (& Ngọc trai đen)'
+              ? 'Đánh vào xác để thu Thịt cá & Da thú'
               : 'Đánh vào xác bằng Cuốc/Rìu/Giáo để thu Thịt sống & Da'}
           </div>
         ) : (

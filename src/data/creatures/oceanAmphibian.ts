@@ -68,7 +68,7 @@ export const OCEAN_AMPHIBIAN_CREATURES: CreatureConfig[] = [
     damage: 88,
     speed: 16.2,
     weight: 1200,
-    weightReductions: { metal: 0.5, black_pearl: 0.5 },
+    weightReductions: { metal: 0.65, stone: 0.5 },
     specialAbility: 'Sức tải tàu ngầm khổng lồ & phóng Ngư lôi Sóng âm tầm xa [F]',
     description:
       'Loài ngư long khổng lồ hiền hòa của biển sâu, được mệnh danh là chiến hạm ngầm sống.',
@@ -340,10 +340,10 @@ export const OCEAN_AMPHIBIAN_CREATURES: CreatureConfig[] = [
     damage: 62,
     speed: 12.6,
     weight: 680,
-    weightReductions: { metal: 0.5, stone: 0.5, black_pearl: 0.5 },
+    weightReductions: { metal: 0.65, stone: 0.65 },
     harvestKinds: ['metal_rock', 'rock'],
     harvestMultiplier: 4,
-    specialAbility: 'Hộp sọ bọc giáp giảm 50% trọng lượng Kim loại, Đá & Ngọc trai đen',
+    specialAbility: 'Hộp sọ bọc giáp giảm 65% trọng lượng Kim loại & Đá',
     description:
       'Loài cá cổ đại bọc giáp dày như xe tăng dưới nước, chuyên khai thác khoáng sản biển sâu.',
     scaleAxis: 'length',
@@ -432,7 +432,7 @@ export const OCEAN_AMPHIBIAN_CREATURES: CreatureConfig[] = [
     biomes: ['ocean', 'swamp', 'beach'],
     sizeClass: 'large',
     archetype: 'turtle',
-    role: 'Rùa Đảo Cổ đại -90% Ngọc trai đen',
+    role: 'Rùa Đảo Cổ đại -85% Kim loại & Đá',
     behavior: 'neutral',
     diet: 'omnivore',
     canMount: true,
@@ -444,8 +444,8 @@ export const OCEAN_AMPHIBIAN_CREATURES: CreatureConfig[] = [
     damage: 78,
     speed: 10.6,
     weight: 1350,
-    weightReductions: { black_pearl: 0.9, metal: 0.5, stone: 0.5 },
-    specialAbility: 'Giảm 90% trọng lượng Ngọc trai đen + Pháo đài mai rùa bất khả xâm phạm [F]',
+    weightReductions: { metal: 0.85, stone: 0.85 },
+    specialAbility: 'Giảm 85% trọng lượng Kim loại & Đá + Pháo đài mai rùa bất khả xâm phạm [F]',
     description:
       'Cụ Rùa đảo huyền thoại khổng lồ sống cả trên bờ lẫn ngoài biển khơi, kho báu di động siêu bền.',
     skill: {

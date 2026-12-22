@@ -54,7 +54,7 @@ const TIER_CONFIGS: Record<SupplyDropTier, TierConfig> = {
     beamRadius: 1.75,
     rollCount: [3, 5],
     lootPool: [
-      { itemId: 'metal_ingot', minQty: 12, maxQty: 28, weight: 3 },
+      { itemId: 'metal', minQty: 18, maxQty: 36, weight: 3 },
       { itemId: 'medical_brew', minQty: 3, maxQty: 6, weight: 3 },
       { itemId: 'tranq_arrow', minQty: 10, maxQty: 20, weight: 3 },
       { itemId: 'metal_pick', minQty: 1, maxQty: 1, weight: 2 },
@@ -74,7 +74,7 @@ const TIER_CONFIGS: Record<SupplyDropTier, TierConfig> = {
     beamRadius: 1.95,
     rollCount: [4, 5],
     lootPool: [
-      { itemId: 'metal_ingot', minQty: 20, maxQty: 42, weight: 3 },
+      { itemId: 'metal', minQty: 30, maxQty: 55, weight: 3 },
       { itemId: 'gunpowder', minQty: 15, maxQty: 30, weight: 3 },
       { itemId: 'medical_brew', minQty: 4, maxQty: 8, weight: 3 },
       { itemId: 'tranq_dart', minQty: 8, maxQty: 16, weight: 3 },
@@ -95,8 +95,8 @@ const TIER_CONFIGS: Record<SupplyDropTier, TierConfig> = {
     beamRadius: 2.15,
     rollCount: [4, 6],
     lootPool: [
-      { itemId: 'metal_ingot', minQty: 30, maxQty: 55, weight: 3 },
-      { itemId: 'black_pearl', minQty: 4, maxQty: 10, weight: 2.5 },
+      { itemId: 'metal', minQty: 45, maxQty: 75, weight: 3 },
+      { itemId: 'gunpowder', minQty: 18, maxQty: 32, weight: 2.5 },
       { itemId: 'medical_brew', minQty: 6, maxQty: 10, weight: 3 },
       { itemId: 'tranq_dart', minQty: 12, maxQty: 24, weight: 3 },
       { itemId: 'shocking_tranq_dart', minQty: 4, maxQty: 10, weight: 2.2 },
@@ -118,8 +118,8 @@ const TIER_CONFIGS: Record<SupplyDropTier, TierConfig> = {
     beamRadius: 2.35,
     rollCount: [5, 6],
     lootPool: [
-      { itemId: 'metal_ingot', minQty: 45, maxQty: 80, weight: 3 },
-      { itemId: 'black_pearl', minQty: 8, maxQty: 18, weight: 3 },
+      { itemId: 'metal', minQty: 65, maxQty: 110, weight: 3 },
+      { itemId: 'gunpowder', minQty: 25, maxQty: 45, weight: 3 },
       { itemId: 'alpha_trophy', minQty: 1, maxQty: 2, weight: 1.8 },
       { itemId: 'soothing_balm_x10', minQty: 1, maxQty: 3, weight: 2.5 },
       { itemId: 'shocking_tranq_dart', minQty: 8, maxQty: 16, weight: 3 },

@@ -38,9 +38,9 @@ export const BOSS_CONFIGS: Record<BossId, BossConfigSummary> = {
     tributes: [
       { itemId: 'alpha_trophy', amount: 2 },
       { itemId: 'poison_narcotic', amount: 15 },
-      { itemId: 'metal_ingot', amount: 25 },
+      { itemId: 'metal', amount: 30 },
     ],
-    rewardSummary: 'Giáp Tek + 15 Ngọc trai đen + 3 Thuốc x10 + Cúp Nhện Chúa',
+    rewardSummary: 'Giáp Tek + 3 Thuốc x10 + Cúp Nhện Chúa',
     xpReward: 4500,
     trophyItemId: 'broodmother_trophy',
   },
@@ -56,10 +56,10 @@ export const BOSS_CONFIGS: Record<BossId, BossConfigSummary> = {
     abilitySummary: 'Ném Tảng Đá Diện Rộng (10m) • Đập Đất Chấn Động',
     tributes: [
       { itemId: 'alpha_trophy', amount: 3 },
-      { itemId: 'black_pearl', amount: 12 },
-      { itemId: 'metal_ingot', amount: 35 },
+      { itemId: 'metal', amount: 50 },
+      { itemId: 'hide', amount: 40 },
     ],
-    rewardSummary: 'Súng Tek Plasma + 25 Ngọc trai đen + 4 Thuốc x10 + Cúp Khỉ Đột',
+    rewardSummary: 'Súng Tek Plasma + 4 Thuốc x10 + Cúp Khỉ Đột',
     xpReward: 7500,
     trophyItemId: 'megapithecus_trophy',
   },
@@ -75,11 +75,10 @@ export const BOSS_CONFIGS: Record<BossId, BossConfigSummary> = {
     abilitySummary: 'Bay Lượn Không Trung • Phun Lửa Thiêu Đốt Vùng Đất',
     tributes: [
       { itemId: 'alpha_trophy', amount: 5 },
-      { itemId: 'black_pearl', amount: 20 },
-      { itemId: 'metal_ingot', amount: 50 },
+      { itemId: 'metal', amount: 80 },
       { itemId: 'gunpowder', amount: 20 },
     ],
-    rewardSummary: 'Giáp Tek + Súng Tek + Yên Rồng + 40 Ngọc đen + Cúp Rồng Lửa',
+    rewardSummary: 'Giáp Tek + Súng Tek + Yên Rồng + 5 Thuốc x10 + Cúp Rồng Lửa',
     xpReward: 12000,
     trophyItemId: 'dragon_trophy',
   },
@@ -1076,20 +1075,18 @@ export class ObeliskBossManager {
     soundManager.playBossVictory();
     store.gainXp(cfg.xpReward);
 
-    // Trao phần thưởng Trang bị Tek, Ngọc trai đen, Thuốc x10 & Cúp Chiến Thắng trưng bày tại căn cứ!
+    // Trao phần thưởng Trang bị Tek, Thuốc x10 & Cúp Chiến Thắng trưng bày tại căn cứ!
     const rewardItems: Array<{ itemId: ItemId; qty: number }> = [
       { itemId: cfg.trophyItemId, qty: 1 },
     ];
     if (cfg.id === 'broodmother') {
       rewardItems.push(
         { itemId: 'tek_armor', qty: 1 },
-        { itemId: 'black_pearl', qty: 15 },
         { itemId: 'soothing_balm_x10', qty: 3 }
       );
     } else if (cfg.id === 'megapithecus') {
       rewardItems.push(
         { itemId: 'tek_rifle', qty: 1 },
-        { itemId: 'black_pearl', qty: 25 },
         { itemId: 'soothing_balm_x10', qty: 4 }
       );
     } else {
@@ -1097,7 +1094,7 @@ export class ObeliskBossManager {
         { itemId: 'tek_armor', qty: 1 },
         { itemId: 'tek_rifle', qty: 1 },
         { itemId: 'saddle_dragon', qty: 1 },
-        { itemId: 'black_pearl', qty: 40 }
+        { itemId: 'soothing_balm_x10', qty: 5 }
       );
     }
 

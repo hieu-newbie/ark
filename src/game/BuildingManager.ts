@@ -96,6 +96,7 @@ function getBuildingCategory(kind: BuildingItemKey): BuildPlacementCategory {
 const MORTAR_EXTRA_RECIPE_IDS = new Set([
   'recipe_poison_narcotic',
   'recipe_gunpowder',
+  'recipe_gunpowder_bulk',
   'recipe_medical_brew',
   'recipe_soothing_balm_x10',
 ]);
@@ -128,7 +129,7 @@ export function getStationCraftableRecipes(
     if (kind === 'smithy') {
       return (
         r.craftedAt === 'smithy' ||
-        r.ingredients.some((i) => i.itemId === 'metal_ingot' || i.altItemId === 'metal_ingot')
+        r.ingredients.some((i) => i.itemId === 'metal' || i.altItemId === 'metal')
       );
     }
     if (kind === 'fabricator') {
@@ -138,7 +139,7 @@ export function getStationCraftableRecipes(
       return r.id === 'recipe_cooked_meat' || r.id === 'recipe_medical_brew';
     }
     if (kind === 'refining_forge') {
-      return r.id === 'recipe_metal_ingot';
+      return r.id === 'recipe_charcoal';
     }
     return false;
   });
@@ -969,7 +970,7 @@ export class BuildingManager {
         : kind === 'campfire'
         ? ' Bấm [E] bỏ Gỗ + Thịt sống và Đốt lửa nướng Thịt chín!'
         : kind === 'refining_forge'
-        ? ' Bấm [E] bỏ Gỗ + Quặng kim loại để nung Thỏi kim loại!'
+        ? ' Bấm [E] bỏ Gỗ và Đốt lửa để sưởi ấm & sản xuất Than củi nhanh!'
         : kind === 'storage_box'
         ? ' Bấm [E] mở 20 ô cất đồ!'
         : kind === 'sleeping_bag' || kind === 'simple_bed'
@@ -1296,7 +1297,7 @@ export class BuildingManager {
       b.kind === 'campfire'
         ? ['cooked_meat', 'charcoal']
         : b.kind === 'refining_forge'
-        ? ['metal_ingot', 'charcoal']
+        ? ['charcoal']
         : [];
     if (outputIds.length === 0) return false;
 
@@ -1652,7 +1653,7 @@ export class BuildingManager {
         }
       }
 
-      // Logic đốt lửa, nướng Thịt chín (3s) & nung Thỏi kim loại (4s) — chạy liên tục kể cả khi đi xa!
+      // Logic đốt lửa, nướng Thịt chín (3s) & đốt Gỗ tạo Than củi nhanh ở Lò nung (4s) — chạy liên tục kể cả khi đi xa!
       if ((b.kind === 'campfire' || b.kind === 'refining_forge') && b.isLit) {
         b.fuelRemaining -= dt;
         if (b.fuelRemaining <= 0) {
@@ -1701,20 +1702,15 @@ export class BuildingManager {
               b.processTimer = 0;
             }
           } else if (b.kind === 'refining_forge') {
-            if (this.countInStation(b, 'metal') >= 2) {
+            if (this.countInStation(b, 'wood') >= 1) {
               b.processTimer += dt;
               if (b.processTimer >= FORGE_SMELT_SECONDS) {
                 b.processTimer -= FORGE_SMELT_SECONDS;
-                if (this.consumeFromStation(b, 'metal', 2)) {
-                  this.addToStationInventory(b, {
-                    uid: nextItemUid('metal_ingot'),
-                    itemId: 'metal_ingot',
-                    quantity: 1,
-                  });
+                if (this.consumeFromStation(b, 'wood', 1)) {
                   this.addToStationInventory(b, {
                     uid: nextItemUid('charcoal'),
                     itemId: 'charcoal',
-                    quantity: 1,
+                    quantity: 2,
                   });
                 }
               }

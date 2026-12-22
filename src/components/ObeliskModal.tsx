@@ -3,15 +3,16 @@ import {
   AlertTriangle,
   CheckCircle2,
   Flame,
+  Info,
   ShieldAlert,
   Swords,
   Trophy,
   X,
 } from 'lucide-react';
-import { ITEMS } from '../data/items';
+import { getItemObtainHint, ITEMS } from '../data/items';
 import { BOSS_CONFIGS, BOSS_ORDER, MAX_BOSS_ALLIED_DINOS } from '../game/ObeliskBossManager';
 import { countItemInList, useGameStore } from '../store/gameStore';
-import { BossId, ObeliskModalSnapshot } from '../types/game';
+import { BossId, ItemId, ObeliskModalSnapshot } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
 interface ObeliskModalProps {
@@ -28,6 +29,7 @@ export const ObeliskModal: React.FC<ObeliskModalProps> = ({
   const level = useGameStore((s) => s.level);
   const items = useGameStore((s) => s.items);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedHint, setSelectedHint] = useState<{ bossId: BossId; itemId: ItemId } | null>(null);
 
   // Xếp Boss bản địa của Tháp lên đầu danh sách để dễ triệu hồi nhất
   const orderedBosses = [
@@ -197,26 +199,36 @@ export const ObeliskModal: React.FC<ObeliskModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Danh sách cống phẩm + Nút Triệu hồi */}
+                  {/* Danh sách cống phẩm (chạm vào nguyên liệu để xem hướng dẫn nơi kiếm/chế tạo) + Nút Triệu hồi */}
                   <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {tributeChecks.map((t) => (
-                        <span
-                          key={t.itemId}
-                          className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-bold tabular-nums ${
-                            t.ok
-                              ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100'
-                              : 'border-rose-400/45 bg-rose-500/15 text-rose-200'
-                          }`}
-                        >
-                          <ItemIcon itemId={t.itemId} className="w-3.5 h-3.5" />
-                          <span>{ITEMS[t.itemId].shortName}:</span>
-                          <span>
-                            {t.owned}/{t.amount}
-                          </span>
-                          {t.ok && <CheckCircle2 className="w-3 h-3 text-emerald-300" />}
-                        </span>
-                      ))}
+                      {tributeChecks.map((t) => {
+                        const isPicked =
+                          selectedHint?.bossId === bossId && selectedHint.itemId === t.itemId;
+                        const hintText = getItemObtainHint(t.itemId);
+                        return (
+                          <button
+                            key={t.itemId}
+                            type="button"
+                            title={`${ITEMS[t.itemId].name} — ${hintText}`}
+                            onClick={() =>
+                              setSelectedHint(isPicked ? null : { bossId, itemId: t.itemId })
+                            }
+                            className={`inline-flex min-h-[34px] items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-bold tabular-nums transition cursor-pointer active:scale-95 ${
+                              t.ok
+                                ? 'border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-100'
+                                : 'border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200'
+                            } ${isPicked ? 'ring-2 ring-amber-300/80' : ''}`}
+                          >
+                            <ItemIcon itemId={t.itemId} className="w-3.5 h-3.5" />
+                            <span>{ITEMS[t.itemId].shortName}:</span>
+                            <span>
+                              {t.owned}/{t.amount}
+                            </span>
+                            {t.ok && <CheckCircle2 className="w-3 h-3 text-emerald-300" />}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <button
@@ -233,6 +245,18 @@ export const ObeliskModal: React.FC<ObeliskModalProps> = ({
                       <span>Triệu hồi {cfg.name}</span>
                     </button>
                   </div>
+
+                  {selectedHint?.bossId === bossId && (
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+                      <Info className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="font-extrabold text-amber-200">
+                          {ITEMS[selectedHint.itemId].name}:{' '}
+                        </span>
+                        <span>{getItemObtainHint(selectedHint.itemId)}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

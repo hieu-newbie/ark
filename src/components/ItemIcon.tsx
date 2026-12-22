@@ -22,7 +22,6 @@ import {
   Gavel,
   Gem,
   HeartPulse,
-  Layers,
   Milk,
   Mountain,
   MoveUpRight,
@@ -72,8 +71,6 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
       return <Sparkles className={cls} />;
     case 'metal':
       return <Gem className={cls} />;
-    case 'metal_ingot':
-      return <Layers className={cls} />;
     case 'fiber':
       return <Sprout className={cls} />;
     case 'berry':
@@ -121,8 +118,6 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
       return <Shield className={cls} />;
     case 'charcoal':
       return <Flame className={cls} />;
-    case 'black_pearl':
-      return <Gem className={cls} />;
     case 'alpha_trophy':
       return <Trophy className={cls} />;
     case 'broodmother_trophy':

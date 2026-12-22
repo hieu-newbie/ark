@@ -319,24 +319,29 @@ export const ENGRAMS: EngramDefinition[] = [
     id: 'mortar_pestle',
     name: 'Cối giã thuốc',
     description:
-      'Đặt trạm bào chế và mở khóa chế Thuốc độc gây mê hiệu suất x2 cùng Thuốc Hồi Thể Lực (20 Quả kích thích + 2 Nước)!',
+      'Đặt trạm bào chế và mở khóa chế Thuốc súng (2 Đá lửa + 1 Đá), Thuốc độc gây mê x2 và Thuốc Hồi Thể Lực!',
     requiredLevel: 18,
     cost: 4,
     category: 'armor_survival',
     iconItemId: 'mortar_pestle',
-    unlocksRecipes: ['recipe_mortar_pestle', 'recipe_poison_narcotic_x2', 'recipe_stimulant'],
+    unlocksRecipes: [
+      'recipe_mortar_pestle',
+      'recipe_gunpowder',
+      'recipe_poison_narcotic_x2',
+      'recipe_stimulant',
+    ],
   },
 
   // === LV 19 ===
   {
     id: 'refining_forge',
     name: 'Lò nung đá',
-    description: 'Mở khóa nung Thỏi kim loại (2 Quặng kim loại + 1 Gỗ) và đốt Gỗ tạo Than củi!',
+    description: 'Lò đốt công suất lớn giúp sưởi ấm Vùng Tuyết và đốt Gỗ nhanh thành Than củi!',
     requiredLevel: 19,
     cost: 5,
     category: 'armor_survival',
     iconItemId: 'refining_forge',
-    unlocksRecipes: ['recipe_refining_forge', 'recipe_metal_ingot', 'recipe_charcoal'],
+    unlocksRecipes: ['recipe_refining_forge', 'recipe_charcoal'],
   },
 
   // === LV 20 ===
@@ -485,13 +490,13 @@ export const ENGRAMS: EngramDefinition[] = [
   // === LV 31 ===
   {
     id: 'gunpowder',
-    name: 'Thuốc súng',
-    description: 'Chế từ Than củi + Đá lửa để sản xuất Đạn súng trường và Đạn ghém Shotgun.',
+    name: 'Thuốc súng (Mẻ lớn)',
+    description: 'Chế tạo số lượng lớn tại Cối giã thuốc (6 Đá lửa + 3 Đá → 4 Thuốc súng) cho Đạn súng và triệu hồi Rồng Lửa.',
     requiredLevel: 31,
     cost: 4,
     category: 'tools_weapons',
     iconItemId: 'gunpowder',
-    unlocksRecipes: ['recipe_gunpowder'],
+    unlocksRecipes: ['recipe_gunpowder_bulk'],
   },
 
   // === LV 32 ===
@@ -1217,6 +1222,19 @@ export const RECIPES: RecipeDefinition[] = [
     ],
   },
   {
+    id: 'recipe_gunpowder',
+    engramId: 'mortar_pestle',
+    outputItemId: 'gunpowder',
+    outputQuantity: 1,
+    xpReward: 10,
+    craftTimeMs: 650,
+    craftedAt: 'mortar_pestle',
+    ingredients: [
+      { itemId: 'flint', amount: 2 },
+      { itemId: 'stone', amount: 1 },
+    ],
+  },
+  {
     id: 'recipe_stimulant',
     engramId: 'mortar_pestle',
     outputItemId: 'stimulant',
@@ -1244,18 +1262,6 @@ export const RECIPES: RecipeDefinition[] = [
     ],
   },
   {
-    id: 'recipe_metal_ingot',
-    engramId: 'refining_forge',
-    outputItemId: 'metal_ingot',
-    outputQuantity: 1,
-    xpReward: 16,
-    craftTimeMs: 800,
-    ingredients: [
-      { itemId: 'metal', amount: 2 },
-      { itemId: 'wood', amount: 1 },
-    ],
-  },
-  {
     id: 'recipe_charcoal',
     engramId: 'refining_forge',
     outputItemId: 'charcoal',
@@ -1274,7 +1280,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 45,
     craftTimeMs: 1050,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 5, altItemId: 'metal', altAmount: 10 },
+      { itemId: 'metal', amount: 10 },
       { itemId: 'stone', amount: 30 },
       { itemId: 'wood', amount: 25 },
       { itemId: 'hide', amount: 15 },
@@ -1290,7 +1296,7 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 22 },
       { itemId: 'fiber', amount: 28 },
-      { itemId: 'metal_ingot', amount: 4, altItemId: 'metal', altAmount: 8 },
+      { itemId: 'metal', amount: 8 },
     ],
   },
 
@@ -1302,8 +1308,9 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 42,
     craftTimeMs: 1000,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 3, altItemId: 'metal', altAmount: 6 },
+      { itemId: 'metal', amount: 6 },
       { itemId: 'wood', amount: 4 },
       { itemId: 'hide', amount: 6 },
     ],
@@ -1319,7 +1326,7 @@ export const RECIPES: RecipeDefinition[] = [
     craftTimeMs: 1000,
     craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal', amount: 8, altItemId: 'metal_ingot', altAmount: 4 },
+      { itemId: 'metal', amount: 8 },
       { itemId: 'wood', amount: 10 },
       { itemId: 'hide', amount: 10 },
     ],
@@ -1333,8 +1340,9 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 42,
     craftTimeMs: 1000,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 5, altItemId: 'metal', altAmount: 10 },
+      { itemId: 'metal', amount: 10 },
       { itemId: 'wood', amount: 4 },
       { itemId: 'hide', amount: 10 },
     ],
@@ -1348,8 +1356,9 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 48,
     craftTimeMs: 1000,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 6, altItemId: 'metal', altAmount: 12 },
+      { itemId: 'metal', amount: 12 },
       { itemId: 'wood', amount: 10 },
       { itemId: 'hide', amount: 10 },
     ],
@@ -1363,8 +1372,9 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 55,
     craftTimeMs: 1050,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 7, altItemId: 'metal', altAmount: 14 },
+      { itemId: 'metal', amount: 14 },
       { itemId: 'wood', amount: 12 },
       { itemId: 'fiber', amount: 35 },
     ],
@@ -1379,7 +1389,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 34,
     craftTimeMs: 950,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 5, altItemId: 'metal', altAmount: 10 },
+      { itemId: 'metal', amount: 10 },
       { itemId: 'fiber', amount: 15 },
       { itemId: 'hide', amount: 4 },
     ],
@@ -1441,21 +1451,22 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 35 },
       { itemId: 'fiber', amount: 30 },
-      { itemId: 'metal_ingot', amount: 4, altItemId: 'metal', altAmount: 8 },
+      { itemId: 'metal', amount: 8 },
     ],
   },
 
   // === LV 31 ===
   {
-    id: 'recipe_gunpowder',
+    id: 'recipe_gunpowder_bulk',
     engramId: 'gunpowder',
     outputItemId: 'gunpowder',
     outputQuantity: 4,
     xpReward: 20,
     craftTimeMs: 800,
+    craftedAt: 'mortar_pestle',
     ingredients: [
-      { itemId: 'charcoal', amount: 2, altItemId: 'wood', altAmount: 4 },
-      { itemId: 'flint', amount: 4 },
+      { itemId: 'flint', amount: 6 },
+      { itemId: 'stone', amount: 3, altItemId: 'charcoal', altAmount: 2 },
     ],
   },
 
@@ -1468,7 +1479,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 24,
     craftTimeMs: 850,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 2, altItemId: 'metal', altAmount: 4 },
+      { itemId: 'metal', amount: 4 },
       { itemId: 'gunpowder', amount: 3, altItemId: 'flint', altAmount: 6 },
     ],
   },
@@ -1481,8 +1492,9 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 68,
     craftTimeMs: 1100,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 14, altItemId: 'metal', altAmount: 24 },
+      { itemId: 'metal', amount: 24 },
       { itemId: 'wood', amount: 15 },
       { itemId: 'hide', amount: 12 },
     ],
@@ -1513,7 +1525,7 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 32 },
       { itemId: 'fiber', amount: 40 },
-      { itemId: 'metal_ingot', amount: 8, altItemId: 'metal', altAmount: 14 },
+      { itemId: 'metal', amount: 14 },
     ],
   },
   {
@@ -1539,8 +1551,9 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 72,
     craftTimeMs: 1050,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 12, altItemId: 'metal', altAmount: 22 },
+      { itemId: 'metal', amount: 22 },
       { itemId: 'hide', amount: 16 },
       { itemId: 'fiber', amount: 12 },
     ],
@@ -1554,8 +1567,9 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 68,
     craftTimeMs: 1050,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 10, altItemId: 'metal', altAmount: 18 },
+      { itemId: 'metal', amount: 18 },
       { itemId: 'hide', amount: 14 },
       { itemId: 'fiber', amount: 10 },
     ],
@@ -1585,7 +1599,7 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 60 },
       { itemId: 'fiber', amount: 40 },
-      { itemId: 'metal', amount: 35, altItemId: 'metal_ingot', altAmount: 20 },
+      { itemId: 'metal', amount: 35 },
     ],
   },
 
@@ -1598,7 +1612,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 48,
     craftTimeMs: 950,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 4, altItemId: 'metal', altAmount: 8 },
+      { itemId: 'metal', amount: 8 },
       { itemId: 'wood', amount: 8 },
       { itemId: 'hide', amount: 8 },
       { itemId: 'flint', amount: 6 },
@@ -1613,8 +1627,9 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 85,
     craftTimeMs: 1100,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 18, altItemId: 'metal', altAmount: 30 },
+      { itemId: 'metal', amount: 30 },
       { itemId: 'wood', amount: 14 },
       { itemId: 'hide', amount: 12 },
     ],
@@ -1627,7 +1642,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 32,
     craftTimeMs: 900,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 2, altItemId: 'metal', altAmount: 4 },
+      { itemId: 'metal', amount: 4 },
       { itemId: 'gunpowder', amount: 4, altItemId: 'flint', altAmount: 8 },
     ],
   },
@@ -1642,7 +1657,7 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 70 },
       { itemId: 'fiber', amount: 45 },
-      { itemId: 'metal', amount: 40, altItemId: 'metal_ingot', altAmount: 24 },
+      { itemId: 'metal', amount: 40 },
     ],
   },
 
@@ -1655,7 +1670,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 95,
     craftTimeMs: 1200,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 22, altItemId: 'metal', altAmount: 38 },
+      { itemId: 'metal', amount: 38 },
       { itemId: 'stone', amount: 30 },
       { itemId: 'flint', amount: 20 },
       { itemId: 'hide', amount: 16 },
@@ -1671,7 +1686,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 56,
     craftTimeMs: 950,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 6, altItemId: 'metal', altAmount: 12 },
+      { itemId: 'metal', amount: 12 },
       { itemId: 'hide', amount: 8 },
     ],
   },
@@ -1685,7 +1700,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 64,
     craftTimeMs: 1000,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 12, altItemId: 'metal', altAmount: 22 },
+      { itemId: 'metal', amount: 22 },
       { itemId: 'stone', amount: 15 },
     ],
   },
@@ -1699,7 +1714,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 60,
     craftTimeMs: 1000,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 10, altItemId: 'metal', altAmount: 18 },
+      { itemId: 'metal', amount: 18 },
       { itemId: 'stone', amount: 10 },
     ],
   },
@@ -1716,7 +1731,7 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 42 },
       { itemId: 'fiber', amount: 50 },
-      { itemId: 'metal_ingot', amount: 14, altItemId: 'metal', altAmount: 26 },
+      { itemId: 'metal', amount: 26 },
     ],
   },
   {
@@ -1728,7 +1743,7 @@ export const RECIPES: RecipeDefinition[] = [
     craftTimeMs: 1350,
     craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal', amount: 80, altItemId: 'metal_ingot', altAmount: 45 },
+      { itemId: 'metal', amount: 80 },
       { itemId: 'wood', amount: 50 },
       { itemId: 'hide', amount: 40 },
       { itemId: 'fiber', amount: 20 },
@@ -1745,7 +1760,7 @@ export const RECIPES: RecipeDefinition[] = [
     craftTimeMs: 950,
     ingredients: [
       { itemId: 'tranq_dart', amount: 3 },
-      { itemId: 'metal_ingot', amount: 3, altItemId: 'metal', altAmount: 6 },
+      { itemId: 'metal', amount: 6 },
       { itemId: 'poison_narcotic', amount: 2 },
     ],
   },
@@ -1759,7 +1774,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 110,
     craftTimeMs: 1150,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 24, altItemId: 'metal', altAmount: 42 },
+      { itemId: 'metal', amount: 42 },
       { itemId: 'gunpowder', amount: 10, altItemId: 'flint', altAmount: 20 },
       { itemId: 'hide', amount: 14 },
     ],
@@ -1774,8 +1789,8 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 150,
     craftTimeMs: 1200,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 28, altItemId: 'metal', altAmount: 50 },
-      { itemId: 'black_pearl', amount: 6, altItemId: 'flint', altAmount: 30 },
+      { itemId: 'metal', amount: 50 },
+      { itemId: 'flint', amount: 30 },
       { itemId: 'hide', amount: 25 },
     ],
   },
@@ -1790,7 +1805,7 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 120 },
       { itemId: 'fiber', amount: 80 },
-      { itemId: 'metal', amount: 90, altItemId: 'metal_ingot', altAmount: 50 },
+      { itemId: 'metal', amount: 90 },
     ],
   },
 
@@ -1805,7 +1820,7 @@ export const RECIPES: RecipeDefinition[] = [
     ingredients: [
       { itemId: 'hide', amount: 45 },
       { itemId: 'fiber', amount: 55 },
-      { itemId: 'metal_ingot', amount: 18, altItemId: 'metal', altAmount: 32 },
+      { itemId: 'metal', amount: 32 },
       { itemId: 'alpha_trophy', amount: 1, altItemId: 'flint', altAmount: 25 },
     ],
   },
@@ -1819,9 +1834,9 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 200,
     craftTimeMs: 1250,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 32, altItemId: 'metal', altAmount: 55 },
-      { itemId: 'black_pearl', amount: 8, altItemId: 'flint', altAmount: 35 },
-      { itemId: 'alpha_trophy', amount: 1, altItemId: 'gunpowder', altAmount: 20 },
+      { itemId: 'metal', amount: 55 },
+      { itemId: 'gunpowder', amount: 20, altItemId: 'flint', altAmount: 35 },
+      { itemId: 'alpha_trophy', amount: 1 },
     ],
   },
   {
@@ -1832,7 +1847,7 @@ export const RECIPES: RecipeDefinition[] = [
     xpReward: 130,
     craftTimeMs: 1000,
     ingredients: [
-      { itemId: 'metal_ingot', amount: 8, altItemId: 'metal', altAmount: 16 },
+      { itemId: 'metal', amount: 16 },
       { itemId: 'fiber', amount: 15 },
       { itemId: 'hide', amount: 10 },
       { itemId: 'flint', amount: 10 },
@@ -1848,7 +1863,7 @@ export const RECIPES: RecipeDefinition[] = [
     craftedAt: 'smithy',
     ingredients: [
       { itemId: 'wood', amount: 150 },
-      { itemId: 'metal', amount: 120, altItemId: 'metal_ingot', altAmount: 65 },
+      { itemId: 'metal', amount: 120 },
       { itemId: 'hide', amount: 100 },
       { itemId: 'fiber', amount: 80 },
     ],

@@ -1,5 +1,40 @@
 import { BoatItemKey, DinoSpecies, InventoryItem, ItemDefinition, ItemId, SaddleItemKey } from '../types/game';
 
+export function getItemObtainHint(itemId: ItemId): string {
+  switch (itemId) {
+    case 'gunpowder':
+      return '⚗️ Chế tại Cối giã thuốc (Lv 18): 2 Đá lửa + 1 Đá → 1 Thuốc súng (hoặc mẻ lớn 6 Đá lửa + 3 Đá → 4 Thuốc súng ở Lv 31).';
+    case 'poison_narcotic':
+      return '⚗️ Chế tại Cối giã thuốc / Tab Chế tạo (Lv 4): 2 Thịt thối + 1 Phân khủng long + 4 Quả gây mê.';
+    case 'metal':
+      return '⛏️ Đào từ mỏ đá ánh vàng ở vùng đồi cao / Sa mạc / Vùng Tuyết bằng Cuốc đá, Cuốc kim loại hoặc Ankylosaurus.';
+    case 'flint':
+      return '⛏️ Đập tảng đá bằng Cuốc đá / Cuốc kim loại hoặc nhặt quanh bãi biển.';
+    case 'stone':
+      return '🪓 Đập tảng đá bằng Rìu đá / Rìu kim loại hoặc Doedicurus.';
+    case 'wood':
+      return '🪓 Chặt cây bằng Tay không (cây nhỏ) hoặc Rìu đá / Rìu kim loại (cây vừa & lớn).';
+    case 'thatch':
+      return '⛏️ Chặt cây bằng Cuốc đá hoặc Tay không (cây nhỏ).';
+    case 'fiber':
+      return '🌿 Hái từ bụi quả mọng bằng tay hoặc cắt x5 bằng Liềm kim loại.';
+    case 'hide':
+      return '🦴 Thu hoạch từ xác khủng long bằng Rìu đá / Rìu kim loại / Giáo.';
+    case 'charcoal':
+      return '🔥 Thu được khi đốt Gỗ trong Lửa trại hoặc Lò nung đá.';
+    case 'alpha_trophy':
+      return '🔥 Chiến lợi phẩm rơi 100% khi hạ gục khủng long biến thể Alpha (có hào quang lửa đỏ) hoặc mở Cột sáng Vàng.';
+    case 'spoiled_meat':
+      return '⏳ Thịt sống tự phân hủy thành Thịt thối sau 35 giây trong túi đồ (70 giây trong túi thú / Rương gỗ).';
+    case 'dino_poop':
+      return '💩 Nhặt trên mặt đất gần khủng long (rơi định kỳ mỗi 45–90s, Phiomia rơi nhanh gấp 3 lần).';
+    case 'narcoberry':
+      return '🫐 Hái từ các bụi quả mọng mọc dày trên đảo (hoặc thả Moschops tự tìm quả).';
+    default:
+      return ITEMS[itemId]?.description ?? '';
+  }
+}
+
 export const ITEMS: Record<ItemId, ItemDefinition> = {
   // === TÀI NGUYÊN & NGUYÊN LIỆU TRUNG GIAN ===
   wood: {
@@ -48,25 +83,14 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
   },
   metal: {
     id: 'metal',
-    name: 'Quặng kim loại',
-    shortName: 'Quặng KL',
+    name: 'Kim loại',
+    shortName: 'Kim loại',
     description:
-      'Quặng hiếm từ các mỏ đá ánh vàng vùng cao. Nung tại Lò nung đá (2 Quặng + 1 Gỗ) thành Thỏi kim loại! Ankylosaurus giảm 85% cân nặng.',
+      'Quặng kim loại đào từ các mỏ đá ánh vàng vùng cao/sa mạc. Dùng trực tiếp chế công cụ thép, súng, giáp, yên cưỡi & triệu hồi Obelisk. Ankylosaurus giảm 85% cân nặng.',
     category: 'resource',
     stackable: true,
-    weight: 1.5,
+    weight: 1.2,
     accentColor: 'text-yellow-300',
-  },
-  metal_ingot: {
-    id: 'metal_ingot',
-    name: 'Thỏi kim loại',
-    shortName: 'Thỏi KL',
-    description:
-      'Tinh luyện từ 2 Quặng kim loại + 1 Gỗ (mở khóa ở Lò nung đá Lv 19). Nguyên liệu cốt lõi cho công cụ thép, súng, giáp Flak & Tek.',
-    category: 'resource',
-    stackable: true,
-    weight: 1.0,
-    accentColor: 'text-slate-200',
   },
   fiber: {
     id: 'fiber',
@@ -106,22 +130,11 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Thuốc súng',
     shortName: 'Thuốc súng',
     description:
-      'Bột nổ chế từ Than củi + Đá lửa (Lv 31). Nguyên liệu nạp Đạn súng trường và Đạn ghém Shotgun.',
+      'Chế tạo tại Cối giã thuốc (2 Đá lửa + 1 Đá → 1 Thuốc súng). Dùng nạp Đạn súng trường, Đạn ghém Shotgun và triệu hồi Rồng Lửa Obelisk.',
     category: 'resource',
     stackable: true,
     weight: 0.12,
     accentColor: 'text-amber-200',
-  },
-  black_pearl: {
-    id: 'black_pearl',
-    name: 'Ngọc trai đen',
-    shortName: 'Ngọc đen',
-    description:
-      'Khoáng vật đại dương quý hiếm rơi từ sinh vật biển sâu. Grand Tortugar giảm 90% trọng lượng Ngọc trai đen.',
-    category: 'resource',
-    stackable: true,
-    weight: 1.2,
-    accentColor: 'text-violet-300',
   },
   alpha_trophy: {
     id: 'alpha_trophy',
@@ -918,7 +931,7 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Cối giã thuốc',
     shortName: 'Cối thuốc',
     description:
-      'Trạm bào chế (Lv 18): mở khóa công thức chế Thuốc độc gây mê hiệu suất x2 và đặt trang trí căn cứ!',
+      'Trạm bào chế (Lv 18): chế Thuốc súng (2 Đá lửa + 1 Đá), Thuốc độc gây mê x2 & Thuốc Hồi Thể Lực!',
     category: 'trap',
     stackable: true,
     weight: 3.0,
@@ -929,7 +942,7 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Lò nung đá',
     shortName: 'Lò nung',
     description:
-      'Trạm luyện kim (Lv 19): tỏa nhiệt ấm và mở khóa nung Thỏi kim loại (2 Quặng + 1 Gỗ) & Than củi!',
+      'Trạm đốt lửa mạnh (Lv 19): tỏa nhiệt sưởi ấm vùng tuyết và đốt Gỗ tạo nhiều Than củi!',
     category: 'trap',
     stackable: true,
     weight: 6.0,

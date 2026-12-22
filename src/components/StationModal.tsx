@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowLeftRight,
@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ITEMS } from '../data/items';
+import { getItemObtainHint, ITEMS } from '../data/items';
 import { getStationCraftableRecipes } from '../game/BuildingManager';
 import {
   countItemInList,
@@ -52,6 +52,10 @@ export const StationModal: React.FC<StationModalProps> = ({
   const playerItems = useGameStore((s) => s.items);
   const playerWater = useGameStore((s) => s.stats.water);
   const unlockedEngrams = useGameStore((s) => s.unlockedEngrams);
+  const [selectedIngHint, setSelectedIngHint] = useState<{
+    recipeId: string;
+    itemId: ItemId;
+  } | null>(null);
 
   const isCampfire = station.kind === 'campfire';
   const isForge = station.kind === 'refining_forge';
@@ -77,7 +81,6 @@ export const StationModal: React.FC<StationModalProps> = ({
 
   const woodInPlayer = findPlayerItem('wood');
   const rawMeatInPlayer = findPlayerItem('raw_meat') ?? findPlayerItem('raw_fish');
-  const metalInPlayer = findPlayerItem('metal');
 
   const countInStation = (itemId: ItemId): number =>
     station.inventory
@@ -86,11 +89,10 @@ export const StationModal: React.FC<StationModalProps> = ({
 
   const stationWood = countInStation('wood');
   const stationRaw = countInStation('raw_meat') + countInStation('raw_fish');
-  const stationMetal = countInStation('metal');
   const readyOutputs = isCampfire
     ? countInStation('cooked_meat') + countInStation('charcoal')
     : isForge
-    ? countInStation('metal_ingot') + countInStation('charcoal')
+    ? countInStation('charcoal')
     : 0;
 
   return (
@@ -169,7 +171,7 @@ export const StationModal: React.FC<StationModalProps> = ({
                   <div className="text-xs sm:text-sm font-bold text-orange-200">
                     {isCampfire
                       ? 'Nướng mỗi 3 giây: 1 Thịt sống / Thịt cá → 1 Thịt chín (+35 Đói, +10 Máu) + Than củi'
-                      : 'Nung mỗi 4 giây: 2 Quặng kim loại → 1 Thỏi kim loại + Than củi'}
+                      : 'Đốt mỗi 4 giây: 1 Gỗ → 2 Than củi • Tỏa nhiệt sưởi ấm vùng tuyết'}
                   </div>
                   <div className="text-[11px] text-slate-300 flex flex-wrap gap-3 tabular-nums">
                     <span>
@@ -177,12 +179,12 @@ export const StationModal: React.FC<StationModalProps> = ({
                       <strong className="text-amber-300">{stationWood}</strong>
                       {station.fuelRemaining > 0 && ` (còn ${Math.ceil(station.fuelRemaining)}s)`}
                     </span>
-                    <span>
-                      {isCampfire ? 'Thịt tươi chờ nướng:' : 'Quặng chờ nung:'}{' '}
-                      <strong className="text-emerald-300">
-                        {isCampfire ? stationRaw : stationMetal}
-                      </strong>
-                    </span>
+                    {isCampfire && (
+                      <span>
+                        Thịt tươi chờ nướng:{' '}
+                        <strong className="text-emerald-300">{stationRaw}</strong>
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -209,9 +211,9 @@ export const StationModal: React.FC<StationModalProps> = ({
                         ? stationRaw > 0
                           ? 'Đang nướng Thịt chín...'
                           : 'Lửa đang cháy — bỏ thêm Thịt sống / Thịt cá để nướng'
-                        : stationMetal >= 2
-                        ? 'Đang nung Thỏi kim loại...'
-                        : 'Lửa đang cháy — cần tối thiểu 2 Quặng kim loại để nung'
+                        : stationWood >= 1
+                        ? 'Đang đốt Gỗ tạo Than củi...'
+                        : 'Lửa đang cháy — bỏ thêm Gỗ để sản xuất Than củi'
                       : 'Bỏ Gỗ làm nhiên liệu rồi bấm Đốt lửa'}
                   </span>
                   <span className="font-bold tabular-nums text-orange-300">
@@ -273,31 +275,6 @@ export const StationModal: React.FC<StationModalProps> = ({
                     <span>
                       + Bỏ {rawMeatInPlayer ? Math.min(5, rawMeatInPlayer.quantity) : 0}{' '}
                       {rawMeatInPlayer ? ITEMS[rawMeatInPlayer.itemId].name : 'Thịt sống'}
-                    </span>
-                  </button>
-                )}
-
-                {isForge && (
-                  <button
-                    type="button"
-                    disabled={!metalInPlayer}
-                    onClick={() =>
-                      metalInPlayer &&
-                      onTransferToStation(
-                        station.id,
-                        metalInPlayer.uid,
-                        Math.min(10, metalInPlayer.quantity)
-                      )
-                    }
-                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
-                      metalInPlayer
-                        ? 'border-yellow-400/55 bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-100 cursor-pointer active:scale-95'
-                        : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    <ArrowDownToLine className="w-3.5 h-3.5" />
-                    <span>
-                      + Bỏ {metalInPlayer ? Math.min(10, metalInPlayer.quantity) : 0} Quặng kim loại
                     </span>
                   </button>
                 )}
@@ -429,20 +406,35 @@ export const StationModal: React.FC<StationModalProps> = ({
                                 owned >= ing.amount ||
                                 (Boolean(ing.altItemId && ing.altAmount) &&
                                   altOwned >= ing.altAmount!);
+                              const isPicked =
+                                selectedIngHint?.recipeId === recipe.id &&
+                                selectedIngHint.itemId === ing.itemId;
                               return (
-                                <span
+                                <button
                                   key={ing.itemId}
-                                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                  type="button"
+                                  title={`${ITEMS[ing.itemId].name} — ${getItemObtainHint(ing.itemId)}`}
+                                  onClick={() =>
+                                    setSelectedIngHint(
+                                      isPicked
+                                        ? null
+                                        : { recipeId: recipe.id, itemId: ing.itemId }
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums cursor-pointer transition ${
                                     enough
-                                      ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
-                                      : 'border-rose-400/35 bg-rose-500/15 text-rose-200'
-                                  }`}
+                                      ? 'border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200'
+                                      : 'border-rose-400/35 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200'
+                                  } ${isPicked ? 'ring-1 ring-amber-300' : ''}`}
                                 >
-                                  {ITEMS[ing.itemId].shortName}: {owned}/{ing.amount}
-                                  {ing.altItemId && ing.altAmount
-                                    ? ` | ${ITEMS[ing.altItemId].shortName}: ${altOwned}/${ing.altAmount}`
-                                    : ''}
-                                </span>
+                                  <ItemIcon itemId={ing.itemId} className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {ITEMS[ing.itemId].shortName}: {owned}/{ing.amount}
+                                    {ing.altItemId && ing.altAmount
+                                      ? ` | ${ITEMS[ing.altItemId].shortName}: ${altOwned}/${ing.altAmount}`
+                                      : ''}
+                                  </span>
+                                </button>
                               );
                             })}
                             {recipe.waterCost && (
@@ -457,6 +449,15 @@ export const StationModal: React.FC<StationModalProps> = ({
                               </span>
                             )}
                           </div>
+
+                          {selectedIngHint?.recipeId === recipe.id && (
+                            <div className="mt-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-100 leading-snug">
+                              <span className="font-bold text-amber-200">
+                                {ITEMS[selectedIngHint.itemId].name}:{' '}
+                              </span>
+                              {getItemObtainHint(selectedIngHint.itemId)}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5">

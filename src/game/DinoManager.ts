@@ -1776,16 +1776,13 @@ export class DinoManager {
       dino.hitTimer = 0.22;
       dino.corpseHarvestLeft -= 1;
 
-      // Sinh vật đại dương rơi Thịt cá (+ Ngọc trai đen cho loài biển sâu quý hiếm!)
+      // Sinh vật đại dương rơi Thịt cá, sinh vật cạn rơi Thịt sống + Da thú
       const meatKey: ResourceItemKey =
         cfg.habitat === 'aquatic' ? 'raw_fish' : 'raw_meat';
       const gains: Partial<Record<ResourceItemKey, number>> = {
         [meatKey]: meat,
         hide,
       };
-      if (cfg.habitat === 'aquatic' && (cfg.rarity === 'rare' || cfg.rarity === 'mythic')) {
-        gains.black_pearl = Math.max(1, Math.round(randInt(1, 3) * harvestMult));
-      }
 
       // Nếu đang cưỡi thú ăn thịt (Raptor, Rex, Spino, Argentavis, Megalodon, Rồng...):
       // tự động thu Thịt + Da vào túi thú (tràn sang túi người chơi nếu đầy) và cộng XP cho cả 2!
@@ -2034,9 +2031,6 @@ export class DinoManager {
             [meatKey]: Math.max(2, Math.round((3 + Math.random() * 2) * sizeMult * harvestMult)),
             hide: Math.max(2, Math.round((2 + Math.random() * 2) * sizeMult * harvestMult)),
           };
-          if (cfg.habitat === 'aquatic' && (cfg.rarity === 'rare' || cfg.rarity === 'mythic')) {
-            autoGains.black_pearl = Math.max(1, Math.round(2 * harvestMult));
-          }
           dino.corpseHarvestLeft = Math.max(1, dino.corpseHarvestLeft - 1);
           this.depositHarvestToMountOrPlayer(attacker, autoGains, 0, 12);
         }

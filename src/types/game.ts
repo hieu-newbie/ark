@@ -14,7 +14,6 @@ export type ResourceItemKey =
   | 'stone'
   | 'flint'
   | 'metal'
-  | 'metal_ingot'
   | 'fiber'
   | 'berry'
   | 'narcoberry'
@@ -36,7 +35,6 @@ export type ResourceItemKey =
   | 'canteen'
   | 'hide'
   | 'charcoal'
-  | 'black_pearl'
   | 'alpha_trophy';
 
 export type ToolItemKey =
