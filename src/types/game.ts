@@ -145,6 +145,8 @@ export type EngramCategory =
 
 export type ResourceNodeKind = 'tree' | 'rock' | 'metal_rock' | 'bush' | 'fish';
 
+export type TreeTier = 'small' | 'medium' | 'large';
+
 export type BiomeId = 'beach' | 'jungle' | 'snow' | 'desert' | 'swamp' | 'ocean';
 
 export type TemperatureStatus = 'normal' | 'cold' | 'hot';
@@ -442,6 +444,7 @@ export interface ItemDefinition {
   stackable: boolean;
   weight: number;
   maxDurability?: number;
+  toolType?: 'axe' | 'pick' | 'sickle' | 'weapon';
   damage?: number;
   torpor?: number;
   torporDot?: number;
@@ -638,6 +641,8 @@ export interface ResourceNodeData {
   y: number;
   z: number;
   radius: number;
+  trunkRadius?: number;
+  treeTier?: TreeTier;
   hp: number;
   maxHp: number;
   depleted: boolean;
@@ -650,6 +655,9 @@ export interface TargetHint {
   kind: ResourceNodeKind;
   hp: number;
   maxHp: number;
+  treeTier?: TreeTier;
+  requiresAxe?: boolean;
+  distance?: number;
 }
 
 export interface PickupToast {

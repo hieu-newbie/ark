@@ -790,6 +790,41 @@ class SoundManager {
     );
   }
 
+  /** Tiếng gõ gỗ nhẹ (không sát thương) khi dùng tay không hoặc công cụ sai đấm vào Cây vừa / Cây lớn */
+  public playWoodKnock(sourcePos?: SoundPosition): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('wood_knock', 120)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 20);
+    if (distGain <= 0.02) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.1)) return;
+
+    const t = ctx.currentTime;
+    const jitter = 0.92 + Math.random() * 0.16;
+    this.spawnTone(
+      ctx,
+      t,
+      0.085,
+      'triangle',
+      210 * jitter,
+      95 * jitter,
+      0.22 * distGain,
+      0.003,
+      640
+    );
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t,
+      0.045,
+      'bandpass',
+      620 * jitter,
+      360,
+      0.11 * distGain,
+      3.0,
+      0.003
+    );
+  }
+
   /** Đập đá: Highpass Noise 1800Hz + tiếng va trầm nặng */
   public playMineStone(sourcePos?: SoundPosition): void {
     const ctx = this.getReadyCtx();

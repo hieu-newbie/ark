@@ -1339,7 +1339,9 @@ export const HUD: React.FC<HUDProps> = ({
                     ? 'border-emerald-400 bg-emerald-400/20'
                     : 'border-rose-400 bg-rose-400/20 shadow-[0_0_12px_rgba(244,63,94,0.8)]'
                   : targetHint
-                  ? 'border-emerald-400 bg-emerald-400/20 shadow-[0_0_12px_rgba(52,211,153,0.85)]'
+                  ? targetHint.requiresAxe
+                    ? 'border-amber-400 bg-amber-400/20 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
+                    : 'border-emerald-400 bg-emerald-400/20 shadow-[0_0_12px_rgba(52,211,153,0.85)]'
                   : 'border-white/75 bg-transparent'
               }`}
             />
@@ -1349,21 +1351,6 @@ export const HUD: React.FC<HUDProps> = ({
               }`}
             />
           </div>
-
-          {targetHint && (
-            <div className="mt-3 min-w-[148px] rounded-xl border border-emerald-400/35 bg-slate-950/75 px-3 py-1.5 text-center backdrop-blur-md shadow-lg">
-              <div className="text-xs font-bold text-emerald-200">{targetHint.name}</div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-lime-300 transition-all duration-150"
-                  style={{ width: `${Math.round((targetHint.hp / targetHint.maxHp) * 100)}%` }}
-                />
-              </div>
-              <div className="mt-1 text-[10px] text-slate-300">
-                {isMobileMode ? 'Chạm nút Thu thập' : 'Chuột trái để thu thập'}
-              </div>
-            </div>
-          )}
         </div>
       )}
 

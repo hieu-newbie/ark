@@ -16,7 +16,14 @@ import {
   getTerrainSlopeAngles,
   WATER_LEVEL,
 } from './BiomeSystem';
-import { ChunkManager, ChunkTrunkCollider, WorldChunk } from './ChunkManager';
+import {
+  ChunkManager,
+  ChunkTrunkCollider,
+  classifyTreeTier,
+  InstancedTreePartRef,
+  WorldChunk,
+  worldToChunkCoord,
+} from './ChunkManager';
 import { FoliageInteractor, FoliageSystem } from './FoliageSystem';
 import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 import { WaterSystem } from './WaterSystem';
@@ -29,6 +36,10 @@ export interface WorldResourceNode extends ResourceNodeData {
   shakeTimer: number;
   respawnAnim: number;
   forageCooldown: number;
+  chunkKey?: string;
+  treeIndex?: number;
+  isInstancedTree?: boolean;
+  instancedParts?: InstancedTreePartRef[];
 }
 
 interface HitParticle {
@@ -322,6 +333,7 @@ export class World {
       this.resourceById.clear();
       this.spatialGrid.clear();
       this.bgTrunkGrid.clear();
+      this.chunkInteractableMeshes.clear();
       this.chunkManager.forceLoadAround(target.x, target.z);
       this.foliage.rebuildAround(target.x, target.z);
       this.water.invalidateDepthCache();
@@ -341,6 +353,62 @@ export class World {
     this.foliage.rebuildAround(x, z);
   }
 
+  private readonly chunkInteractableMeshes = new Map<string, THREE.InstancedMesh[]>();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+  private readonly _instWorkMat = new THREE.Matrix4();
+  private readonly _instPivotToOrigin = new THREE.Matrix4();
+  private readonly _instPivotBack = new THREE.Matrix4();
+  private readonly _instTiltMat = new THREE.Matrix4();
+  private readonly _instScaleMat = new THREE.Matrix4();
+  private readonly _instEuler = new THREE.Euler();
+
+  private applyInstancedTreeVisual(
+    node: WorldResourceNode,
+    scaleFactor: number,
+    tiltZ = 0,
+    tiltX = 0
+  ): void {
+    const parts = node.instancedParts;
+    if (!parts || parts.length === 0) return;
+
+    if (scaleFactor <= 0.001) {
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        part.mesh.setMatrixAt(part.index, this._zeroMatrix);
+        part.mesh.instanceMatrix.needsUpdate = true;
+      }
+      return;
+    }
+
+    if (Math.abs(scaleFactor - 1) < 0.001 && Math.abs(tiltZ) < 0.0005 && Math.abs(tiltX) < 0.0005) {
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        part.mesh.setMatrixAt(part.index, part.baseMatrix);
+        part.mesh.instanceMatrix.needsUpdate = true;
+      }
+      return;
+    }
+
+    this._instPivotToOrigin.makeTranslation(-node.x, -node.y, -node.z);
+    this._instPivotBack.makeTranslation(node.x, node.y, node.z);
+    this._instEuler.set(tiltX, 0, tiltZ);
+    this._instTiltMat.makeRotationFromEuler(this._instEuler);
+    this._instScaleMat.makeScale(scaleFactor, scaleFactor, scaleFactor);
+
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      this._instWorkMat
+        .copy(this._instPivotBack)
+        .multiply(this._instTiltMat)
+        .multiply(this._instScaleMat)
+        .multiply(this._instPivotToOrigin)
+        .multiply(part.baseMatrix);
+      part.mesh.setMatrixAt(part.index, this._instWorkMat);
+      part.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   private handleChunkLoaded(chunk: WorldChunk): void {
     for (let i = 0; i < chunk.resources.length; i++) {
       const node = chunk.resources[i];
@@ -349,11 +417,22 @@ export class World {
         node.hp = 0;
         node.depleted = true;
         node.respawnTimer = rem;
-        node.group.visible = false;
+        if (node.isInstancedTree) {
+          this.applyInstancedTreeVisual(node, 0);
+        } else {
+          node.group.visible = false;
+        }
       }
       this.resources.push(node);
       this.resourceById.set(node.id, node);
       this.indexResourceInGrid(node);
+    }
+
+    const interactableMeshes = chunk.bgForestMeshes.filter(
+      (m) => Boolean(m.userData.isInteractableTreeMesh)
+    );
+    if (interactableMeshes.length > 0) {
+      this.chunkInteractableMeshes.set(chunk.key, interactableMeshes);
     }
 
     for (let i = 0; i < chunk.trunks.length; i++) {
@@ -369,6 +448,7 @@ export class World {
   }
 
   private handleChunkUnloaded(chunk: WorldChunk): void {
+    this.chunkInteractableMeshes.delete(chunk.key);
     if (chunk.resources.length > 0) {
       const removedIds = new Set<string>();
       for (let i = 0; i < chunk.resources.length; i++) {
@@ -999,31 +1079,44 @@ export class World {
     rand: () => number
   ): WorldResourceNode {
     const group = new THREE.Group();
-    const baseScale = 0.9 + rand() * 0.45;
+    const isStarter = id.startsWith('starter-');
+    let baseScale = 0.9 + rand() * 0.45;
 
     let name = '';
     let radius = 1;
+    let trunkRadius: number | undefined;
+    let treeTier: 'small' | 'medium' | 'large' | undefined;
     let maxHp = 100;
 
     if (kind === 'tree') {
-      radius = 0.85 * baseScale;
-      maxHp = 110;
+      if (isStarter || biome === 'desert') {
+        // Cây khởi đầu bãi biển & xương rồng luôn thuộc nhóm Cây nhỏ (chặt được ngay bằng tay không)
+        baseScale = 0.92 + rand() * 0.14;
+      } else if (biome === 'beach') {
+        baseScale = 0.92 + rand() * 0.56;
+      } else {
+        baseScale = 0.92 + rand() * 1.05;
+      }
+      const tierInfo = classifyTreeTier(baseScale);
+      treeTier = tierInfo.treeTier;
+      trunkRadius = tierInfo.trunkRadius;
+      radius = tierInfo.trunkRadius;
+      maxHp = tierInfo.maxHp;
+
       if (biome === 'beach') {
-        name = 'Cây cọ bãi biển';
+        name = `${tierInfo.tierLabel} • Cây cọ`;
         this.populatePalmTree(group, rand);
       } else if (biome === 'snow') {
-        name = 'Cây thông tuyết';
+        name = `${tierInfo.tierLabel} • Thông tuyết`;
         this.populateSnowPine(group, rand);
       } else if (biome === 'desert') {
-        name = 'Xương rồng sa mạc';
-        radius = 0.65 * baseScale;
-        maxHp = 75;
+        name = `${tierInfo.tierLabel} • Xương rồng`;
         this.populateCactus(group, rand);
       } else if (biome === 'swamp') {
-        name = 'Cây đước đầm lầy';
+        name = `${tierInfo.tierLabel} • Đước đầm lầy`;
         this.populateMangroveTree(group, rand);
       } else {
-        name = 'Cây cổ thụ rừng rậm';
+        name = `${tierInfo.tierLabel} • Cây rừng`;
         this.populateJungleTree(group, rand);
       }
     } else if (kind === 'rock') {
@@ -1087,6 +1180,13 @@ export class World {
       group.add(shadowMesh);
     }
 
+    // Gắn resourceNodeId lên toàn bộ mesh thân/tán để Raycast nhận diện chính xác cả thân dưới lẫn tán thấp
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && !obj.userData.isContactShadow) {
+        obj.userData.resourceNodeId = id;
+      }
+    });
+
     return {
       id,
       kind,
@@ -1096,6 +1196,8 @@ export class World {
       y: posY,
       z,
       radius,
+      ...(trunkRadius !== undefined ? { trunkRadius } : {}),
+      ...(treeTier !== undefined ? { treeTier } : {}),
       hp: maxHp,
       maxHp,
       depleted: false,
@@ -1631,47 +1733,127 @@ export class World {
     }
   }
 
+  /**
+   * Bộ dò tài nguyên 2 lớp (Raycast lên cả Mesh đơn & InstancedMesh cây vừa/lớn + Proximity Cone Fallback)
+   * luôn trừ `trunkRadius` khi tính tầm với để đứng sát thân cây lớn vẫn chặt được ngay!
+   */
   public findTargetResource(
     cameraPos: THREE.Vector3,
     cameraForward: THREE.Vector3,
     playerPos: THREE.Vector3,
     maxReach = 4.6
   ): WorldResourceNode | null {
+    const nearby = this.queryNearbyResources(playerPos.x, playerPos.z, maxReach + 6.5);
+
+    // Lớp 1: Raycast trực tiếp vào thân & tán thấp của cây đơn + InstancedMesh cây rừng vừa/lớn
+    const rayCandidates: THREE.Object3D[] = [];
+    for (let i = 0; i < nearby.length; i++) {
+      const node = nearby[i];
+      if (node.depleted || node.isInstancedTree || !node.group.visible) continue;
+      const trunkR = node.trunkRadius ?? node.radius;
+      const edgeDist = Math.hypot(playerPos.x - node.x, playerPos.z - node.z) - trunkR;
+      if (edgeDist > maxReach + 0.6) continue;
+      rayCandidates.push(node.group);
+    }
+
+    const pCx = worldToChunkCoord(playerPos.x);
+    const pCz = worldToChunkCoord(playerPos.z);
+    for (let dcx = -1; dcx <= 1; dcx++) {
+      for (let dcz = -1; dcz <= 1; dcz++) {
+        const meshes = this.chunkInteractableMeshes.get(`${pCx + dcx},${pCz + dcz}`);
+        if (!meshes) continue;
+        for (let m = 0; m < meshes.length; m++) {
+          rayCandidates.push(meshes[m]);
+        }
+      }
+    }
+
+    if (rayCandidates.length > 0) {
+      this.raycaster.set(cameraPos, cameraForward);
+      this.raycaster.near = 0.05;
+      this.raycaster.far = maxReach + 12;
+      const hits = this.raycaster.intersectObjects(rayCandidates, true);
+      for (let h = 0; h < hits.length; h++) {
+        const hit = hits[h];
+        if (hit.object.userData.isContactShadow) continue;
+
+        let nodeId: string | undefined;
+        if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
+          const mapArr = hit.object.userData.instanceToNodeId as string[] | undefined;
+          nodeId = mapArr?.[hit.instanceId];
+        } else {
+          let obj: THREE.Object3D | null = hit.object;
+          while (obj) {
+            if (typeof obj.userData.resourceNodeId === 'string') {
+              nodeId = obj.userData.resourceNodeId;
+              break;
+            }
+            obj = obj.parent;
+          }
+        }
+
+        if (!nodeId) continue;
+        const node = this.resourceById.get(nodeId);
+        if (!node || node.depleted) continue;
+
+        const trunkR = node.trunkRadius ?? node.radius;
+        const edgeDist = Math.hypot(playerPos.x - node.x, playerPos.z - node.z) - trunkR;
+        if (edgeDist <= maxReach) {
+          return node;
+        }
+      }
+    }
+
+    // Lớp 2: Proximity Cone Check (có bù góc bề ngang thân cây lớn & tính khoảng cách từ mép thân cây)
     let bestNode: WorldResourceNode | null = null;
     let bestScore = Infinity;
-
     const toCenter = this.tmpVec;
-    const nearby = this.queryNearbyResources(playerPos.x, playerPos.z, maxReach + 4);
 
     for (let i = 0; i < nearby.length; i++) {
       const node = nearby[i];
       if (node.depleted) continue;
 
+      const trunkR = node.trunkRadius ?? node.radius;
       const playerDist = Math.hypot(playerPos.x - node.x, playerPos.z - node.z);
-      if (playerDist > maxReach + node.radius) continue;
+      const edgeDist = playerDist - trunkR;
+      if (edgeDist > maxReach) continue;
 
-      const targetHeight =
+      const sampleHeights =
         node.kind === 'tree'
-          ? 1.8
-          : node.kind === 'rock' || node.kind === 'metal_rock'
-          ? 0.85
-          : node.kind === 'fish'
-          ? 0.25
-          : 0.6;
-      toCenter.set(
-        node.x - cameraPos.x,
-        node.y + targetHeight - cameraPos.y,
-        node.z - cameraPos.z
-      );
-      const camDist = toCenter.length();
-      if (camDist < 0.01) continue;
-      toCenter.divideScalar(camDist);
+          ? [1.5, 2.9]
+          : [
+              node.kind === 'rock' || node.kind === 'metal_rock'
+                ? 0.85
+                : node.kind === 'fish'
+                ? 0.25
+                : 0.6,
+            ];
 
-      const dot = toCenter.dot(cameraForward);
-      if (dot < 0.84) continue;
+      let bestDot = -1;
+      let bestCamDist = Infinity;
+      for (let s = 0; s < sampleHeights.length; s++) {
+        toCenter.set(
+          node.x - cameraPos.x,
+          node.y + sampleHeights[s] - cameraPos.y,
+          node.z - cameraPos.z
+        );
+        const camDist = toCenter.length();
+        if (camDist < 0.01) continue;
+        toCenter.divideScalar(camDist);
+        const d = toCenter.dot(cameraForward);
+        if (d > bestDot) {
+          bestDot = d;
+          bestCamDist = camDist;
+        }
+      }
 
-      const anglePenalty = (1 - dot) * 14;
-      const score = playerDist + anglePenalty;
+      // Nới góc nón theo bán kính thân cây thực tế để nhìn vào bất kỳ mép thân cây lớn nào cũng bắt chuẩn
+      const angularHalfWidth = Math.atan2(trunkR * 1.15, Math.max(1.2, bestCamDist));
+      const minDot = Math.min(0.84, Math.cos(Math.min(0.85, 0.54 + angularHalfWidth)));
+      if (bestDot < minDot) continue;
+
+      const anglePenalty = (1 - bestDot) * 14;
+      const score = Math.max(0, edgeDist) + anglePenalty;
       if (score < bestScore) {
         bestScore = score;
         bestNode = node;
@@ -1679,6 +1861,12 @@ export class World {
     }
 
     return bestNode;
+  }
+
+  /** Rung cực nhẹ khi gõ tay không vào cây vừa/lớn (0 sát thương, không rơi mảnh gỗ) */
+  public nudgeResourceKnock(node: WorldResourceNode): void {
+    if (node.depleted) return;
+    node.shakeTimer = Math.max(node.shakeTimer, 0.14);
   }
 
   public harvestAreaForMount(
@@ -1811,6 +1999,8 @@ export class World {
     let gains: Partial<Record<ResourceItemKey, number>>;
 
     if (node.kind === 'tree') {
+      const tierYieldMult =
+        node.treeTier === 'large' ? 1.45 : node.treeTier === 'medium' ? 1.2 : 1.0;
       if (node.biome === 'desert') {
         const mult = toolId === 'metal_hatchet' || toolId === 'metal_pick' ? 2.2 : 1;
         gains = {
@@ -1819,21 +2009,33 @@ export class World {
           wood: scaleYield(Math.round(randInt(1, 2) * mult)),
         };
       } else if (toolId === 'metal_hatchet') {
+        // Rìu Kim Loại: thu hoạch gấp 4x Gỗ so với tay không!
         gains = {
-          wood: scaleYield(Math.round(randInt(5, 8) * 2.5)),
-          thatch: scaleYield(Math.round(randInt(2, 3) * 2)),
+          wood: scaleYield(Math.round(randInt(5, 8) * tierYieldMult)),
+          thatch: scaleYield(Math.round(randInt(2, 4) * tierYieldMult)),
         };
       } else if (toolId === 'metal_pick') {
         gains = {
-          wood: scaleYield(Math.round(randInt(2, 3) * 2)),
-          thatch: scaleYield(Math.round(randInt(5, 8) * 2.5)),
+          wood: scaleYield(Math.round(randInt(2, 3) * tierYieldMult)),
+          thatch: scaleYield(Math.round(randInt(5, 8) * 2.2 * tierYieldMult)),
         };
       } else if (toolId === 'stone_hatchet') {
-        gains = { wood: scaleYield(randInt(5, 8)), thatch: scaleYield(randInt(1, 2)) };
+        // Rìu Đá: thu hoạch gấp 2x Gỗ so với tay không!
+        gains = {
+          wood: scaleYield(Math.round(randInt(3, 4) * tierYieldMult)),
+          thatch: scaleYield(Math.round(randInt(1, 3) * tierYieldMult)),
+        };
       } else if (toolId === 'stone_pick') {
-        gains = { wood: scaleYield(randInt(1, 2)), thatch: scaleYield(randInt(5, 8)) };
+        gains = {
+          wood: scaleYield(randInt(1, 2)),
+          thatch: scaleYield(randInt(5, 8)),
+        };
       } else {
-        gains = { wood: scaleYield(randInt(1, 2)), thatch: scaleYield(randInt(2, 3)) };
+        // Tay không (chỉ chặt được Cây nhỏ): rơi 2–4 Rơm + 1–2 Gỗ
+        gains = {
+          thatch: scaleYield(randInt(2, 4)),
+          wood: scaleYield(randInt(1, 2)),
+        };
       }
       // Chặt/lắc Cây cọ (dừa) Bãi biển luôn rơi Dừa & Trái cây nhiệt đới; Cây rừng rậm có 35% tỉ lệ rơi thêm
       if (node.biome === 'beach') {
@@ -1905,7 +2107,11 @@ export class World {
     if (node.hp <= 0) {
       node.depleted = true;
       node.respawnTimer = respawnSec;
-      node.group.visible = false;
+      if (node.isInstancedTree) {
+        this.applyInstancedTreeVisual(node, 0);
+      } else {
+        node.group.visible = false;
+      }
       this.depletedTimers.set(node.id, respawnSec);
     }
 
@@ -1985,7 +2191,11 @@ export class World {
         node.hp = 0;
         node.depleted = true;
         node.respawnTimer = RESPAWN_SECONDS;
-        node.group.visible = false;
+        if (node.isInstancedTree) {
+          this.applyInstancedTreeVisual(node, 0);
+        } else {
+          node.group.visible = false;
+        }
       }
     }
   }
@@ -1998,7 +2208,7 @@ export class World {
     if (!node) return;
     node.hp = Math.max(0, node.hp - damage);
     node.shakeTimer = 0.25;
-    if (node.group.visible) {
+    if (node.isInstancedTree || node.group.visible) {
       this.spawnHitParticles(node);
     }
     if (depleted || node.hp <= 0) {
@@ -2006,7 +2216,11 @@ export class World {
       node.hp = 0;
       node.depleted = true;
       node.respawnTimer = rSec;
-      node.group.visible = false;
+      if (node.isInstancedTree) {
+        this.applyInstancedTreeVisual(node, 0);
+      } else {
+        node.group.visible = false;
+      }
       this.depletedTimers.set(resourceId, rSec);
     }
   }
@@ -2114,8 +2328,33 @@ export class World {
           node.depleted = false;
           node.hp = node.maxHp;
           node.respawnAnim = 0.05;
-          node.group.scale.setScalar(node.baseScale * 0.05);
+          if (node.isInstancedTree) {
+            this.applyInstancedTreeVisual(node, 0.05);
+          } else {
+            node.group.scale.setScalar(node.baseScale * 0.05);
+          }
           this.depletedTimers.delete(node.id);
+        }
+        continue;
+      }
+
+      if (node.isInstancedTree) {
+        let needsInstUpdate = false;
+        let tiltZ = 0;
+        let tiltX = 0;
+        if (node.respawnAnim < 1) {
+          node.respawnAnim = Math.min(1, node.respawnAnim + dt * 2.2);
+          needsInstUpdate = true;
+        }
+        if (node.shakeTimer > 0) {
+          node.shakeTimer = Math.max(0, node.shakeTimer - dt);
+          const amp = (node.shakeTimer / 0.28) * 0.09;
+          tiltZ = Math.sin(node.shakeTimer * 62) * amp;
+          tiltX = Math.cos(node.shakeTimer * 48) * amp * 0.6;
+          needsInstUpdate = true;
+        }
+        if (needsInstUpdate) {
+          this.applyInstancedTreeVisual(node, node.respawnAnim, tiltZ, tiltX);
         }
         continue;
       }

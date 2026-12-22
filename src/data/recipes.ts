@@ -38,17 +38,20 @@ export const ENGRAMS: EngramDefinition[] = [
     unlockedByDefault: true,
   },
 
-  // === LV 2 ===
   {
     id: 'stone_hatchet',
     name: 'Rìu đá',
-    description: 'Chặt cây cho nhiều Gỗ hơn, đập đá cho nhiều Đá hơn, thu hoạch xác nhiều Da.',
-    requiredLevel: 2,
-    cost: 2,
+    description:
+      'Mở sẵn ở Cấp 1. Chặt được Cây nhỏ, Cây vừa & Cây lớn (28 ST/nhát, x2 Gỗ), đập đá nhiều Đá, thu hoạch xác nhiều Da.',
+    requiredLevel: 1,
+    cost: 0,
     category: 'tools_weapons',
     iconItemId: 'stone_hatchet',
     unlocksRecipes: ['recipe_stone_hatchet'],
+    unlockedByDefault: true,
   },
+
+  // === LV 2 ===
   {
     id: 'bola',
     name: 'Dây trói Bola',
@@ -370,13 +373,14 @@ export const ENGRAMS: EngramDefinition[] = [
     unlocksRecipes: ['recipe_metal_pick'],
   },
 
-  // === LV 22 ===
+  // === LV 20 (Bàn rèn) ===
   {
     id: 'metal_hatchet',
     name: 'Rìu kim loại',
-    description: 'Chặt Gỗ và đập Đá gấp x2.5 lần, thu hoạch xác cực nhiều Da & Thịt, độ bền 110. (0 Torpor).',
-    requiredLevel: 22,
-    cost: 5,
+    description:
+      'Chế tạo tại Bàn rèn (Lv 20). Chặt Cây vừa & Cây lớn cực nhanh (55 ST/nhát, x4 Gỗ), độ bền cao (120). (0 Torpor).',
+    requiredLevel: 20,
+    cost: 3,
     category: 'tools_weapons',
     iconItemId: 'metal_hatchet',
     unlocksRecipes: ['recipe_metal_hatchet'],
@@ -1305,7 +1309,7 @@ export const RECIPES: RecipeDefinition[] = [
     ],
   },
 
-  // === LV 22 ===
+  // === LV 20 ===
   {
     id: 'recipe_metal_hatchet',
     engramId: 'metal_hatchet',
@@ -1313,10 +1317,11 @@ export const RECIPES: RecipeDefinition[] = [
     outputQuantity: 1,
     xpReward: 42,
     craftTimeMs: 1000,
+    craftedAt: 'smithy',
     ingredients: [
-      { itemId: 'metal_ingot', amount: 4, altItemId: 'metal', altAmount: 8 },
-      { itemId: 'wood', amount: 4 },
-      { itemId: 'hide', amount: 8 },
+      { itemId: 'metal', amount: 8, altItemId: 'metal_ingot', altAmount: 4 },
+      { itemId: 'wood', amount: 10 },
+      { itemId: 'hide', amount: 10 },
     ],
   },
 

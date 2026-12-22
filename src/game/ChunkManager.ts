@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BiomeId, GraphicsQuality, ResourceNodeKind } from '../types/game';
+import { BiomeId, GraphicsQuality, ResourceNodeKind, TreeTier } from '../types/game';
 import {
   getBiomeAt,
   getSafeSpawnCoords,
@@ -12,6 +12,27 @@ import { getWorldSeed } from './WorldGenerator';
 import type { WorldResourceNode } from './World';
 
 export const CHUNK_SIZE = 128;
+
+export interface InstancedTreePartRef {
+  mesh: THREE.InstancedMesh;
+  index: number;
+  baseMatrix: THREE.Matrix4;
+}
+
+export function classifyTreeTier(scale: number): {
+  treeTier: TreeTier;
+  trunkRadius: number;
+  maxHp: number;
+  tierLabel: string;
+} {
+  if (scale < 1.15) {
+    return { treeTier: 'small', trunkRadius: 0.6, maxHp: 40, tierLabel: 'Cây nhỏ' };
+  }
+  if (scale <= 1.75) {
+    return { treeTier: 'medium', trunkRadius: 1.1, maxHp: 90, tierLabel: 'Cây vừa' };
+  }
+  return { treeTier: 'large', trunkRadius: 1.8, maxHp: 160, tierLabel: 'Cây lớn' };
+}
 
 export interface ChunkTrunkCollider {
   x: number;
@@ -505,9 +526,10 @@ export class ChunkManager {
       );
     }
 
-    // 2. Sinh rừng nền InstancedMesh dày đặc nếu chunk có đất liền cao hơn mặt biển
+    // 2. Sinh rừng nền InstancedMesh dày đặc (có thể tương tác & chặt bằng Rìu!) nếu chunk có đất liền cao hơn mặt biển
     if (chunk.maxHeight > 1.1) {
       this.populateChunkBackgroundForest(
+        chunk.key,
         chunk.cx,
         chunk.cz,
         minX,
@@ -802,6 +824,7 @@ export class ChunkManager {
   }
 
   private populateChunkBackgroundForest(
+    cKey: string,
     cx: number,
     cz: number,
     minX: number,
@@ -819,10 +842,20 @@ export class ChunkManager {
       this.quality === 'low' ? 20 : this.quality === 'medium' ? 30 : this.isMobile ? 32 : 44;
     const maxAttempts = targetTrees * 3;
 
-    type TreePlacement = { x: number; y: number; z: number; scale: number; yaw: number; tint: number };
+    type TreePlacement = {
+      x: number;
+      y: number;
+      z: number;
+      scale: number;
+      yaw: number;
+      tint: number;
+      biome: BiomeId;
+      node: WorldResourceNode;
+    };
     const jungleTrees: TreePlacement[] = [];
     const snowTrees: TreePlacement[] = [];
     const swampTrees: TreePlacement[] = [];
+    const placedPositions: Array<{ x: number; z: number }> = [];
 
     const hasNearby = (x: number, z: number, minGap: number): boolean => {
       const gSq = minGap * minGap;
@@ -831,15 +864,16 @@ export class ChunkManager {
         const dz = resources[i].z - z;
         if (dx * dx + dz * dz < gSq) return true;
       }
-      for (let i = 0; i < outTrunks.length; i++) {
-        const dx = outTrunks[i].x - x;
-        const dz = outTrunks[i].z - z;
+      for (let i = 0; i < placedPositions.length; i++) {
+        const dx = placedPositions[i].x - x;
+        const dz = placedPositions[i].z - z;
         if (dx * dx + dz * dz < gSq) return true;
       }
       return false;
     };
 
     let forestMisses = 0;
+    let treeSeq = 0;
     for (let a = 0; a < maxAttempts; a++) {
       if (jungleTrees.length + snowTrees.length + swampTrees.length >= targetTrees) break;
 
@@ -865,14 +899,51 @@ export class ChunkManager {
         continue;
       }
 
-      const minGap = biome === 'jungle' ? 5.2 : 6.0;
+      const minGap = biome === 'jungle' ? 5.6 : 6.4;
       if (hasNearby(x, z, minGap)) {
         if (++forestMisses >= 12) break;
         continue;
       }
       forestMisses = 0;
 
-      const scale = 0.88 + rand() * 0.72;
+      // Dải scale 0.90 -> 2.05 để tự nhiên có đủ 3 cỡ Cây nhỏ (<1.15), Cây vừa (1.15-1.75) và Cây lớn (>1.75)
+      const scale = 0.9 + rand() * 1.15;
+      const tierInfo = classifyTreeTier(scale);
+      const id = `c_${cx}_${cz}_ftree_${treeSeq}`;
+      const biomeLabel =
+        biome === 'snow'
+          ? 'Thông tuyết'
+          : biome === 'swamp'
+          ? 'Đước đầm lầy'
+          : 'Cây rừng';
+
+      const node: WorldResourceNode = {
+        id,
+        kind: 'tree',
+        biome,
+        name: `${tierInfo.tierLabel} • ${biomeLabel}`,
+        x,
+        y: y - 0.18,
+        z,
+        radius: tierInfo.trunkRadius,
+        trunkRadius: tierInfo.trunkRadius,
+        treeTier: tierInfo.treeTier,
+        hp: tierInfo.maxHp,
+        maxHp: tierInfo.maxHp,
+        depleted: false,
+        respawnTimer: 0,
+        group: new THREE.Group(),
+        baseScale: scale,
+        shakeTimer: 0,
+        respawnAnim: 1,
+        forageCooldown: 0,
+        chunkKey: cKey,
+        treeIndex: treeSeq,
+        isInstancedTree: true,
+        instancedParts: [],
+      };
+      treeSeq += 1;
+
       const placement: TreePlacement = {
         x,
         y: y - 0.18,
@@ -880,19 +951,22 @@ export class ChunkManager {
         scale,
         yaw: rand() * Math.PI * 2,
         tint: 0.88 + rand() * 0.24,
+        biome,
+        node,
       };
+      placedPositions.push({ x, z });
+      resources.push(node);
 
       if (biome === 'snow') {
         snowTrees.push(placement);
-        outTrunks.push({ x, z, radius: 0.52 * scale });
       } else if (biome === 'swamp') {
         swampTrees.push(placement);
-        outTrunks.push({ x, z, radius: 0.54 * scale });
       } else {
         jungleTrees.push(placement);
-        outTrunks.push({ x, z, radius: 0.62 * scale });
       }
     }
+    // Không cần đẩy vào outTrunks riêng vì toàn bộ cây rừng đã vào resources[] để vừa va chạm vừa chặt & hồi sinh!
+    void outTrunks;
 
     const dummy = this.dummy;
     const col = this.tmpColor;
@@ -909,6 +983,8 @@ export class ChunkManager {
         mats.jungleLeafInstanced,
         jungleTrees.length * 3
       );
+      const jTrunkIdMap: string[] = new Array(jungleTrees.length);
+      const jCanopyIdMap: string[] = new Array(jungleTrees.length * 3);
 
       const canopyTints = [0x3b8f42, 0x4fa84b, 0x6ec255];
       let cIdx = 0;
@@ -920,6 +996,12 @@ export class ChunkManager {
         dummy.scale.set(t.scale, t.scale * 1.08, t.scale);
         dummy.updateMatrix();
         jTrunks.setMatrixAt(i, dummy.matrix);
+        jTrunkIdMap[i] = t.node.id;
+        t.node.instancedParts!.push({
+          mesh: jTrunks,
+          index: i,
+          baseMatrix: dummy.matrix.clone(),
+        });
 
         const tiers: Array<[number, number, number, number]> = [
           [0, 5.85, 0, 1.08],
@@ -935,9 +1017,22 @@ export class ChunkManager {
           jCanopies.setMatrixAt(cIdx, dummy.matrix);
           col.setHex(canopyTints[k]).multiplyScalar(t.tint);
           jCanopies.setColorAt(cIdx, col);
+          jCanopyIdMap[cIdx] = t.node.id;
+          t.node.instancedParts!.push({
+            mesh: jCanopies,
+            index: cIdx,
+            baseMatrix: dummy.matrix.clone(),
+          });
           cIdx += 1;
         }
       }
+
+      jTrunks.userData.isInteractableTreeMesh = true;
+      jTrunks.userData.chunkKey = cKey;
+      jTrunks.userData.instanceToNodeId = jTrunkIdMap;
+      jCanopies.userData.isInteractableTreeMesh = true;
+      jCanopies.userData.chunkKey = cKey;
+      jCanopies.userData.instanceToNodeId = jCanopyIdMap;
 
       jTrunks.instanceMatrix.needsUpdate = true;
       jCanopies.instanceMatrix.needsUpdate = true;
@@ -946,7 +1041,9 @@ export class ChunkManager {
       jTrunks.receiveShadow = enableShadows;
       jCanopies.castShadow = enableShadows;
       jCanopies.receiveShadow = enableShadows;
+      jTrunks.computeBoundingBox();
       jTrunks.computeBoundingSphere();
+      jCanopies.computeBoundingBox();
       jCanopies.computeBoundingSphere();
       outMeshes.push(jTrunks, jCanopies);
       chunkGroup.add(jTrunks, jCanopies);
@@ -956,6 +1053,8 @@ export class ChunkManager {
       const sTrunks = new THREE.InstancedMesh(this.bgSnowTrunkGeom, mats.snowTrunk, snowTrees.length);
       const sCones = new THREE.InstancedMesh(this.bgSnowConeGeom, mats.snowPine, snowTrees.length * 3);
       const sCaps = new THREE.InstancedMesh(this.bgSnowCapGeom, mats.snowCap, snowTrees.length * 2);
+      const sTrunkIdMap: string[] = new Array(snowTrees.length);
+      const sConeIdMap: string[] = new Array(snowTrees.length * 3);
 
       let cIdx = 0;
       let capIdx = 0;
@@ -966,6 +1065,12 @@ export class ChunkManager {
         dummy.scale.setScalar(t.scale);
         dummy.updateMatrix();
         sTrunks.setMatrixAt(i, dummy.matrix);
+        sTrunkIdMap[i] = t.node.id;
+        t.node.instancedParts!.push({
+          mesh: sTrunks,
+          index: i,
+          baseMatrix: dummy.matrix.clone(),
+        });
 
         const layers: Array<[number, number]> = [
           [3.6, 1.02],
@@ -978,16 +1083,36 @@ export class ChunkManager {
           dummy.rotation.set(0, t.yaw + k * 0.5, 0);
           dummy.scale.setScalar(t.scale * s);
           dummy.updateMatrix();
-          sCones.setMatrixAt(cIdx++, dummy.matrix);
+          sCones.setMatrixAt(cIdx, dummy.matrix);
+          sConeIdMap[cIdx] = t.node.id;
+          t.node.instancedParts!.push({
+            mesh: sCones,
+            index: cIdx,
+            baseMatrix: dummy.matrix.clone(),
+          });
+          cIdx += 1;
 
           if (k > 0) {
             dummy.position.set(t.x, t.y + (oy + 0.52 * s) * t.scale, t.z);
             dummy.scale.setScalar(t.scale * s * 0.98);
             dummy.updateMatrix();
-            sCaps.setMatrixAt(capIdx++, dummy.matrix);
+            sCaps.setMatrixAt(capIdx, dummy.matrix);
+            t.node.instancedParts!.push({
+              mesh: sCaps,
+              index: capIdx,
+              baseMatrix: dummy.matrix.clone(),
+            });
+            capIdx += 1;
           }
         }
       }
+
+      sTrunks.userData.isInteractableTreeMesh = true;
+      sTrunks.userData.chunkKey = cKey;
+      sTrunks.userData.instanceToNodeId = sTrunkIdMap;
+      sCones.userData.isInteractableTreeMesh = true;
+      sCones.userData.chunkKey = cKey;
+      sCones.userData.instanceToNodeId = sConeIdMap;
 
       sTrunks.instanceMatrix.needsUpdate = true;
       sCones.instanceMatrix.needsUpdate = true;
@@ -995,6 +1120,7 @@ export class ChunkManager {
       for (const m of [sTrunks, sCones, sCaps]) {
         m.castShadow = enableShadows;
         m.receiveShadow = enableShadows;
+        m.computeBoundingBox();
         m.computeBoundingSphere();
       }
       outMeshes.push(sTrunks, sCones, sCaps);
@@ -1012,6 +1138,8 @@ export class ChunkManager {
         mats.swampLeaf,
         swampTrees.length * 2
       );
+      const swTrunkIdMap: string[] = new Array(swampTrees.length);
+      const swCanopyIdMap: string[] = new Array(swampTrees.length * 2);
 
       let cIdx = 0;
       for (let i = 0; i < swampTrees.length; i++) {
@@ -1021,11 +1149,24 @@ export class ChunkManager {
         dummy.scale.setScalar(t.scale);
         dummy.updateMatrix();
         swTrunks.setMatrixAt(i, dummy.matrix);
+        swTrunkIdMap[i] = t.node.id;
+        t.node.instancedParts!.push({
+          mesh: swTrunks,
+          index: i,
+          baseMatrix: dummy.matrix.clone(),
+        });
 
         dummy.position.set(t.x, t.y + 4.45 * t.scale, t.z);
         dummy.scale.setScalar(t.scale);
         dummy.updateMatrix();
-        swCanopies.setMatrixAt(cIdx++, dummy.matrix);
+        swCanopies.setMatrixAt(cIdx, dummy.matrix);
+        swCanopyIdMap[cIdx] = t.node.id;
+        t.node.instancedParts!.push({
+          mesh: swCanopies,
+          index: cIdx,
+          baseMatrix: dummy.matrix.clone(),
+        });
+        cIdx += 1;
 
         dummy.position.set(
           t.x - 0.65 * Math.cos(t.yaw) * t.scale,
@@ -1034,8 +1175,22 @@ export class ChunkManager {
         );
         dummy.scale.setScalar(t.scale * 0.72);
         dummy.updateMatrix();
-        swCanopies.setMatrixAt(cIdx++, dummy.matrix);
+        swCanopies.setMatrixAt(cIdx, dummy.matrix);
+        swCanopyIdMap[cIdx] = t.node.id;
+        t.node.instancedParts!.push({
+          mesh: swCanopies,
+          index: cIdx,
+          baseMatrix: dummy.matrix.clone(),
+        });
+        cIdx += 1;
       }
+
+      swTrunks.userData.isInteractableTreeMesh = true;
+      swTrunks.userData.chunkKey = cKey;
+      swTrunks.userData.instanceToNodeId = swTrunkIdMap;
+      swCanopies.userData.isInteractableTreeMesh = true;
+      swCanopies.userData.chunkKey = cKey;
+      swCanopies.userData.instanceToNodeId = swCanopyIdMap;
 
       swTrunks.instanceMatrix.needsUpdate = true;
       swCanopies.instanceMatrix.needsUpdate = true;
@@ -1043,7 +1198,9 @@ export class ChunkManager {
       swTrunks.receiveShadow = enableShadows;
       swCanopies.castShadow = enableShadows;
       swCanopies.receiveShadow = enableShadows;
+      swTrunks.computeBoundingBox();
       swTrunks.computeBoundingSphere();
+      swCanopies.computeBoundingBox();
       swCanopies.computeBoundingSphere();
       outMeshes.push(swTrunks, swCanopies);
       chunkGroup.add(swTrunks, swCanopies);
@@ -1067,6 +1224,11 @@ export class ChunkManager {
         dummy.scale.set(dia, 1, dia);
         dummy.updateMatrix();
         shadowInst.setMatrixAt(i, dummy.matrix);
+        t.node.instancedParts!.push({
+          mesh: shadowInst,
+          index: i,
+          baseMatrix: dummy.matrix.clone(),
+        });
       }
       shadowInst.instanceMatrix.needsUpdate = true;
       shadowInst.computeBoundingSphere();

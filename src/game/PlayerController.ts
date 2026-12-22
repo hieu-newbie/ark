@@ -117,6 +117,7 @@ export class PlayerController {
   private holdDismantleTimer = 0;
   private lastRespawnNonce = 0;
   private lastDinoHudSync = 0;
+  private lastTreeAxeWarnAt = 0;
   // Tích lũy biến thiên chỉ số sinh tồn để chỉ đẩy sang React HUD tối đa 10 lần/giây (100ms), KHÔNG gọi setState 60Hz!
   private survivalSyncAcc = 0;
   private pendingStaminaDelta = 0;
@@ -992,26 +993,35 @@ export class PlayerController {
       reach
     );
 
+    const buildResourceTargetHint = (res: typeof targetResource) => {
+      if (!res) return null;
+      const edgeDist = Math.max(
+        0.1,
+        Math.hypot(this.position.x - res.x, this.position.z - res.z) -
+          (res.trunkRadius ?? res.radius)
+      );
+      const isTree = res.kind === 'tree';
+      const tier = res.treeTier;
+      return {
+        id: res.id,
+        name: res.name,
+        kind: res.kind,
+        hp: res.hp,
+        maxHp: res.maxHp,
+        ...(tier ? { treeTier: tier } : {}),
+        ...(isTree ? { requiresAxe: tier === 'medium' || tier === 'large' } : {}),
+        distance: Number(edgeDist.toFixed(1)),
+      };
+    };
+
     if (targetResource && !aimedDino) {
-      store.setTargetHint({
-        id: targetResource.id,
-        name: targetResource.name,
-        kind: targetResource.kind,
-        hp: targetResource.hp,
-        maxHp: targetResource.maxHp,
-      });
+      store.setTargetHint(buildResourceTargetHint(targetResource));
     } else if (
       targetResource &&
       aimedDino &&
       aimedDino.position.distanceTo(this.position) > reach + 1.5
     ) {
-      store.setTargetHint({
-        id: targetResource.id,
-        name: targetResource.name,
-        kind: targetResource.kind,
-        hp: targetResource.hp,
-        maxHp: targetResource.maxHp,
-      });
+      store.setTargetHint(buildResourceTargetHint(targetResource));
     } else {
       store.setTargetHint(null);
     }
@@ -2351,7 +2361,33 @@ export class PlayerController {
     );
     if (!targetResource) return;
 
-    const baseDmg = toolDef?.damage ?? 22;
+    // Quy tắc chặt cây theo kích cỡ: Cây vừa & Cây lớn BẮT BUỘC cần Rìu Đá hoặc Rìu Kim Loại!
+    if (targetResource.kind === 'tree') {
+      const tier = targetResource.treeTier ?? 'small';
+      const isAxeEquipped = Boolean(toolDef && toolDef.toolType === 'axe');
+      if (tier !== 'small' && !isAxeEquipped) {
+        soundManager.playWoodKnock({
+          x: targetResource.x,
+          y: targetResource.y + 1.5,
+          z: targetResource.z,
+        });
+        this.world.nudgeResourceKnock(targetResource);
+        store.triggerToolWarnShake();
+        const nowMs = performance.now();
+        if (nowMs - this.lastTreeAxeWarnAt >= 1350) {
+          this.lastTreeAxeWarnAt = nowMs;
+          store.pushNotice(
+            '🪓 Cây vừa/lớn cần Rìu Đá hoặc Rìu Kim Loại để chặt!',
+            'warning'
+          );
+        }
+        return;
+      }
+    }
+
+    // Tay không đánh Cây nhỏ gây 12 sát thương/nhát; Rìu Đá 28 ST; Rìu Kim Loại 55 ST
+    const baseDmg =
+      targetResource.kind === 'tree' && !toolId ? 12 : toolDef?.damage ?? 22;
     const totalDamage = Math.round(baseDmg * store.stats.meleeMultiplier);
     const gains = this.world.hitResource(
       targetResource,
@@ -2360,13 +2396,29 @@ export class PlayerController {
       store.stats.meleeMultiplier
     );
     if (targetResource.kind === 'tree') {
-      soundManager.playChopWood();
+      soundManager.playChopWood({
+        x: targetResource.x,
+        y: targetResource.y + 1.5,
+        z: targetResource.z,
+      });
     } else if (targetResource.kind === 'rock') {
-      soundManager.playMineStone();
+      soundManager.playMineStone({
+        x: targetResource.x,
+        y: targetResource.y + 0.8,
+        z: targetResource.z,
+      });
     } else if (targetResource.kind === 'metal_rock') {
-      soundManager.playMineMetal();
+      soundManager.playMineMetal({
+        x: targetResource.x,
+        y: targetResource.y + 0.8,
+        z: targetResource.z,
+      });
     } else if (targetResource.kind === 'bush') {
-      soundManager.playHarvestBush();
+      soundManager.playHarvestBush({
+        x: targetResource.x,
+        y: targetResource.y + 0.6,
+        z: targetResource.z,
+      });
     } else {
       soundManager.playHitFlesh(false);
     }
@@ -2379,12 +2431,25 @@ export class PlayerController {
     if (targetResource.depleted) {
       store.setTargetHint(null);
     } else {
+      const edgeDist = Math.max(
+        0.1,
+        Math.hypot(this.position.x - targetResource.x, this.position.z - targetResource.z) -
+          (targetResource.trunkRadius ?? targetResource.radius)
+      );
       store.setTargetHint({
         id: targetResource.id,
         name: targetResource.name,
         kind: targetResource.kind,
         hp: targetResource.hp,
         maxHp: targetResource.maxHp,
+        ...(targetResource.treeTier ? { treeTier: targetResource.treeTier } : {}),
+        ...(targetResource.kind === 'tree'
+          ? {
+              requiresAxe:
+                targetResource.treeTier === 'medium' || targetResource.treeTier === 'large',
+            }
+          : {}),
+        distance: Number(edgeDist.toFixed(1)),
       });
     }
   }

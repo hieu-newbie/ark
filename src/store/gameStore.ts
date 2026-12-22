@@ -480,6 +480,7 @@ interface GameStoreState {
   currentFps: number;
   currentFrameMs: number;
   targetHint: TargetHint | null;
+  toolWarnShakeNonce: number;
   toasts: PickupToast[];
 
   // Điều hướng, cài đặt & Multiplier
@@ -543,6 +544,7 @@ interface GameStoreState {
   setSprinting: (sprinting: boolean) => void;
   setNearWater: (near: boolean) => void;
   setTargetHint: (hint: TargetHint | null) => void;
+  triggerToolWarnShake: () => void;
   setTargetDino: (dino: DinoSnapshot | null) => void;
   setInteractableDino: (dino: DinoSnapshot | null) => void;
   setInteractableTrap: (trap: TrapHint | null) => void;
@@ -737,6 +739,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   currentFps: 60,
   currentFrameMs: 16,
   targetHint: null,
+  toolWarnShakeNonce: 0,
   toasts: [],
 
   startGame: () =>
@@ -1462,12 +1465,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         hint &&
         prev.id === hint.id &&
         prev.hp === hint.hp &&
-        prev.maxHp === hint.maxHp)
+        prev.maxHp === hint.maxHp &&
+        prev.treeTier === hint.treeTier &&
+        prev.requiresAxe === hint.requiresAxe &&
+        prev.distance === hint.distance)
     ) {
       return;
     }
     set({ targetHint: hint });
   },
+
+  triggerToolWarnShake: () =>
+    set((state) => ({ toolWarnShakeNonce: state.toolWarnShakeNonce + 1 })),
 
   setTargetDino: (dino) => {
     const prev = get().targetDino;

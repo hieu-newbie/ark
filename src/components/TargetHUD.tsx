@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Axe,
   Cpu,
   Droplets,
   Flame,
@@ -13,8 +14,10 @@ import {
   Sparkles,
   Sprout,
   Swords,
+  Trees,
 } from 'lucide-react';
 import { HABITAT_LABELS, RARITY_LABELS } from '../data/dinos';
+import { ITEMS } from '../data/items';
 import { useGameStore } from '../store/gameStore';
 
 interface TargetHUDProps {
@@ -23,6 +26,11 @@ interface TargetHUDProps {
 
 export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false }) => {
   const targetDino = useGameStore((s) => s.targetDino);
+  const targetHint = useGameStore((s) => s.targetHint);
+  const toolWarnShakeNonce = useGameStore((s) => s.toolWarnShakeNonce);
+  const items = useGameStore((s) => s.items);
+  const hotbar = useGameStore((s) => s.hotbar);
+  const activeHotbarIndex = useGameStore((s) => s.activeHotbarIndex);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
   const isWorldMapOpen = useGameStore((s) => s.isWorldMapOpen);
   const isTamedDinosOpen = useGameStore((s) => s.isTamedDinosOpen);
@@ -35,8 +43,17 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
   const activeObeliskId = useGameStore((s) => s.activeObeliskId);
   const isDead = useGameStore((s) => s.isDead);
 
+  const [isShakingWarn, setIsShakingWarn] = useState(false);
+
+  useEffect(() => {
+    if (toolWarnShakeNonce <= 0) return;
+    setIsShakingWarn(true);
+    const t = window.setTimeout(() => setIsShakingWarn(false), 380);
+    return () => window.clearTimeout(t);
+  }, [toolWarnShakeNonce]);
+
   if (
-    !targetDino ||
+    (!targetDino && !targetHint) ||
     isInventoryOpen ||
     isWorldMapOpen ||
     isTamedDinosOpen ||
@@ -51,6 +68,127 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
   ) {
     return null;
   }
+
+  // Hiển thị thẻ Tài nguyên / Cây (Cây nhỏ / Cây vừa / Cây lớn + thanh HP + nhãn công cụ yêu cầu)
+  if (!targetDino && targetHint) {
+    const activeUid = activeHotbarIndex !== null ? hotbar[activeHotbarIndex] : null;
+    const activeItem = activeUid ? items.find((it) => it.uid === activeUid) ?? null : null;
+    const hasAxeEquipped = Boolean(activeItem && ITEMS[activeItem.itemId]?.toolType === 'axe');
+    const hpPct = Math.max(0, Math.min(100, Math.round((targetHint.hp / Math.max(1, targetHint.maxHp)) * 100)));
+    const isTree = targetHint.kind === 'tree';
+    const requiresAxe = Boolean(targetHint.requiresAxe);
+    const missingAxe = isTree && requiresAxe && !hasAxeEquipped;
+
+    const treeTierTitle =
+      targetHint.treeTier === 'large'
+        ? 'Cây lớn'
+        : targetHint.treeTier === 'medium'
+        ? 'Cây vừa'
+        : 'Cây nhỏ';
+
+    const borderClass = missingAxe
+      ? 'border-amber-400/75 shadow-[0_0_16px_rgba(245,158,11,0.3)]'
+      : 'border-emerald-400/45';
+
+    return (
+      <div
+        style={
+          isCompactMobile
+            ? { top: 'calc(44px + env(safe-area-inset-top, 0px))' }
+            : undefined
+        }
+        className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-20 select-none ${
+          isCompactMobile
+            ? 'w-[218px]'
+            : 'top-[104px] xl:top-[66px] w-[248px] sm:w-[280px]'
+        }`}
+      >
+        <div
+          className={`rounded-2xl border ${borderClass} bg-slate-950/88 backdrop-blur-md shadow-xl transition-transform duration-100 ${
+            isCompactMobile ? 'p-2' : 'px-3.5 py-2.5'
+          } ${isShakingWarn ? 'translate-x-1.5 ring-2 ring-amber-400/80' : ''}`}
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {isTree ? (
+                <Trees
+                  className={`w-4 h-4 shrink-0 ${
+                    targetHint.treeTier === 'large'
+                      ? 'text-amber-300'
+                      : targetHint.treeTier === 'medium'
+                      ? 'text-lime-300'
+                      : 'text-emerald-300'
+                  }`}
+                />
+              ) : (
+                <Sprout className="w-4 h-4 text-emerald-300 shrink-0" />
+              )}
+              <span
+                className={`font-extrabold truncate ${
+                  missingAxe ? 'text-amber-200' : 'text-emerald-200'
+                } ${isCompactMobile ? 'text-xs' : 'text-xs sm:text-sm'}`}
+              >
+                {isTree ? targetHint.name || treeTierTitle : targetHint.name}
+              </span>
+            </div>
+            {targetHint.distance !== undefined && (
+              <span className="text-[10px] font-semibold text-slate-300 shrink-0 tabular-nums">
+                {targetHint.distance}m
+              </span>
+            )}
+          </div>
+
+          <div className="mt-1.5">
+            <div className="flex items-center justify-between text-[10px] mb-0.5 tabular-nums">
+              <span className="text-slate-300 font-semibold">
+                {isTree ? 'Độ bền thân cây' : 'Độ bền'}
+              </span>
+              <span className="font-bold text-white">
+                {Math.ceil(targetHint.hp)} / {targetHint.maxHp}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+              <div
+                className={`h-full rounded-full transition-all duration-150 ${
+                  missingAxe
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-400'
+                    : 'bg-gradient-to-r from-emerald-400 to-lime-300'
+                }`}
+                style={{ width: `${hpPct}%` }}
+              />
+            </div>
+          </div>
+
+          {isTree && (
+            <div className="mt-1.5 flex items-center justify-between gap-1.5">
+              {requiresAxe ? (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-extrabold transition ${
+                    hasAxeEquipped
+                      ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200'
+                      : 'border-amber-400/80 bg-amber-500/25 text-amber-200'
+                  } ${isShakingWarn ? 'scale-105 bg-orange-500/45 text-white' : ''}`}
+                >
+                  <Axe className="w-3 h-3 shrink-0" />
+                  <span>{hasAxeEquipped ? 'Yêu cầu: Rìu ✓' : 'Yêu cầu: Rìu'}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                  <span>Tay không / Rìu</span>
+                </span>
+              )}
+
+              <span className="text-[10px] font-semibold text-slate-300 truncate">
+                {missingAxe ? 'Cầm Rìu Đá / Rìu KL' : 'Chặt để thu Gỗ & Rơm'}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!targetDino) return null;
 
   const isDeadDino = targetDino.aiState === 'dead';
   const isUnconscious = targetDino.aiState === 'unconscious';
