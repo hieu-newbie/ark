@@ -76,9 +76,6 @@ export interface DinoEntity {
   aggroTargetType: 'none' | 'player' | 'dino' | 'tamed_ally';
   wildTargetId: string | null;
   wildFleeFromId: string | null;
-  pendingPlayerAggro: boolean;
-  pendingAggroTime: number;
-  pendingAllyAggroId: string | null;
   corpseEatTimer: number;
   wildScanTimer: number;
 
@@ -298,10 +295,8 @@ export class DinoManager {
   private lastAttackerDinoId: string | null = null;
   private lastAttackedPlayerTime = -Infinity;
   private static readonly PLAYER_ATTACKER_MEMORY_SEC = 12;
-  private static readonly PENDING_AGGRO_MEMORY_SEC = 30;
   private currentElapsed = 0;
   private readonly lastPlayerPos = new THREE.Vector3();
-  private lastPlayerDead = false;
   private readonly followSlotMap = new Map<string, number>();
 
   private readonly tmpVec = new THREE.Vector3();
@@ -982,9 +977,6 @@ export class DinoManager {
       aggroTargetType: 'none',
       wildTargetId: null,
       wildFleeFromId: null,
-      pendingPlayerAggro: false,
-      pendingAggroTime: -Infinity,
-      pendingAllyAggroId: null,
       corpseEatTimer: 0,
       wildScanTimer: 0.3 + Math.random() * 0.7,
       isAutoForaging: false,
@@ -1944,11 +1936,6 @@ export class DinoManager {
 
     // Kiểm tra hạ gục
     if (dino.hp <= 0) {
-      if (!dino.tamed && !dino.isUnclaimed) {
-        dino.pendingPlayerAggro = true;
-        dino.pendingAggroTime = this.currentElapsed;
-        dino.pendingAllyAggroId = fromTamedAlly && attackerMountId ? attackerMountId : null;
-      }
       dino.aiState = 'dead';
       dino.isFlying = false;
       dino.isCurled = false;
@@ -1960,7 +1947,7 @@ export class DinoManager {
       dino.bolaWrapMesh.visible = false;
       dino.corpseTimer = CORPSE_DURATION;
       dino.corpseHarvestLeft = 3;
-      this.handleWildDuelEnded(dino, this.lastPlayerPos, this.lastPlayerDead);
+      this.handleWildDuelEnded(dino);
       if (this.lastAttackedDinoId === dino.id) {
         this.lastAttackedDinoId = null;
         this.lastAttackedDinoTimer = 0;
@@ -2058,11 +2045,6 @@ export class DinoManager {
       dino.aiState !== 'unconscious' &&
       dino.torpor >= dino.maxTorpor
     ) {
-      if (!dino.tamed && !dino.isUnclaimed) {
-        dino.pendingPlayerAggro = true;
-        dino.pendingAggroTime = this.currentElapsed;
-        dino.pendingAllyAggroId = fromTamedAlly && attackerMountId ? attackerMountId : null;
-      }
       dino.aiState = 'unconscious';
       dino.isFlying = false;
       dino.isCurled = false;
@@ -2073,7 +2055,7 @@ export class DinoManager {
       dino.poisonTorporRemaining = 0;
       dino.bolaWrapMesh.visible = false;
       dino.tamingProgress = 0;
-      this.handleWildDuelEnded(dino, this.lastPlayerPos, this.lastPlayerDead);
+      this.handleWildDuelEnded(dino);
       if (this.lastAttackedDinoId === dino.id) {
         this.lastAttackedDinoId = null;
         this.lastAttackedDinoTimer = 0;
@@ -2099,10 +2081,6 @@ export class DinoManager {
       dino.aiState !== 'unconscious' &&
       dino.torpor / dino.maxTorpor >= 0.75
     ) {
-      if (!dino.tamed && !dino.isUnclaimed) {
-        dino.pendingPlayerAggro = true;
-        dino.pendingAggroTime = this.currentElapsed;
-      }
       if (dino.aiState !== 'torpor_flee') {
         dino.aiState = 'torpor_flee';
         dino.wildTargetId = null;
@@ -2117,19 +2095,13 @@ export class DinoManager {
 
     // Phản ứng AI khi bị người chơi (hoặc thú thuần của người chơi) tấn công
     if (dino.aiState !== 'unconscious') {
-      // Khóa mục tiêu khi 2 quái hoang đang tay đôi: KHÔNG đổi aggro sang người chơi giữa chừng!
-      // Chỉ gắn cờ pendingPlayerAggro (30s) để con sống sót quay sang đánh người chơi ngay khi trận tay đôi kết thúc.
-      if (this.isInActiveWildDuel(dino)) {
-        dino.pendingPlayerAggro = true;
-        dino.pendingAggroTime = this.currentElapsed;
-        if (fromTamedAlly && attackerMountId) {
-          dino.pendingAllyAggroId = attackerMountId;
-        } else {
-          dino.pendingAllyAggroId = null;
-        }
+      // Miễn nhiễm thù hận hoàn toàn khi 2 quái hoang đang đánh nhau:
+      // Vẫn nhận HP/Torpor bình thường nhưng KHÔNG đổi mục tiêu sang người chơi và KHÔNG lưu thù sau trận!
+      if (this.isInWildBrawl(dino)) {
         return true;
       }
 
+      dino.releasePeaceTimer = 0;
       dino.corpseEatTimer = 0;
       if (cfg.behavior === 'passive') {
         dino.aiState = 'flee';
@@ -2400,9 +2372,6 @@ export class DinoManager {
     dino.aggroTargetType = 'none';
     dino.wildTargetId = null;
     dino.wildFleeFromId = null;
-    dino.pendingPlayerAggro = false;
-    dino.pendingAggroTime = -Infinity;
-    dino.pendingAllyAggroId = null;
     dino.corpseEatTimer = 0;
 
     // Cân bằng HP sau thuần hóa (Giganotosaurus giảm còn 40%: Lv 1 50.000 -> 20.000 HP, áp dụng mọi cấp!)
@@ -2535,9 +2504,6 @@ export class DinoManager {
     dino.aggroTargetType = 'none';
     dino.wildTargetId = null;
     dino.wildFleeFromId = null;
-    dino.pendingPlayerAggro = false;
-    dino.pendingAggroTime = -Infinity;
-    dino.pendingAllyAggroId = null;
     dino.corpseEatTimer = 0;
     dino.aiState = 'wander';
     dino.tamedPreference = 'tamed_follow';
@@ -4825,8 +4791,8 @@ export class DinoManager {
     this.lastAttackedPlayerTime = nowSec;
   }
 
-  /** Kiểm tra 1 con quái hoang có đang trong trận tay đôi với 1 con quái hoang khác còn sống và chưa bất tỉnh hay không */
-  private isInActiveWildDuel(dino: DinoEntity): boolean {
+  /** Nhận diện 1 con quái hoang có đang đánh nhau với 1 con quái hoang khác còn sống và chưa bất tỉnh hay không */
+  private isInWildBrawl(dino: DinoEntity): boolean {
     if (
       dino.tamed ||
       dino.isUnclaimed ||
@@ -4855,124 +4821,13 @@ export class DinoManager {
     return true;
   }
 
-  /** Kiểm tra cờ ghi nhớ người chơi vừa đánh ké còn hiệu lực (trong 30 giây) */
-  private hasValidPendingPlayerAggro(dino: DinoEntity): boolean {
-    return (
-      dino.pendingPlayerAggro &&
-      this.currentElapsed - dino.pendingAggroTime <= DinoManager.PENDING_AGGRO_MEMORY_SEC
-    );
-  }
-
   /**
-   * Ngay khi trận tay đôi hoang dã kết thúc: kiểm tra con sống sót (survivor)
-   * - Nếu người chơi vừa đánh ké trước đó (dù đánh con thắng hay con thua trong vòng 30s)
-   *   HOẶC survivor thuộc nhóm hung dữ và người chơi ở trong tầm phát hiện:
-   *   lập tức chuyển mục tiêu sang người chơi (hoặc thú thuần của người chơi nếu thú thuần trực tiếp đánh ké).
+   * Kết thúc trận đánh hoang dã khi 1 trong 2 con chết hoặc bất tỉnh:
+   * Con sống sót thực hiện hoạt ảnh ăn xác / hồi phục (nếu là thú ăn thịt & đối thủ chết)
+   * rồi trở về trạng thái rảnh (wander) — KHÔNG tự động quay sang đuổi đánh người chơi vì đòn đánh ké trước đó.
    */
-  private resolvePostDuelAggro(
-    survivor: DinoEntity,
-    defeatedDino: DinoEntity | null,
-    playerPos: THREE.Vector3,
-    playerDead: boolean
-  ): boolean {
-    const survivorHadPending = this.hasValidPendingPlayerAggro(survivor);
-    const defeatedHadPending = defeatedDino ? this.hasValidPendingPlayerAggro(defeatedDino) : false;
-    const hadInterference = survivorHadPending || defeatedHadPending;
-    const allyId =
-      (survivorHadPending ? survivor.pendingAllyAggroId : null) ??
-      (defeatedHadPending && defeatedDino ? defeatedDino.pendingAllyAggroId : null);
-
-    // Dọn cờ tạm sau khi đánh giá
-    survivor.pendingPlayerAggro = false;
-    survivor.pendingAggroTime = -Infinity;
-    survivor.pendingAllyAggroId = null;
-
-    if (
-      survivor.tamed ||
-      survivor.isUnclaimed ||
-      survivor.hp <= 0 ||
-      survivor.aiState === 'dead' ||
-      survivor.aiState === 'unconscious' ||
-      survivor.aiState === 'torpor_flee' ||
-      survivor.isCurled
-    ) {
-      return false;
-    }
-
-    const sCfg = DINO_SPECIES[survivor.species];
-    const distP = Math.hypot(
-      playerPos.x - survivor.position.x,
-      playerPos.z - survivor.position.z
-    );
-    const playerEligible =
-      !playerDead &&
-      survivor.releasePeaceTimer <= 0 &&
-      (sCfg.habitat !== 'aquatic' || playerPos.y <= this.world.waterLevel + 1.2);
-    const aggressiveSeesPlayer =
-      sCfg.behavior === 'aggressive' &&
-      playerEligible &&
-      distP <= Math.max(sCfg.detectRange, 28);
-
-    if (hadInterference) {
-      if (sCfg.behavior === 'passive') {
-        survivor.wildTargetId = null;
-        survivor.aggroTargetType = 'none';
-        survivor.wildFleeFromId = null;
-        survivor.corpseEatTimer = 0;
-        survivor.aiState = 'flee';
-        survivor.fleeTimer = 8;
-        if (sCfg.canFly && !survivor.isBolaTrapped) {
-          survivor.isFlying = true;
-          survivor.targetAltitude = Math.max(survivor.position.y + 8, 16);
-        }
-        return true;
-      }
-
-      if (allyId) {
-        const ally = this.getDinoById(allyId);
-        if (
-          ally &&
-          ally.tamed &&
-          ally.hp > 0 &&
-          ally.aiState !== 'dead' &&
-          ally.aiState !== 'shoulder' &&
-          ally.aiState !== 'carried' &&
-          ally.position.distanceTo(survivor.position) <= 50
-        ) {
-          survivor.wildTargetId = ally.id;
-          survivor.aggroTargetType = 'tamed_ally';
-          survivor.corpseEatTimer = 0;
-          survivor.aiState = 'chase';
-          return true;
-        }
-      }
-
-      if (playerEligible) {
-        survivor.wildTargetId = null;
-        survivor.aggroTargetType = 'player';
-        survivor.corpseEatTimer = 0;
-        survivor.aiState = 'chase';
-        return true;
-      }
-    }
-
-    if (aggressiveSeesPlayer) {
-      survivor.wildTargetId = null;
-      survivor.aggroTargetType = 'player';
-      survivor.corpseEatTimer = 0;
-      survivor.aiState = 'chase';
-      return true;
-    }
-
-    return false;
-  }
-
-  /** Xử lý khi 1 con quái hoang bị hạ gục hoặc bất tỉnh -> kết thúc tay đôi & chuyển aggro con sống sót sang người chơi ngay */
-  private handleWildDuelEnded(
-    defeatedDino: DinoEntity,
-    playerPos: THREE.Vector3,
-    playerDead: boolean
-  ): void {
+  private handleWildDuelEnded(defeatedDino: DinoEntity): void {
+    const defeatedDied = defeatedDino.hp <= 0 || defeatedDino.aiState === 'dead';
     for (let i = 0; i < this.dinos.length; i++) {
       const survivor = this.dinos[i];
       if (
@@ -4993,26 +4848,23 @@ export class DinoManager {
         survivor.aggroTargetType === 'dino';
       if (!wasDuelingDefeated && !defeatedTargetedSurvivor) continue;
 
-      const switchedToAggro = this.resolvePostDuelAggro(
-        survivor,
-        defeatedDino,
-        playerPos,
-        playerDead
-      );
-      if (!switchedToAggro) {
-        survivor.wildTargetId = null;
-        survivor.aggroTargetType = 'none';
-        if (survivor.aiState === 'chase' || survivor.aiState === 'attack') {
-          survivor.aiState = 'wander';
+      survivor.wildTargetId = null;
+      survivor.aggroTargetType = 'none';
+      if (survivor.aiState === 'chase' || survivor.aiState === 'attack') {
+        survivor.aiState = 'wander';
+      }
+      // Giữ 1 nhịp bình tĩnh ngắn sau khi kết thúc trận đánh để không tự động nhảy vào người chơi đứng gần xem/đánh ké
+      survivor.releasePeaceTimer = Math.max(survivor.releasePeaceTimer, 4.0);
+      if (defeatedDied) {
+        const sCfg = DINO_SPECIES[survivor.species];
+        if (sCfg.diet === 'carnivore' || sCfg.diet === 'piscivore') {
+          survivor.corpseEatTimer = Math.max(survivor.corpseEatTimer, 3.0);
         }
       }
     }
 
     defeatedDino.wildTargetId = null;
     defeatedDino.aggroTargetType = 'none';
-    defeatedDino.pendingPlayerAggro = false;
-    defeatedDino.pendingAggroTime = -Infinity;
-    defeatedDino.pendingAllyAggroId = null;
   }
 
   public update(
@@ -5029,7 +4881,6 @@ export class DinoManager {
   ): void {
     this.currentElapsed = elapsed;
     this.lastPlayerPos.copy(playerPos);
-    this.lastPlayerDead = playerDead;
     const cullRadius = this.world.getCullRadius();
     const cullSq = cullRadius * cullRadius;
 
@@ -5202,15 +5053,14 @@ export class DinoManager {
         victim.corpseHarvestLeft = 3;
 
         if (wasWildDuel) {
-          // Chuyển aggro con sống sót sang người chơi ngay nếu người chơi vừa đánh ké hoặc nó hung dữ & thấy người chơi!
-          this.handleWildDuelEnded(victim, playerPos, playerDead);
-          // Chỉ dừng lại ăn xác 3 giây khi con thắng KHÔNG quay sang truy đuổi người chơi / thú thuần
-          if (attacker.aggroTargetType === 'none') {
-            attacker.wildTargetId = null;
-            attacker.aiState = 'wander';
-            if (aCfg.diet === 'carnivore' || aCfg.diet === 'piscivore') {
-              attacker.corpseEatTimer = 3.0;
-            }
+          // Kết thúc trận đấu hoang dã: con thắng ăn xác 3 giây (nếu là thú ăn thịt) rồi về trạng thái rảnh (wander), KHÔNG quay sang đánh người chơi!
+          this.handleWildDuelEnded(victim);
+          attacker.wildTargetId = null;
+          attacker.aggroTargetType = 'none';
+          attacker.aiState = 'wander';
+          attacker.releasePeaceTimer = Math.max(attacker.releasePeaceTimer, 4.0);
+          if (aCfg.diet === 'carnivore' || aCfg.diet === 'piscivore') {
+            attacker.corpseEatTimer = 3.0;
           }
         } else {
           victim.wildTargetId = null;
@@ -5240,7 +5090,7 @@ export class DinoManager {
         } else if (!victim.isCurled) {
           // Nhóm Trung lập (Trike, Stego, Anky, Therizino, Mammoth, Bronto...) & Hung dữ lập tức phản công khóa mục tiêu tay đôi!
           if (!attacker.tamed && !attacker.isUnclaimed) {
-            if (!this.isInActiveWildDuel(victim)) {
+            if (!this.isInWildBrawl(victim)) {
               victim.aggroTargetType = 'dino';
               victim.wildTargetId = attacker.id;
               victim.corpseEatTimer = 0;
@@ -5290,14 +5140,6 @@ export class DinoManager {
       dino.bolaImmuneTimer = Math.max(0, dino.bolaImmuneTimer - dt);
       dino.releasePeaceTimer = Math.max(0, dino.releasePeaceTimer - dt);
       dino.lastTorporHitTimer += dt;
-      if (
-        dino.pendingPlayerAggro &&
-        elapsed - dino.pendingAggroTime > DinoManager.PENDING_AGGRO_MEMORY_SEC
-      ) {
-        dino.pendingPlayerAggro = false;
-        dino.pendingAggroTime = -Infinity;
-        dino.pendingAllyAggroId = null;
-      }
       this.updateDinoPingBeam(dino, dt, elapsed);
 
       // Đếm ngược Bola (30s) -> hết giờ bật miễn nhiễm 10s
@@ -5341,8 +5183,6 @@ export class DinoManager {
         }
 
         if (dino.torpor >= dino.maxTorpor) {
-          dino.pendingPlayerAggro = true;
-          dino.pendingAggroTime = elapsed;
           dino.aiState = 'unconscious';
           dino.isFlying = false;
           dino.isCurled = false;
@@ -5353,7 +5193,7 @@ export class DinoManager {
           dino.poisonTorporRemaining = 0;
           dino.bolaWrapMesh.visible = false;
           dino.tamingProgress = 0;
-          this.handleWildDuelEnded(dino, playerPos, playerDead);
+          this.handleWildDuelEnded(dino);
           if (this.lastAttackedDinoId === dino.id) {
             this.lastAttackedDinoId = null;
             this.lastAttackedDinoTimer = 0;
@@ -5576,7 +5416,14 @@ export class DinoManager {
       let moveZ = 0;
 
       // Phát hiện mục tiêu (Người chơi & Quái hoang khác loài trong bán kính 100m quanh người chơi)
-      if (!dino.tamed && !dino.isUnclaimed && dino.aiState === 'wander' && dino.corpseEatTimer <= 0) {
+      // Khi đang đánh nhau với quái hoang khác (isInWildBrawl), bỏ qua hoàn toàn việc quét người chơi!
+      if (
+        !dino.tamed &&
+        !dino.isUnclaimed &&
+        !this.isInWildBrawl(dino) &&
+        dino.aiState === 'wander' &&
+        dino.corpseEatTimer <= 0
+      ) {
         const playerEligible =
           !playerDead &&
           dino.releasePeaceTimer <= 0 &&
@@ -5691,8 +5538,10 @@ export class DinoManager {
 
         if (cfg.wildDamage > 0) {
           // Ưu tiên kiểm tra người chơi đứng trong tầm cắn cận chiến trước mặt nó
+          // (Ngoại trừ khi quái hoang đang đánh nhau với quái hoang khác: tuyệt đối không cắn người chơi!)
+          const inWildBrawl = this.isInWildBrawl(dino);
           let retaliated = false;
-          if (!playerDead && distToPlayer <= bolaBiteRange) {
+          if (!inWildBrawl && !playerDead && distToPlayer <= bolaBiteRange) {
             const dotP =
               distToPlayer > 0.01 ? (dxPlayer * fwdX + dzPlayer * fwdZ) / distToPlayer : 1;
             // Nếu người chơi chưa vòng hẳn ra sau đuôi -> xoay thân chậm về phía người chơi
@@ -5735,6 +5584,7 @@ export class DinoManager {
               ) {
                 continue;
               }
+              if (inWildBrawl && (other.tamed || other.isUnclaimed)) continue;
               if (!other.tamed && other.species === dino.species) continue;
               const dO = Math.hypot(
                 other.position.x - dino.position.x,
@@ -5838,17 +5688,11 @@ export class DinoManager {
             distToPlayer > 125;
 
           if (invalidPrey) {
+            dino.wildTargetId = null;
+            dino.aggroTargetType = 'none';
+            dino.aiState = 'wander';
             if (isWildDuel) {
-              const switched = this.resolvePostDuelAggro(dino, prey ?? null, playerPos, playerDead);
-              if (!switched) {
-                dino.wildTargetId = null;
-                dino.aggroTargetType = 'none';
-                dino.aiState = 'wander';
-              }
-            } else {
-              dino.wildTargetId = null;
-              dino.aggroTargetType = 'none';
-              dino.aiState = 'wander';
+              dino.releasePeaceTimer = Math.max(dino.releasePeaceTimer, 4.0);
             }
           } else {
             const px = prey.position.x - dino.position.x;
@@ -5865,9 +5709,16 @@ export class DinoManager {
                 dino.attackCooldown = 1.35;
                 dino.attackAnimTimer = 0.4;
                 applyWildDinoAttack(dino, prey);
-                // Titanosaur phản công dậm chân địa chấn diện rộng cực lớn
+                // Titanosaur phản công dậm chân địa chấn: khi đang đánh nhau với quái hoang khác -> tuyệt đối KHÔNG gây sát thương lan cho người chơi!
                 if (dino.species === 'titanosaur') {
-                  this.triggerWildTitanosaurStomp(dino, prey.id, playerPos, playerDead, onDamagePlayer, elapsed);
+                  this.triggerWildTitanosaurStomp(
+                    dino,
+                    prey.id,
+                    playerPos,
+                    isWildDuel || playerDead,
+                    onDamagePlayer,
+                    elapsed
+                  );
                 }
               }
             } else {
@@ -6789,6 +6640,7 @@ export class DinoManager {
       if (
         other.id === titan.id ||
         other.id === skipDinoId ||
+        (skipPlayer && other.aiState === 'ridden') ||
         other.hp <= 0 ||
         other.aiState === 'dead' ||
         other.aiState === 'shoulder' ||
@@ -6811,6 +6663,7 @@ export class DinoManager {
           other.isFlying = false;
           other.corpseTimer = CORPSE_DURATION;
           other.corpseHarvestLeft = 3;
+          this.handleWildDuelEnded(other);
         }
       }
     }
@@ -7348,7 +7201,6 @@ export class DinoManager {
         bolaRemaining: Math.ceil(d.bolaTimer),
         isEatingCorpse: d.corpseEatTimer > 0,
         aggroTargetType: !d.tamed && !d.isUnclaimed ? d.aggroTargetType : undefined,
-        pendingPlayerAggro: !d.tamed && !d.isUnclaimed ? d.pendingPlayerAggro : undefined,
         isAutoForaging: d.tamed ? d.isAutoForaging : false,
         isAttackingTarget:
           d.tamed &&
@@ -7440,9 +7292,6 @@ export class DinoManager {
       dino.corpseEatTimer = st.isEatingCorpse ? 0.5 : 0;
       if (st.aggroTargetType !== undefined) {
         dino.aggroTargetType = st.aggroTargetType;
-      }
-      if (st.pendingPlayerAggro !== undefined) {
-        dino.pendingPlayerAggro = Boolean(st.pendingPlayerAggro);
       }
       dino.isBolaTrapped = Boolean(st.isBolaTrapped);
       dino.bolaTimer = st.bolaRemaining ?? 0;
