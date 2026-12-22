@@ -16,7 +16,9 @@ import {
 } from '../types/game';
 import { SerializedBoat } from '../game/BoatManager';
 import { SerializedBuilding } from '../game/BuildingManager';
+import { isRangedWeaponItem } from '../data/items';
 import { buildPlayerAvatar, PlayerAvatarRig } from '../game/ModelBuilder';
+import type { NetPlayerShotPayload } from '../game/PlayerController';
 import { SerializedTamedDino, SerializedTrap } from '../game/SaveManager';
 import { createToolMesh, disposeObjectGroup, ToolMeshRig } from '../game/ToolMeshFactory';
 import { World } from '../game/World';
@@ -122,6 +124,8 @@ export interface LocalPlayerPose {
   y: number;
   z: number;
   yaw: number;
+  aimPitch?: number;
+  isDrawingBow?: boolean;
   isRunning: boolean;
   isAttacking: boolean;
   heldItemId: ToolItemKey | null;
@@ -143,11 +147,18 @@ type NetPacket =
       y: number;
       z: number;
       yaw: number;
+      aimPitch?: number;
+      isDrawingBow?: boolean;
       isRunning: boolean;
       isAttacking: boolean;
       heldItemId: ToolItemKey | null;
       mountedDinoId: string | null;
       mountedBoatId?: string | null;
+    }
+  | {
+      type: 'player_shot';
+      peerId: string;
+      shot: NetPlayerShotPayload;
     }
   | {
       type: 'world_time_mult';
@@ -252,6 +263,7 @@ export interface MultiplayerHandlers {
     ownerName: string,
     dinos: SerializedTamedDino[]
   ) => void;
+  applyRemotePlayerShot?: (shot: NetPlayerShotPayload) => void;
   onNetworkRoleChanged: (role: MultiplayerRole) => void;
 }
 
@@ -268,6 +280,8 @@ interface RemotePeerAvatar {
   currentPos: THREE.Vector3;
   targetYaw: number;
   currentYaw: number;
+  aimPitch: number;
+  isDrawingBow: boolean;
   isRunning: boolean;
   isAttacking: boolean;
   mountedDinoId: string | null;
@@ -986,6 +1000,12 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'player_shot') {
+      this.handlers.applyRemotePlayerShot?.(packet.shot);
+      this.broadcastFromHost({ ...packet, peerId: conn.peer }, conn.peer);
+      return;
+    }
+
     if (packet.type === 'chat') {
       const sender = this.members.find((m) => m.peerId === conn.peer);
       const cleanMsg: ChatMessage = {
@@ -1085,6 +1105,13 @@ export class MultiplayerManager {
 
     if (packet.type === 'resources_trampled') {
       this.handlers.applyRemoteResourcesTrampled(packet.resourceIds);
+      return;
+    }
+
+    if (packet.type === 'player_shot') {
+      if (packet.peerId !== this.selfPeerId) {
+        this.handlers.applyRemotePlayerShot?.(packet.shot);
+      }
       return;
     }
 
@@ -1237,6 +1264,8 @@ export class MultiplayerManager {
       y: Number(pose.y.toFixed(3)),
       z: Number(pose.z.toFixed(3)),
       yaw: Number(pose.yaw.toFixed(3)),
+      aimPitch: pose.aimPitch !== undefined ? Number(pose.aimPitch.toFixed(3)) : 0,
+      isDrawingBow: Boolean(pose.isDrawingBow),
       isRunning: pose.isRunning,
       isAttacking: pose.isAttacking,
       heldItemId: pose.heldItemId,
@@ -1348,6 +1377,11 @@ export class MultiplayerManager {
 
   public emitResourceHit(resourceId: string, damage: number, depleted: boolean): void {
     this.sendEvent({ type: 'resource_hit', resourceId, damage, depleted });
+  }
+
+  public emitPlayerShot(shot: NetPlayerShotPayload): void {
+    if (this.role === 'solo' || !this.selfPeerId) return;
+    this.sendEvent({ type: 'player_shot', peerId: this.selfPeerId, shot });
   }
 
   public emitPlayerRosterTransfer(
@@ -1530,6 +1564,8 @@ export class MultiplayerManager {
         currentPos: new THREE.Vector3(packet.x, packet.y, packet.z),
         targetYaw: packet.yaw,
         currentYaw: packet.yaw,
+        aimPitch: packet.aimPitch ?? 0,
+        isDrawingBow: Boolean(packet.isDrawingBow),
         isRunning: packet.isRunning,
         isAttacking: packet.isAttacking,
         mountedDinoId: packet.mountedDinoId,
@@ -1543,6 +1579,8 @@ export class MultiplayerManager {
 
     entry.targetPos.set(packet.x, packet.y, packet.z);
     entry.targetYaw = packet.yaw;
+    entry.aimPitch = packet.aimPitch ?? 0;
+    entry.isDrawingBow = Boolean(packet.isDrawingBow);
     entry.isRunning = packet.isRunning;
     entry.isAttacking = packet.isAttacking;
     entry.mountedDinoId = packet.mountedDinoId;
@@ -1558,8 +1596,13 @@ export class MultiplayerManager {
       entry.heldItemId = packet.heldItemId;
       if (packet.heldItemId) {
         entry.toolRig = createToolMesh(packet.heldItemId);
-        entry.rig.tpsToolMount.position.set(-0.02, -0.26, 0.1);
-        entry.rig.tpsToolMount.rotation.set(Math.PI * 0.42, 0, 0);
+        if (isRangedWeaponItem(packet.heldItemId)) {
+          entry.rig.tpsToolMount.position.set(-0.02, -0.24, 0.16);
+          entry.rig.tpsToolMount.rotation.set(0, 0, 0);
+        } else {
+          entry.rig.tpsToolMount.position.set(-0.02, -0.26, 0.1);
+          entry.rig.tpsToolMount.rotation.set(Math.PI * 0.42, 0, 0);
+        }
         entry.rig.tpsToolMount.add(entry.toolRig.group);
       }
     }
@@ -1621,15 +1664,25 @@ export class MultiplayerManager {
         (entry.isRunning ? 0.28 : 0.05) + Math.cos(elapsed * (entry.isRunning ? 8.5 : 3.2)) * 0.14;
 
       if (entry.mountedDinoId) {
-        entry.rig.upperBodyPivot.rotation.x = 0.1;
         entry.rig.leftLegPivot.rotation.set(-0.92, 0, 0.24);
         entry.rig.rightLegPivot.rotation.set(-0.92, 0, -0.24);
         entry.rig.leftKneePivot.rotation.x = 1.05;
         entry.rig.rightKneePivot.rotation.x = 1.05;
-        entry.rig.leftArmPivot.rotation.set(-0.65, 0, -0.12);
-        entry.rig.leftForearmPivot.rotation.x = -0.42;
-        entry.rig.rightArmPivot.rotation.set(-0.65, 0, 0.12);
-        entry.rig.rightForearmPivot.rotation.x = -0.42;
+        if (entry.heldItemId && isRangedWeaponItem(entry.heldItemId)) {
+          // Đồng đội đang ngồi trên yên thú ngắm bắn Cung / Súng
+          entry.rig.upperBodyPivot.rotation.x = -entry.aimPitch * 0.34;
+          const draw = entry.isDrawingBow ? 0.85 : 0;
+          entry.rig.leftArmPivot.rotation.set(-1.32 - entry.aimPitch * 0.65, 0.26, -0.15);
+          entry.rig.leftForearmPivot.rotation.x = -0.4;
+          entry.rig.rightArmPivot.rotation.set(-1.42 - entry.aimPitch * 0.65, -0.12, 0.16);
+          entry.rig.rightForearmPivot.rotation.x = -0.32 - draw * 0.8;
+        } else {
+          entry.rig.upperBodyPivot.rotation.x = 0.1;
+          entry.rig.leftArmPivot.rotation.set(-0.65, 0, -0.12);
+          entry.rig.leftForearmPivot.rotation.x = -0.42;
+          entry.rig.rightArmPivot.rotation.set(-0.65, 0, 0.12);
+          entry.rig.rightForearmPivot.rotation.x = -0.42;
+        }
         entry.rig.blobShadow.visible = false;
       } else if (entry.mountedBoatId) {
         entry.rig.upperBodyPivot.rotation.x = 0.04;

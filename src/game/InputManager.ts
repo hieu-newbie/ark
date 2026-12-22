@@ -26,6 +26,7 @@ export class InputManager {
 
   private jumpQueued = false;
   private attackQueued = false;
+  private secondaryAttackQueued = false;
   private drinkQueued = false;
   private carryQueued = false;
   private skillQueued = false;
@@ -46,6 +47,7 @@ export class InputManager {
   private onMouseMoveBound: (e: MouseEvent) => void;
   private onMouseDownBound: (e: MouseEvent) => void;
   private onMouseUpBound: (e: MouseEvent) => void;
+  private onContextMenuBound: (e: MouseEvent) => void;
   private onPointerLockChangeBound: () => void;
   private onWindowBlurBound: () => void;
 
@@ -57,6 +59,7 @@ export class InputManager {
     this.onMouseMoveBound = this.handleMouseMove.bind(this);
     this.onMouseDownBound = this.handleMouseDown.bind(this);
     this.onMouseUpBound = this.handleMouseUp.bind(this);
+    this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
     this.onPointerLockChangeBound = this.handlePointerLockChange.bind(this);
     this.onWindowBlurBound = this.handleWindowBlur.bind(this);
 
@@ -67,6 +70,7 @@ export class InputManager {
     window.addEventListener('blur', this.onWindowBlurBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.canvas.addEventListener('mousedown', this.onMouseDownBound);
+    this.canvas.addEventListener('contextmenu', this.onContextMenuBound);
   }
 
   private isActivelyPlaying(): boolean {
@@ -370,7 +374,10 @@ export class InputManager {
     } else if (e.button === 2) {
       const store = useGameStore.getState();
       const equipped = store.getEquippedItem();
-      if (equipped?.itemId === 'spyglass' && !store.ridingDinoId && !store.mountedBoatId) {
+      if (store.ridingDinoId) {
+        // Khi đang cưỡi thú: Chuột phải luôn cho phép thú tung đòn cắn cận chiến (ngay cả khi đang cầm Cung/Súng!)
+        this.secondaryAttackQueued = true;
+      } else if (equipped?.itemId === 'spyglass' && !store.mountedBoatId) {
         store.toggleSpyglassZoom();
       }
       this.isMouseDraggingFallback = true;
@@ -513,6 +520,11 @@ export class InputManager {
   public triggerAttack(): void {
     if (!this.isActivelyPlaying()) return;
     this.attackQueued = true;
+  }
+
+  public triggerMountBite(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.secondaryAttackQueued = true;
   }
 
   public triggerDrink(): void {
@@ -667,6 +679,12 @@ export class InputManager {
     return val;
   }
 
+  public consumeSecondaryAttack(): boolean {
+    const val = this.secondaryAttackQueued;
+    this.secondaryAttackQueued = false;
+    return val;
+  }
+
   public consumeDrink(): boolean {
     const val = this.drinkQueued;
     this.drinkQueued = false;
@@ -683,6 +701,7 @@ export class InputManager {
     this.lookPointerId = null;
     this.jumpQueued = false;
     this.attackQueued = false;
+    this.secondaryAttackQueued = false;
     this.drinkQueued = false;
     this.carryQueued = false;
     this.skillQueued = false;
@@ -704,5 +723,6 @@ export class InputManager {
     window.removeEventListener('blur', this.onWindowBlurBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.canvas.removeEventListener('mousedown', this.onMouseDownBound);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenuBound);
   }
 }

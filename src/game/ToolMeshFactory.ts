@@ -6,6 +6,34 @@ export interface ToolMeshRig {
   group: THREE.Group;
   flameGroup?: THREE.Group;
   nockedArrow?: THREE.Group;
+  bowString?: THREE.Mesh;
+  muzzleFlash?: THREE.Group;
+}
+
+function createMuzzleFlashMesh(colorHex: number, scale = 1): THREE.Group {
+  const flash = new THREE.Group();
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.09 * scale, 0.34 * scale, 6), outerMat);
+  cone.rotation.x = Math.PI / 2;
+  cone.position.z = 0.14 * scale;
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.095 * scale, 0), coreMat);
+  star.scale.set(1.2, 1.2, 1.5);
+  flash.add(cone, star);
+  flash.visible = false;
+  return flash;
 }
 
 export function createToolMesh(toolId: ToolItemKey): ToolMeshRig {
@@ -253,7 +281,7 @@ export function createToolMesh(toolId: ToolItemKey): ToolMeshRig {
     nockedArrow.position.set(0.02, 0.06, 0.18);
     group.add(nockedArrow);
 
-    return { group, nockedArrow };
+    return { group, nockedArrow, bowString: stringMesh };
   } else if (toolId === 'crossbow') {
     // Nỏ cơ học ngang hướng +Z
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.11, 0.85), darkWoodMat);
@@ -315,7 +343,10 @@ export function createToolMesh(toolId: ToolItemKey): ToolMeshRig {
 
     const frontSight = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.048, 4), brassMat);
     frontSight.position.set(0, 0.122, 1.09);
-    group.add(frontSight);
+    const muzzleFlash = createMuzzleFlashMesh(0xfbbf24, 1.0);
+    muzzleFlash.position.set(0, 0.085, 1.18);
+    group.add(frontSight, muzzleFlash);
+    return { group, muzzleFlash };
   } else if (toolId === 'shotgun') {
     // Súng săn Shotgun 2 nòng ngắn uy lực tầm gần
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.15, 0.42), darkWoodMat);
@@ -330,7 +361,10 @@ export function createToolMesh(toolId: ToolItemKey): ToolMeshRig {
     barrelL.position.set(-0.024, 0.085, 0.54);
     const barrelR = barrelL.clone();
     barrelR.position.x = 0.024;
-    group.add(stock, pump, body, barrelL, barrelR);
+    const muzzleFlash = createMuzzleFlashMesh(0xf97316, 1.35);
+    muzzleFlash.position.set(0, 0.085, 0.94);
+    group.add(stock, pump, body, barrelL, barrelR, muzzleFlash);
+    return { group, muzzleFlash };
   } else if (toolId === 'assault_rifle') {
     // Súng trường tấn công liên thanh
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.14, 0.34), darkMetalMat);
@@ -345,7 +379,10 @@ export function createToolMesh(toolId: ToolItemKey): ToolMeshRig {
     barrel.position.set(0, 0.065, 0.64);
     const scope = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.055, 0.2), brassMat);
     scope.position.set(0, 0.14, 0.18);
-    group.add(stock, receiver, mag, barrel, scope);
+    const muzzleFlash = createMuzzleFlashMesh(0xfde047, 0.95);
+    muzzleFlash.position.set(0, 0.065, 0.95);
+    group.add(stock, receiver, mag, barrel, scope, muzzleFlash);
+    return { group, muzzleFlash };
   } else if (toolId === 'tek_rifle') {
     // Súng Tek Plasma công nghệ cao phát sáng năng lượng xanh cyan
     const tekShellMat = new THREE.MeshStandardMaterial({
@@ -368,7 +405,10 @@ export function createToolMesh(toolId: ToolItemKey): ToolMeshRig {
     coreSideR.position.x = 0.062;
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.015, 6, 8), tekGlowMat);
     ring.position.set(0, 0.065, 0.9);
-    group.add(body, muzzle, coreTop, coreSideL, coreSideR, ring);
+    const muzzleFlash = createMuzzleFlashMesh(0x38bdf8, 1.25);
+    muzzleFlash.position.set(0, 0.065, 0.96);
+    group.add(body, muzzle, coreTop, coreSideL, coreSideR, ring, muzzleFlash);
+    return { group, muzzleFlash };
   } else if (toolId === 'spyglass') {
     // Ống nhòm đồng thau & da
     const tube1 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.28, 8), wrapMat);
@@ -446,7 +486,10 @@ export function createToolMesh(toolId: ToolItemKey): ToolMeshRig {
     sideVeinR.position.x = 0.062;
     const muzzleCrown = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.015, 6, 8), goldMat);
     muzzleCrown.position.set(0, 0.075, 0.8);
-    group.add(chassis, upperRail, plasmaCore, sideVeinL, sideVeinR, muzzleCrown);
+    const muzzleFlash = createMuzzleFlashMesh(0xff6b00, 1.45);
+    muzzleFlash.position.set(0, 0.075, 0.88);
+    group.add(chassis, upperRail, plasmaCore, sideVeinL, sideVeinR, muzzleCrown, muzzleFlash);
+    return { group, muzzleFlash };
   } else if (toolId === 'sovereign_tek_blade') {
     // Kiếm Năng Lượng Tối Thượng (chuôi hắc diện thạch + lưỡi plasma vàng-đỏ rực sáng)
     const obsidianMat = new THREE.MeshStandardMaterial({

@@ -27,6 +27,7 @@ interface ProjectileEntity {
   splashRadius: number;
   allowUnderwater: boolean;
   ownerMountId?: string;
+  visualOnly?: boolean;
   stuck: boolean;
   life: number;
 }
@@ -53,7 +54,9 @@ export class ProjectileManager {
     torporDot = 0,
     torporDotDuration = 0,
     allowUnderwater = false,
-    weaponId: ToolItemKey = 'bow'
+    weaponId: ToolItemKey = 'bow',
+    ignoreDinoId?: string,
+    visualOnly = false
   ): void {
     const mesh = createArrowProjectileMesh(isTranq);
     const pos = origin.clone();
@@ -78,6 +81,8 @@ export class ProjectileManager {
       colorHex: isTranq ? 0xd946ef : 0x94a3b8,
       splashRadius: 0,
       allowUnderwater,
+      ownerMountId: ignoreDinoId,
+      visualOnly,
       stuck: false,
       life: 0,
     });
@@ -94,7 +99,9 @@ export class ProjectileManager {
     torporDotDuration: number,
     variant: 'bullet' | 'dart' | 'shocking_dart' | 'plasma',
     weaponId: ToolItemKey = 'longneck_rifle',
-    splashRadius = 0
+    splashRadius = 0,
+    ignoreDinoId?: string,
+    visualOnly = false
   ): void {
     const mesh = createRifleProjectileMesh(variant);
     const pos = origin.clone();
@@ -128,6 +135,8 @@ export class ProjectileManager {
           : 0xfde047,
       splashRadius,
       allowUnderwater: variant === 'plasma',
+      ownerMountId: ignoreDinoId,
+      visualOnly,
       stuck: false,
       life: 0,
     });
@@ -294,8 +303,8 @@ export class ProjectileManager {
           proj.mesh.lookAt(this.lookTarget);
         }
 
-        // 0. Kiểm tra trúng Boss Obelisk & Hầm Ngục Cổ Đại (ngoại trừ Bola)
-        if (bosses && proj.kind !== 'bola') {
+        // 0. Kiểm tra trúng Boss Obelisk & Hầm Ngục Cổ Đại (ngoại trừ Bola & đạn đồng bộ hình ảnh Co-op)
+        if (!proj.visualOnly && bosses && proj.kind !== 'bola') {
           const hitBoss = bosses.tryProjectileHit(
             proj.position,
             proj.damage,
@@ -308,7 +317,7 @@ export class ProjectileManager {
             break;
           }
         }
-        if (dungeons && proj.kind !== 'bola') {
+        if (!proj.visualOnly && dungeons && proj.kind !== 'bola') {
           const hitDungeon = dungeons.tryProjectileHit(
             proj.position,
             proj.damage,
@@ -323,9 +332,14 @@ export class ProjectileManager {
           }
         }
 
-        // 1. Kiểm tra trúng Khủng long
-        const hitDino = dinos.findProjectileHit(proj.position);
+        // 1. Kiểm tra trúng Khủng long (bỏ qua `ownerMountId` để KHÔNG tự bắn trúng thú mình đang cưỡi!)
+        const hitDino = dinos.findProjectileHit(proj.position, proj.ownerMountId);
         if (hitDino && hitDino.id !== proj.ownerMountId) {
+          if (proj.visualOnly) {
+            this.removeAt(i);
+            hitHandled = true;
+            break;
+          }
           if (proj.kind !== 'bola') {
             soundManager.playHitImpact(proj.damage >= 50);
           }
@@ -349,7 +363,7 @@ export class ProjectileManager {
                 Math.round(proj.damage * 0.45),
                 0,
                 proj.colorHex,
-                hitDino.id
+                proj.ownerMountId ?? hitDino.id
               );
             }
           } else if (proj.kind === 'rifle') {

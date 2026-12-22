@@ -1352,6 +1352,15 @@ export function isArmorItem(itemId: ItemId): boolean {
   return ITEMS[itemId].category === 'armor';
 }
 
+export function isRangedWeaponItem(itemId: ItemId | null | undefined): boolean {
+  if (!itemId) return false;
+  return Boolean(ITEMS[itemId]?.isRanged);
+}
+
+export function isBowWeaponItem(itemId: ItemId | null | undefined): boolean {
+  return itemId === 'bow';
+}
+
 export function isEquippableOnHotbar(itemId: ItemId): boolean {
   if (itemId === 'soothing_balm_x10') return true;
   const cat = ITEMS[itemId].category;

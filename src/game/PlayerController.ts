@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { DINO_SPECIES } from '../data/dinos';
-import { isBoatItem, isBuildingItem, isPureTrapItem, ITEMS, isToolOrWeapon } from '../data/items';
+import {
+  isBoatItem,
+  isBuildingItem,
+  isPureTrapItem,
+  isRangedWeaponItem,
+  ITEMS,
+  isToolOrWeapon,
+} from '../data/items';
 import { countItemInList, useGameStore } from '../store/gameStore';
 import {
   BoatItemKey,
@@ -52,6 +59,20 @@ interface SprintDustPuff {
   maxLife: number;
 }
 
+export interface NetPlayerShotPayload {
+  kind: 'arrow' | 'rifle' | 'plasma';
+  ox: number;
+  oy: number;
+  oz: number;
+  dx: number;
+  dy: number;
+  dz: number;
+  speed: number;
+  variant?: 'bullet' | 'dart' | 'shocking_dart' | 'plasma';
+  isTranq?: boolean;
+  ignoreDinoId?: string | null;
+}
+
 export class PlayerController {
   public readonly avatar: THREE.Group;
   public readonly fpsRig = new THREE.Group();
@@ -59,6 +80,7 @@ export class PlayerController {
   public readonly torchLight = new THREE.PointLight(0xffa040, 0, 26, 1.35);
   public readonly position = new THREE.Vector3();
   public onWaterSplash?: (x: number, z: number, count: number, scale?: number) => void;
+  public onLocalShotFired?: (shot: NetPlayerShotPayload) => void;
 
   private sprintDusts: SprintDustPuff[] = [];
   private dustGeom = new THREE.IcosahedronGeometry(0.16, 1);
@@ -106,6 +128,12 @@ export class PlayerController {
   private elapsed = 0;
   private attackCooldown = 0;
   private swingTimer = 0;
+  // Trạng thái kéo cung, tia lửa đầu nòng, độ giật súng & lệch vai camera khi ngắm bắn trên yên thú
+  private isDrawingBow = false;
+  private bowDrawProgress = 0;
+  private muzzleFlashTimer = 0;
+  private gunRecoilTimer = 0;
+  private mountedAimBlend = 0;
   // Đồng bộ thời điểm va chạm thật (Hit-Sync) ở đỉnh cú vung (~170ms sau khi bắt đầu vung tay)
   private pendingMeleeHit: {
     timer: number;
@@ -153,6 +181,8 @@ export class PlayerController {
   private readonly arrowOrigin = new THREE.Vector3();
   private readonly torchWorldPos = new THREE.Vector3();
   private readonly seatPos = new THREE.Vector3();
+  private readonly aimTargetPos = new THREE.Vector3();
+  private readonly aimFireDir = new THREE.Vector3();
   private readonly _tempVec1 = new THREE.Vector3();
   private readonly _tempVec2 = new THREE.Vector3();
 
@@ -247,8 +277,15 @@ export class PlayerController {
 
   private syncEquippedToolMesh(): void {
     const store = useGameStore.getState();
-    const isRiding = Boolean(store.ridingDinoId || store.mountedBoatId);
-    const equipped = isRiding ? null : store.getEquippedItem();
+    const rawEquipped = store.getEquippedItem();
+    // Mở khóa cầm vũ khí tầm xa (Cung, Nỏ, Súng, Súng Tek Thần Thoại) trên yên cưỡi khủng long!
+    const equipped = store.mountedBoatId
+      ? null
+      : store.ridingDinoId
+      ? rawEquipped && isRangedWeaponItem(rawEquipped.itemId)
+        ? rawEquipped
+        : null
+      : rawEquipped;
     const nextToolId: ToolItemKey | null =
       equipped && isToolOrWeapon(equipped.itemId)
         ? (equipped.itemId as ToolItemKey)
@@ -442,6 +479,10 @@ export class PlayerController {
 
   public getYaw(): number {
     return this.yaw;
+  }
+
+  public getIsDrawingBow(): boolean {
+    return this.isDrawingBow;
   }
 
   public getPitch(): number {
@@ -1087,6 +1128,20 @@ export class PlayerController {
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     let attackStaminaCost = 0;
 
+    // Nếu người chơi rời thú cưỡi -> đặt lại xoay thân trên & thanh căng dây cung
+    this.upperBodyPivot.rotation.y = 0;
+    this.headGroup.rotation.set(0, 0, 0);
+    if (this.isDrawingBow || this.bowDrawProgress > 0) {
+      this.isDrawingBow = false;
+      this.bowDrawProgress = 0;
+      store.setBowDrawProgress(0);
+    }
+    if (this.muzzleFlashTimer > 0) {
+      this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
+      if (this.tpsToolRig?.muzzleFlash) this.tpsToolRig.muzzleFlash.visible = this.muzzleFlashTimer > 0;
+      if (this.fpsToolRig?.muzzleFlash) this.fpsToolRig.muzzleFlash.visible = this.muzzleFlashTimer > 0;
+    }
+
     const canContinuousHarvest =
       !activeBoatKind &&
       !activeBuildingKind &&
@@ -1228,7 +1283,19 @@ export class PlayerController {
               isCrossbow,
               this.equippedToolId
             );
-            soundManager.playBowShot();
+            this.onLocalShotFired?.({
+              kind: 'arrow',
+              ox: this.arrowOrigin.x,
+              oy: this.arrowOrigin.y,
+              oz: this.arrowOrigin.z,
+              dx: this.camLookDir.x,
+              dy: this.camLookDir.y,
+              dz: this.camLookDir.z,
+              speed: isCrossbow ? 52 : 38,
+              isTranq,
+              ignoreDinoId: null,
+            });
+            soundManager.playBowShoot();
             store.damageEquippedTool(1);
           } else {
             store.pushNotice('Hết Mũi tên! Mở Túi đồ để chế Mũi tên đá hoặc Mũi tên tẩm độc.', 'warning');
@@ -1261,7 +1328,20 @@ export class PlayerController {
               isShocking ? 'shocking_dart' : isDart ? 'dart' : 'bullet',
               'longneck_rifle'
             );
-            soundManager.playGunShot('rifle');
+            this.muzzleFlashTimer = 0.065;
+            this.onLocalShotFired?.({
+              kind: 'rifle',
+              ox: this.arrowOrigin.x,
+              oy: this.arrowOrigin.y,
+              oz: this.arrowOrigin.z,
+              dx: this.camLookDir.x,
+              dy: this.camLookDir.y,
+              dz: this.camLookDir.z,
+              speed: 96,
+              variant: isShocking ? 'shocking_dart' : isDart ? 'dart' : 'bullet',
+              ignoreDinoId: null,
+            });
+            soundManager.playGunShoot('rifle');
             store.damageEquippedTool(1);
           } else {
             store.pushNotice('Hết Đạn súng trường! Mở Túi đồ chế Đạn súng / Đạn độc / Đạn siêu mê.', 'warning');
@@ -1289,7 +1369,20 @@ export class PlayerController {
                 'shotgun'
               );
             }
-            soundManager.playGunShot('shotgun');
+            this.muzzleFlashTimer = 0.075;
+            this.onLocalShotFired?.({
+              kind: 'rifle',
+              ox: this.arrowOrigin.x,
+              oy: this.arrowOrigin.y,
+              oz: this.arrowOrigin.z,
+              dx: this.camLookDir.x,
+              dy: this.camLookDir.y,
+              dz: this.camLookDir.z,
+              speed: 74,
+              variant: 'bullet',
+              ignoreDinoId: null,
+            });
+            soundManager.playGunShoot('shotgun');
             store.damageEquippedTool(1);
           } else {
             store.pushNotice('Hết Đạn ghém Shotgun! Mở Túi đồ để chế tạo thêm.', 'warning');
@@ -1310,7 +1403,20 @@ export class PlayerController {
               'bullet',
               'assault_rifle'
             );
-            soundManager.playGunShot('assault');
+            this.muzzleFlashTimer = 0.055;
+            this.onLocalShotFired?.({
+              kind: 'rifle',
+              ox: this.arrowOrigin.x,
+              oy: this.arrowOrigin.y,
+              oz: this.arrowOrigin.z,
+              dx: this.camLookDir.x,
+              dy: this.camLookDir.y,
+              dz: this.camLookDir.z,
+              speed: 96,
+              variant: 'bullet',
+              ignoreDinoId: null,
+            });
+            soundManager.playGunShoot('assault');
             store.damageEquippedTool(1);
           } else {
             store.pushNotice('Hết Đạn súng trường cho Súng trường tấn công!', 'warning');
@@ -1335,6 +1441,19 @@ export class PlayerController {
             this.equippedToolId,
             isSovereign ? 4.2 : 2.8
           );
+          this.muzzleFlashTimer = 0.07;
+          this.onLocalShotFired?.({
+            kind: 'plasma',
+            ox: this.arrowOrigin.x,
+            oy: this.arrowOrigin.y,
+            oz: this.arrowOrigin.z,
+            dx: this.camLookDir.x,
+            dy: this.camLookDir.y,
+            dz: this.camLookDir.z,
+            speed: isSovereign ? 128 : 108,
+            variant: 'plasma',
+            ignoreDinoId: null,
+          });
           soundManager.playGunShoot('tek');
           if (!isSovereign) {
             store.damageEquippedTool(1);
@@ -1702,21 +1821,15 @@ export class PlayerController {
       }
     }
 
-    // Tấn công & Thu hoạch khi cưỡi (hồi chiêu theo kích cỡ 0.6s/0.9s/1.1s, tiêu hao 5–8 Stamina, hỗ trợ nhấn giữ)
-    const manualMountAttack = this.input.consumeAttack();
-    const wantMountAttack = manualMountAttack || this.input.isHarvestHeld();
-    if (wantMountAttack && mount.attackCooldown <= 0) {
-      const stamCost = this.dinos.getMountAttackStaminaCost(mount.species);
-      if (mount.stamina >= stamCost) {
-        mount.stamina = Math.max(0, mount.stamina - stamCost);
-        mount.attackCooldown = this.dinos.getMountAttackCooldown(mount.species);
-        this.dinos.performRiddenAttack(mount.id);
-      } else if (manualMountAttack) {
-        store.pushNotice(`${mount.displayName} không đủ Thể lực để tấn công!`, 'warning');
-      }
-    }
+    // 1. Cập nhật đồng bộ vũ khí tầm xa trên yên cưỡi & bộ đếm bắn/giật/tia lửa
+    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
+    this.gunRecoilTimer = Math.max(0, this.gunRecoilTimer - dt);
+    this.syncEquippedToolMesh();
+    const isMountedRanged = isRangedWeaponItem(this.equippedToolId);
+    const isHoldingBow = this.equippedToolId === 'bow';
 
-    // Hoạt ảnh thú cưỡi & đặt người chơi trên yên
+    // Hoạt ảnh thú cưỡi & đặt người chơi trên yên TRƯỚC để lấy tọa độ vũ khí 3D chính xác khi bắn
     this.dinos.animateRiddenDino(mount, dt, this.elapsed, actualMoveSpeed);
     this.dinos.getRiderSeatWorldPosition(mount, this.seatPos);
 
@@ -1727,19 +1840,77 @@ export class PlayerController {
     this.avatar.position.set(this.seatPos.x, this.seatPos.y - 0.65, this.seatPos.z);
     this.avatar.rotation.y = mount.yaw;
 
-    // Tư thế ngồi ôm hông thú chuẩn xác: đùi mở nhẹ kẹp yên, đầu gối co xuống, 2 tay giữ dây cương
+    // Tư thế ngồi trên yên: giữ dây cương khi tay không/vũ khí cận chiến, hoặc xoay thân ngắm bắn chuẩn khi cầm Cung/Súng!
     const riderBreath = Math.sin(this.elapsed * 2.5);
     this.upperBodyPivot.position.y = 0.9 + riderBreath * 0.012;
-    this.upperBodyPivot.rotation.x = 0.1 + Math.min(0.14, actualMoveSpeed * 0.008);
     this.upperBodyPivot.scale.set(1, 1 + riderBreath * 0.016, 1);
     this.leftLegPivot.rotation.set(-0.92, 0, 0.26);
     this.rightLegPivot.rotation.set(-0.92, 0, -0.26);
     this.leftKneePivot.rotation.x = 1.05;
     this.rightKneePivot.rotation.x = 1.05;
-    this.leftArmPivot.rotation.set(-0.68, 0, -0.14);
-    this.leftForearmPivot.rotation.x = -0.45;
-    this.rightArmPivot.rotation.set(-0.68, 0, 0.14);
-    this.rightForearmPivot.rotation.x = -0.45;
+
+    if (isMountedRanged) {
+      // Xoay thân trên & đầu nhân vật mượt theo hướng nhìn camera (yaw/pitch) trên yên cưỡi
+      const camForwardYaw = this.yaw + Math.PI;
+      let relYaw = ((camForwardYaw - mount.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (relYaw < -Math.PI) relYaw += Math.PI * 2;
+      const clampedTorsoYaw = THREE.MathUtils.clamp(relYaw, -1.35, 1.35);
+      this.upperBodyPivot.rotation.y = clampedTorsoYaw;
+      this.upperBodyPivot.rotation.x = -this.pitch * 0.34;
+      this.headGroup.rotation.y = THREE.MathUtils.clamp(relYaw - clampedTorsoYaw, -0.5, 0.5);
+      this.headGroup.rotation.x = -this.pitch * 0.48;
+
+      const recoilKick =
+        this.gunRecoilTimer > 0
+          ? Math.sin((this.gunRecoilTimer / 0.14) * Math.PI) * 0.24
+          : 0;
+
+      if (isHoldingBow) {
+        // Kéo cung: tay trái giơ thẳng nhắm mục tiêu, tay phải kéo dây cung & mũi tên theo bowDrawProgress
+        const draw = this.bowDrawProgress;
+        this.leftArmPivot.rotation.set(-1.38 - this.pitch * 0.68, 0.24, -0.14);
+        this.leftForearmPivot.rotation.x = -0.25 - draw * 0.22;
+        this.rightArmPivot.rotation.set(
+          -1.48 - this.pitch * 0.68 - recoilKick + draw * 0.18,
+          -0.2,
+          0.16 + draw * 0.18
+        );
+        this.rightForearmPivot.rotation.x = -0.22 - draw * 0.92;
+        if (this.tpsToolRig?.nockedArrow) {
+          this.tpsToolRig.nockedArrow.position.z = 0.18 - draw * 0.26;
+        }
+        if (this.tpsToolRig?.bowString) {
+          this.tpsToolRig.bowString.position.z = -0.08 - draw * 0.16;
+          this.tpsToolRig.bowString.scale.set(1, 1 + draw * 0.14, 1);
+        }
+      } else {
+        // Nỏ / Súng trường / Shotgun / Súng liên thanh / Súng Tek: tư thế ngắm 2 tay + giật nòng + tia lửa
+        this.leftArmPivot.rotation.set(-1.26 - this.pitch * 0.66 - recoilKick * 0.7, 0.32, -0.16);
+        this.leftForearmPivot.rotation.x = -0.58;
+        this.rightArmPivot.rotation.set(-1.42 - this.pitch * 0.68 - recoilKick, -0.08, 0.12);
+        this.rightForearmPivot.rotation.x = -0.32 - recoilKick * 0.85;
+      }
+
+      if (this.tpsToolRig?.muzzleFlash) {
+        this.tpsToolRig.muzzleFlash.visible = this.muzzleFlashTimer > 0;
+        if (this.muzzleFlashTimer > 0) {
+          this.tpsToolRig.muzzleFlash.rotation.z = this.elapsed * 45;
+        }
+      }
+    } else {
+      this.upperBodyPivot.rotation.y = 0;
+      this.upperBodyPivot.rotation.x = 0.1 + Math.min(0.14, actualMoveSpeed * 0.008);
+      this.headGroup.rotation.set(0, 0, 0);
+      this.leftArmPivot.rotation.set(-0.68, 0, -0.14);
+      this.leftForearmPivot.rotation.x = -0.45;
+      this.rightArmPivot.rotation.set(-0.68, 0, 0.14);
+      this.rightForearmPivot.rotation.x = -0.45;
+      if (this.isDrawingBow || this.bowDrawProgress > 0) {
+        this.isDrawingBow = false;
+        this.bowDrawProgress = 0;
+        store.setBowDrawProgress(0);
+      }
+    }
 
     const windBoost = 1 + Math.min(2.2, actualMoveSpeed * 0.16);
     this.headbandTailL.rotation.x = 0.25 + Math.sin(this.elapsed * 4.5 * windBoost) * 0.18;
@@ -1747,7 +1918,8 @@ export class PlayerController {
     this.headbandTailR.rotation.x = 0.22 + Math.cos(this.elapsed * 4.9 * windBoost + 0.7) * 0.16;
     this.headbandTailR.rotation.y = Math.sin(this.elapsed * 3.5 * windBoost + 0.5) * 0.15;
 
-    // Góc nhìn thứ 3 tự lùi xa theo chiều cao thực của thú cưỡi (hỗ trợ cả Giga 19.5m & Titanosaur 29.9m)
+    // Góc nhìn thứ 3 tự lùi xa theo chiều cao thú + dịch nhẹ lệch vai phải (Over-The-Shoulder Mounted Aim Offset) khi cầm Cung/Súng!
+    this.mountedAimBlend += ((isMountedRanged ? 1 : 0) - this.mountedAimBlend) * Math.min(1, dt * 9);
     const alphaScale = mount.variant === 'alpha' ? 1.15 : 1;
     const dinoHeight = mount.dinoHeight || mount.actualHeight * alphaScale;
     const baseDistance = 5.4;
@@ -1756,14 +1928,23 @@ export class PlayerController {
       6.8,
       72.0
     );
-    const horiz = Math.cos(this.pitch) * dist;
-    const vert = Math.sin(-this.pitch) * dist;
+    const aimDistScale = 1 - this.mountedAimBlend * 0.12;
+    const effectiveDist = dist * aimDistScale;
+    const horiz = Math.cos(this.pitch) * effectiveDist;
+    const vert = Math.sin(-this.pitch) * effectiveDist;
+
+    // Vector phải của camera để dịch lệch vai phải giúp đầu Rex/Spino/Giga không che tâm ngắm
+    const camRightX = Math.cos(this.yaw);
+    const camRightZ = -Math.sin(this.yaw);
+    const shoulderOffset =
+      Math.max(1.25, mount.colliderRadius * alphaScale * 0.42 + 0.85) * this.mountedAimBlend;
 
     const anchorY =
       mount.position.y +
-      Math.max(mount.riderSeatLocal.y * alphaScale + 1.05, dinoHeight * 0.72);
-    const camX = mount.position.x + Math.sin(this.yaw) * horiz;
-    const camZ = mount.position.z + Math.cos(this.yaw) * horiz;
+      Math.max(mount.riderSeatLocal.y * alphaScale + 1.05, dinoHeight * 0.72) +
+      (0.42 + dinoHeight * 0.08) * this.mountedAimBlend;
+    const camX = mount.position.x + Math.sin(this.yaw) * horiz + camRightX * shoulderOffset;
+    const camZ = mount.position.z + Math.cos(this.yaw) * horiz + camRightZ * shoulderOffset;
     const groundAtCam = this.dungeons.isInDungeon()
       ? this.dungeons.getArenaFloorY()
       : this.world.getTerrainHeight(camX, camZ);
@@ -1800,19 +1981,84 @@ export class PlayerController {
       camZ + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide : 0)
     );
     const lookAhead = 22 + dinoHeight * 1.4;
-    const lookX = mount.position.x - Math.sin(this.yaw) * lookAhead * Math.cos(this.pitch);
+    const lookX =
+      mount.position.x +
+      camRightX * shoulderOffset * 0.72 -
+      Math.sin(this.yaw) * lookAhead * Math.cos(this.pitch);
     const lookY = anchorY + Math.sin(this.pitch) * (16 + dinoHeight * 0.8);
-    const lookZ = mount.position.z - Math.cos(this.yaw) * lookAhead * Math.cos(this.pitch);
+    const lookZ =
+      mount.position.z +
+      camRightZ * shoulderOffset * 0.72 -
+      Math.cos(this.yaw) * lookAhead * Math.cos(this.pitch);
     this.camera.lookAt(lookX, lookY, lookZ);
+    this.camera.updateMatrixWorld();
 
     this.torchLight.intensity = 0;
 
-    // Đồng bộ TargetHUD, mục tiêu ngắm cho thú 'tamed_attack' & lệnh Huýt sáo [T] khi đang cưỡi
+    // 2. Điều khiển tách biệt giữa Bắn vũ khí trên yên & Đòn cắn cận chiến của thú cưỡi!
+    const manualPrimary = this.input.consumeAttack();
+    const primaryHeld = this.input.isHarvestHeld();
+    const secondaryMountBite = this.input.consumeSecondaryAttack();
+
     this.camera.getWorldDirection(this.camLookDir);
+
+    // 2a. Bắn Cung / Súng khi đang cầm vũ khí tầm xa trên yên cưỡi (Chuột trái / Nút Bắn Mobile)
+    if (isMountedRanged && this.equippedToolId) {
+      if (isHoldingBow) {
+        const hasArrows = Boolean(this.resolveArrowToFire());
+        if (primaryHeld && this.attackCooldown <= 0) {
+          if (hasArrows) {
+            this.isDrawingBow = true;
+            this.bowDrawProgress = Math.min(1, this.bowDrawProgress + dt / 0.52);
+            store.setBowDrawProgress(this.bowDrawProgress);
+          } else if (manualPrimary) {
+            store.pushNotice('Hết Mũi tên! Mở Túi đồ chế Mũi tên đá hoặc Mũi tên tẩm độc.', 'warning');
+          }
+        } else if (this.isDrawingBow && !primaryHeld) {
+          const charge = Math.max(0.35, this.bowDrawProgress);
+          this.isDrawingBow = false;
+          this.bowDrawProgress = 0;
+          store.setBowDrawProgress(0);
+          this.fireMountedRangedWeapon(mount, 'bow', charge);
+        } else if (manualPrimary && !primaryHeld && this.attackCooldown <= 0) {
+          this.fireMountedRangedWeapon(mount, 'bow', 0.65);
+        }
+      } else {
+        if (this.isDrawingBow || this.bowDrawProgress > 0) {
+          this.isDrawingBow = false;
+          this.bowDrawProgress = 0;
+          store.setBowDrawProgress(0);
+        }
+        const isAutoGun =
+          this.equippedToolId === 'assault_rifle' ||
+          this.equippedToolId === 'tek_rifle' ||
+          this.equippedToolId === 'sovereign_tek_rifle';
+        const wantsShoot = isAutoGun ? manualPrimary || primaryHeld : manualPrimary;
+        if (wantsShoot && this.attackCooldown <= 0) {
+          this.fireMountedRangedWeapon(mount, this.equippedToolId, 1.0);
+        }
+      }
+    }
+
+    // 2b. Đòn cắn cận chiến của thú cưỡi: Chuột phải (PC) / Nút 🦖 Cắn (Mobile) HOẶC Chuột trái khi không cầm Cung/Súng
+    const wantMountAttack =
+      secondaryMountBite || (!isMountedRanged && (manualPrimary || primaryHeld));
+    if (wantMountAttack && mount.attackCooldown <= 0) {
+      const stamCost = this.dinos.getMountAttackStaminaCost(mount.species);
+      if (mount.stamina >= stamCost) {
+        mount.stamina = Math.max(0, mount.stamina - stamCost);
+        mount.attackCooldown = this.dinos.getMountAttackCooldown(mount.species);
+        this.dinos.performRiddenAttack(mount.id);
+      } else if (secondaryMountBite || (!isMountedRanged && manualPrimary)) {
+        store.pushNotice(`${mount.displayName} không đủ Thể lực để tấn công!`, 'warning');
+      }
+    }
+
+    // Đồng bộ TargetHUD, mục tiêu ngắm cho thú 'tamed_attack' & lệnh Huýt sáo [T] khi đang cưỡi
     const aimedWhileRiding = this.dinos.findTargetDino(
       this.camera.position,
       this.camLookDir,
-      24 + dist
+      (isMountedRanged ? 68 : 24) + dist
     );
     const validAimedWhileRiding =
       aimedWhileRiding && aimedWhileRiding.id !== mount.id ? aimedWhileRiding : null;
@@ -1847,6 +2093,300 @@ export class PlayerController {
     }
 
     this.tickPlayerSurvival(dt, false, false, 0, 0);
+  }
+
+  /**
+   * Tính điểm xuất phát thực tế tại vũ khí trên tay người cưỡi và vector hướng thẳng tới điểm đích của tia raycast tâm ngắm
+   * (bỏ qua chính con thú đang cưỡi `mount.id` để đạn không bị che hay bắn nhầm vào thú của mình).
+   */
+  private computeMountedAimOriginAndDir(
+    mount: DinoEntity,
+    outOrigin: THREE.Vector3,
+    outDir: THREE.Vector3
+  ): void {
+    this.avatar.updateMatrixWorld(true);
+    if (this.tpsToolRig) {
+      this.tpsToolMount.getWorldPosition(outOrigin);
+    } else {
+      outOrigin.set(this.seatPos.x, this.seatPos.y + 0.72, this.seatPos.z);
+    }
+
+    // 1. Ưu tiên điểm chạm raycast trực tiếp lên khủng long dưới tâm ngắm (bỏ qua thú đang cưỡi!)
+    const dinoHitPoint = this.dinos.raycastAimPoint(
+      this.camera.position,
+      this.camLookDir,
+      130,
+      mount.id
+    );
+    if (dinoHitPoint) {
+      this.aimTargetPos.copy(dinoHitPoint);
+    } else {
+      // 2. Hội tụ tại điểm chạm địa hình hoặc 95m dọc tia tâm ngắm camera
+      this.aimTargetPos.copy(this.camera.position).addScaledVector(this.camLookDir, 95);
+      if (!this.dungeons.isInDungeon()) {
+        for (let d = 8; d <= 92; d += 4) {
+          const sx = this.camera.position.x + this.camLookDir.x * d;
+          const sy = this.camera.position.y + this.camLookDir.y * d;
+          const sz = this.camera.position.z + this.camLookDir.z * d;
+          const h = this.world.getTerrainHeight(sx, sz);
+          if (sy <= h) {
+            this.aimTargetPos.set(sx, h + 0.25, sz);
+            break;
+          }
+        }
+      }
+    }
+
+    outDir.subVectors(this.aimTargetPos, outOrigin);
+    if (outDir.lengthSq() < 0.04) {
+      outDir.copy(this.camLookDir);
+    } else {
+      outDir.normalize();
+    }
+    // Dịch nhẹ ra đầu cung / đầu nòng súng để tia đạn xuất phát mượt mà
+    outOrigin.addScaledVector(outDir, 0.55);
+  }
+
+  /** Bắn Cung / Nỏ / Súng trường / Shotgun / Súng liên thanh / Súng Tek khi đang ngồi trên yên khủng long */
+  private fireMountedRangedWeapon(
+    mount: DinoEntity,
+    weaponId: ToolItemKey,
+    bowCharge = 1.0
+  ): boolean {
+    const store = useGameStore.getState();
+    this.computeMountedAimOriginAndDir(mount, this.arrowOrigin, this.aimFireDir);
+    const ignoreId = mount.id;
+
+    if (weaponId === 'bow' || weaponId === 'crossbow') {
+      const isCrossbow = weaponId === 'crossbow';
+      const ammoToUse = this.resolveArrowToFire();
+      if (!ammoToUse || !store.consumeItemById(ammoToUse, 1)) {
+        store.pushNotice('Hết Mũi tên! Mở Túi đồ để chế Mũi tên đá hoặc Mũi tên tẩm độc.', 'warning');
+        return false;
+      }
+
+      this.attackCooldown = isCrossbow ? 0.68 : 0.48;
+      this.gunRecoilTimer = 0.14;
+      const chargeScale = isCrossbow ? 1.0 : 0.65 + 0.35 * THREE.MathUtils.clamp(bowCharge, 0, 1);
+      const isTranq = ammoToUse === 'tranq_arrow';
+      const mult = (isCrossbow ? 1.6 : 1.0) * chargeScale;
+      const dmg = isTranq
+        ? Math.round((ITEMS.tranq_arrow.damage ?? 10) * mult)
+        : Math.round((ITEMS.stone_arrow.damage ?? 45) * mult * store.stats.meleeMultiplier);
+      const instantTorpor = isTranq ? Math.round((ITEMS.tranq_arrow.torpor ?? 45) * mult) : 0;
+      const dotTorpor = isTranq ? Math.round((ITEMS.tranq_arrow.torporDot ?? 40) * mult) : 0;
+      const dotDur = isTranq ? ITEMS.tranq_arrow.torporDotDuration ?? 4 : 0;
+      const speed = isCrossbow ? 54 : Math.round(28 + 16 * THREE.MathUtils.clamp(bowCharge, 0.3, 1));
+
+      this.projectiles.fireArrow(
+        this.arrowOrigin,
+        this.aimFireDir,
+        speed,
+        dmg,
+        instantTorpor,
+        isTranq,
+        dotTorpor,
+        dotDur,
+        isCrossbow,
+        weaponId,
+        ignoreId
+      );
+      this.onLocalShotFired?.({
+        kind: 'arrow',
+        ox: this.arrowOrigin.x,
+        oy: this.arrowOrigin.y,
+        oz: this.arrowOrigin.z,
+        dx: this.aimFireDir.x,
+        dy: this.aimFireDir.y,
+        dz: this.aimFireDir.z,
+        speed,
+        isTranq,
+        ignoreDinoId: ignoreId,
+      });
+      soundManager.playBowShoot();
+      store.damageEquippedTool(1);
+      return true;
+    }
+
+    if (weaponId === 'longneck_rifle') {
+      const rifleAmmo = this.resolveRifleAmmoToFire();
+      if (!rifleAmmo || !store.consumeItemById(rifleAmmo, 1)) {
+        store.pushNotice('Hết Đạn súng trường! Mở Túi đồ chế Đạn súng / Đạn độc / Đạn siêu mê.', 'warning');
+        return false;
+      }
+
+      this.attackCooldown = 0.85;
+      this.muzzleFlashTimer = 0.065;
+      this.gunRecoilTimer = 0.14;
+      const ammoDef = ITEMS[rifleAmmo];
+      const isShocking = rifleAmmo === 'shocking_tranq_dart';
+      const isDart = rifleAmmo === 'tranq_dart';
+      const dmg =
+        isShocking || isDart
+          ? ammoDef.damage ?? 8
+          : Math.round((ammoDef.damage ?? 45) * store.stats.meleeMultiplier);
+      const instantTorpor = isShocking || isDart ? ammoDef.torpor ?? 120 : 0;
+      const dotTorpor = isShocking || isDart ? ammoDef.torporDot ?? 100 : 0;
+      const dotDur = isShocking || isDart ? ammoDef.torporDotDuration ?? 5 : 0;
+      const variant = isShocking ? 'shocking_dart' : isDart ? 'dart' : 'bullet';
+
+      this.projectiles.fireRifleShot(
+        this.arrowOrigin,
+        this.aimFireDir,
+        98,
+        dmg,
+        instantTorpor,
+        dotTorpor,
+        dotDur,
+        variant,
+        'longneck_rifle',
+        0,
+        ignoreId
+      );
+      this.onLocalShotFired?.({
+        kind: 'rifle',
+        ox: this.arrowOrigin.x,
+        oy: this.arrowOrigin.y,
+        oz: this.arrowOrigin.z,
+        dx: this.aimFireDir.x,
+        dy: this.aimFireDir.y,
+        dz: this.aimFireDir.z,
+        speed: 98,
+        variant,
+        ignoreDinoId: ignoreId,
+      });
+      soundManager.playGunShoot('rifle');
+      store.damageEquippedTool(1);
+      return true;
+    }
+
+    if (weaponId === 'shotgun') {
+      if (!store.consumeItemById('shotgun_ammo', 1)) {
+        store.pushNotice('Hết Đạn ghém Shotgun! Mở Túi đồ để chế tạo thêm.', 'warning');
+        return false;
+      }
+      this.attackCooldown = 0.95;
+      this.muzzleFlashTimer = 0.075;
+      this.gunRecoilTimer = 0.16;
+      const pelletDmg = Math.round((ITEMS.shotgun_ammo.damage ?? 28) * store.stats.meleeMultiplier);
+      for (let p = 0; p < 5; p++) {
+        const spreadDir = this.aimFireDir.clone();
+        spreadDir.x += (Math.random() - 0.5) * 0.11;
+        spreadDir.y += (Math.random() - 0.5) * 0.09;
+        spreadDir.z += (Math.random() - 0.5) * 0.11;
+        spreadDir.normalize();
+        this.projectiles.fireRifleShot(
+          this.arrowOrigin,
+          spreadDir,
+          76,
+          pelletDmg,
+          0,
+          0,
+          0,
+          'bullet',
+          'shotgun',
+          0,
+          ignoreId
+        );
+      }
+      this.onLocalShotFired?.({
+        kind: 'rifle',
+        ox: this.arrowOrigin.x,
+        oy: this.arrowOrigin.y,
+        oz: this.arrowOrigin.z,
+        dx: this.aimFireDir.x,
+        dy: this.aimFireDir.y,
+        dz: this.aimFireDir.z,
+        speed: 76,
+        variant: 'bullet',
+        ignoreDinoId: ignoreId,
+      });
+      soundManager.playGunShoot('shotgun');
+      store.damageEquippedTool(1);
+      return true;
+    }
+
+    if (weaponId === 'assault_rifle') {
+      if (!store.consumeItemById('rifle_ammo', 1)) {
+        store.pushNotice('Hết Đạn súng trường cho Súng trường tấn công!', 'warning');
+        return false;
+      }
+      this.attackCooldown = 0.17;
+      this.muzzleFlashTimer = 0.055;
+      this.gunRecoilTimer = 0.1;
+      const bulletDmg = Math.round((ITEMS.assault_rifle.damage ?? 34) * store.stats.meleeMultiplier);
+      this.projectiles.fireRifleShot(
+        this.arrowOrigin,
+        this.aimFireDir,
+        98,
+        bulletDmg,
+        0,
+        0,
+        0,
+        'bullet',
+        'assault_rifle',
+        0,
+        ignoreId
+      );
+      this.onLocalShotFired?.({
+        kind: 'rifle',
+        ox: this.arrowOrigin.x,
+        oy: this.arrowOrigin.y,
+        oz: this.arrowOrigin.z,
+        dx: this.aimFireDir.x,
+        dy: this.aimFireDir.y,
+        dz: this.aimFireDir.z,
+        speed: 98,
+        variant: 'bullet',
+        ignoreDinoId: ignoreId,
+      });
+      soundManager.playGunShoot('assault');
+      store.damageEquippedTool(1);
+      return true;
+    }
+
+    if (weaponId === 'tek_rifle' || weaponId === 'sovereign_tek_rifle') {
+      const isSovereign = weaponId === 'sovereign_tek_rifle';
+      this.attackCooldown = isSovereign ? 0.24 : 0.28;
+      this.muzzleFlashTimer = 0.07;
+      this.gunRecoilTimer = 0.12;
+      const baseDmg = isSovereign
+        ? ITEMS.sovereign_tek_rifle.damage ?? 450
+        : ITEMS.tek_rifle.damage ?? 140;
+      const plasmaDmg = Math.round(baseDmg * store.stats.meleeMultiplier);
+      this.projectiles.fireRifleShot(
+        this.arrowOrigin,
+        this.aimFireDir,
+        isSovereign ? 130 : 110,
+        plasmaDmg,
+        0,
+        0,
+        0,
+        'plasma',
+        weaponId,
+        isSovereign ? 4.2 : 2.8,
+        ignoreId
+      );
+      this.onLocalShotFired?.({
+        kind: 'plasma',
+        ox: this.arrowOrigin.x,
+        oy: this.arrowOrigin.y,
+        oz: this.arrowOrigin.z,
+        dx: this.aimFireDir.x,
+        dy: this.aimFireDir.y,
+        dz: this.aimFireDir.z,
+        speed: isSovereign ? 130 : 110,
+        variant: 'plasma',
+        ignoreDinoId: ignoreId,
+      });
+      soundManager.playGunShoot('tek');
+      if (!isSovereign) {
+        store.damageEquippedTool(1);
+      }
+      return true;
+    }
+
+    return false;
   }
 
   private updateDrivingBoat(dt: number, boat: PlacedBoat): void {

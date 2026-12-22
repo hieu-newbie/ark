@@ -2045,9 +2045,26 @@ export class DinoManager {
     return best;
   }
 
-  public findProjectileHit(point: THREE.Vector3): DinoEntity | null {
+  /** Tìm điểm chạm 3D chính xác theo tia raycast tâm ngắm (bỏ qua thú đang cưỡi `ignoreDinoId`) */
+  public raycastAimPoint(
+    camPos: THREE.Vector3,
+    camDir: THREE.Vector3,
+    maxDist: number,
+    ignoreDinoId?: string | null
+  ): THREE.Vector3 | null {
+    const hit = this.raycastDino(
+      camPos,
+      camDir,
+      maxDist,
+      (d) => d.id !== ignoreDinoId && d.aiState !== 'ridden' && d.aiState !== 'shoulder'
+    );
+    return hit ? hit.point : null;
+  }
+
+  public findProjectileHit(point: THREE.Vector3, ignoreDinoId?: string): DinoEntity | null {
     for (const dino of this.dinos) {
       if (dino.aiState === 'ridden' || dino.aiState === 'shoulder') continue;
+      if (ignoreDinoId && dino.id === ignoreDinoId) continue;
       const scale = dino.variant === 'alpha' ? 1.15 : 1;
       const topY =
         dino.aiState === 'unconscious' || dino.aiState === 'dead'

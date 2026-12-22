@@ -26,7 +26,12 @@ import {
   Triangle,
   Wrench,
 } from 'lucide-react';
-import { isBoatItem, isBuildingItem, isPureTrapItem } from '../data/items';
+import {
+  isBoatItem,
+  isBuildingItem,
+  isPureTrapItem,
+  isRangedWeaponItem,
+} from '../data/items';
 import { InputManager } from '../game/InputManager';
 import { useGameStore } from '../store/gameStore';
 
@@ -190,6 +195,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const holdingCryopod = activeItem?.itemId === 'cryopod';
   const holdingCryopodFilled = activeItem?.itemId === 'cryopod_filled';
   const holdingSoothingBalm = activeItem?.itemId === 'soothing_balm_x10';
+  const holdingRanged = Boolean(activeItem && isRangedWeaponItem(activeItem.itemId));
+  const holdingBowOrCrossbow =
+    activeItem?.itemId === 'bow' || activeItem?.itemId === 'crossbow';
+  const mountedRangedMode = Boolean(riddenDino && holdingRanged);
   const isWildTameable = Boolean(
     interactableDino &&
       !interactableDino.tamed &&
@@ -558,7 +567,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               }
             }}
             aria-label={
-              riddenDino
+              mountedRangedMode
+                ? holdingBowOrCrossbow
+                  ? 'Kéo cung bắn'
+                  : 'Bắn súng'
+                : riddenDino
                 ? 'Tấn công thú cưỡi'
                 : holdingBoat
                 ? 'Hạ thủy thuyền'
@@ -574,12 +587,16 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             }
             className={`pointer-events-auto absolute flex h-[56px] w-[56px] flex-col items-center justify-center rounded-full border-2 shadow-xl backdrop-blur-md select-none touch-none transition ${
               harvestHeld
-                ? riddenDino
+                ? mountedRangedMode
+                  ? 'scale-95 ring-4 ring-amber-300/90 brightness-115'
+                  : riddenDino
                   ? 'scale-95 ring-4 ring-rose-300/85 brightness-110'
                   : 'scale-95 ring-4 ring-emerald-300/80 brightness-110'
                 : 'active:scale-90'
             } ${
-              riddenDino
+              mountedRangedMode
+                ? 'border-amber-300 bg-gradient-to-br from-amber-500/90 to-orange-600/85 text-slate-950 shadow-amber-950/70'
+                : riddenDino
                 ? 'border-rose-300 bg-gradient-to-br from-rose-500/85 to-orange-500/85 text-white shadow-rose-950/70'
                 : holdingBoat || holdingCryopodFilled
                 ? 'border-cyan-300 bg-cyan-500/75 text-slate-950 shadow-cyan-900/60'
@@ -590,7 +607,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 : 'border-amber-300/75 bg-amber-500/45 text-amber-100'
             }`}
           >
-            {riddenDino ? (
+            {mountedRangedMode ? (
+              <span className="text-[20px] leading-none">
+                {holdingBowOrCrossbow ? '🏹' : '🔫'}
+              </span>
+            ) : riddenDino ? (
               <Swords className="w-5 h-5" />
             ) : holdingBoat ? (
               <Sailboat className="w-5 h-5" />
@@ -608,7 +629,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               <Pickaxe className="w-5 h-5" />
             )}
             <span className="text-[8.5px] font-extrabold leading-none mt-0.5">
-              {riddenDino
+              {mountedRangedMode
+                ? 'Bắn'
+                : riddenDino
                 ? 'Tấn công'
                 : holdingBoat
                 ? 'Hạ thủy'
@@ -625,6 +648,28 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 : 'Thu thập'}
             </span>
           </button>
+          )}
+
+          {/* 1b. NÚT PHỤ 🦖 CẮN (44x44px) — Chỉ hiện khi đang cưỡi thú & cầm Cung/Súng để tách riêng bắn vũ khí và thú cắn cận chiến */}
+          {mountedRangedMode && (
+            <button
+              type="button"
+              style={{
+                right: 110,
+                bottom: riddenDino?.canCarry ? 108 : 56,
+              }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                input?.triggerMountBite();
+              }}
+              aria-label="Thú cưỡi cắn cận chiến"
+              className="pointer-events-auto absolute flex h-[44px] w-[44px] flex-col items-center justify-center rounded-full border-2 border-rose-300 bg-gradient-to-br from-rose-600/85 to-red-600/80 text-white shadow-lg shadow-rose-950/65 backdrop-blur-md active:scale-90 transition"
+            >
+              <span className="text-[14px] leading-none">🦖</span>
+              <span className="text-[8px] font-extrabold leading-none mt-0.5">Cắn</span>
+            </button>
           )}
 
           {/* 2. NÚT PHỤ 1 (42x42px) — Bên trái nút Thu thập (cách 10px): Nhảy / Bay lên / Nổi lên */}

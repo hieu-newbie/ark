@@ -517,6 +517,44 @@ export class Engine {
           this.dinos.getTamedDinoSummaries(this.player.position, s.ridingDinoId)
         );
       },
+      applyRemotePlayerShot: (shot) => {
+        const origin = new THREE.Vector3(shot.ox, shot.oy, shot.oz);
+        const dir = new THREE.Vector3(shot.dx, shot.dy, shot.dz);
+        if (shot.kind === 'arrow') {
+          this.projectiles.fireArrow(
+            origin,
+            dir,
+            shot.speed,
+            0,
+            0,
+            Boolean(shot.isTranq),
+            0,
+            0,
+            false,
+            'bow',
+            shot.ignoreDinoId ?? undefined,
+            true
+          );
+          soundManager.playBowShoot();
+        } else {
+          const variant = shot.variant ?? (shot.kind === 'plasma' ? 'plasma' : 'bullet');
+          this.projectiles.fireRifleShot(
+            origin,
+            dir,
+            shot.speed,
+            0,
+            0,
+            0,
+            0,
+            variant,
+            shot.kind === 'plasma' ? 'tek_rifle' : 'longneck_rifle',
+            0,
+            shot.ignoreDinoId ?? undefined,
+            true
+          );
+          soundManager.playGunShoot(shot.kind === 'plasma' ? 'tek' : 'rifle');
+        }
+      },
       onNetworkRoleChanged: (role) => {
         this.dinos.setNetworkClientMode(role === 'client');
         this.dinos.setLocalOwnerIdentity(
@@ -554,6 +592,7 @@ export class Engine {
       this.multiplayer.emitDinoUnclaim(dino, releaseToWild);
     this.dinos.onDinoClaimed = (dino, newOwnerId, newOwnerName) =>
       this.multiplayer.emitDinoClaim(dino, newOwnerId, newOwnerName);
+    this.player.onLocalShotFired = (shot) => this.multiplayer.emitPlayerShot(shot);
     this.dinos.setLocalOwnerIdentity(
       this.multiplayer.getSelfOwnerId(),
       this.multiplayer.getPlayerName()
@@ -1865,6 +1904,8 @@ export class Engine {
             y: this.player.position.y,
             z: this.player.position.z,
             yaw: this.player.getYaw(),
+            aimPitch: this.player.getPitch(),
+            isDrawingBow: this.player.getIsDrawingBow(),
             isRunning: this.player.getIsRunning(),
             isAttacking: this.player.getIsAttacking(),
             heldItemId: this.player.getHeldToolId(),

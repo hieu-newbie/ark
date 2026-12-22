@@ -417,6 +417,7 @@ interface GameStoreState {
   isInventoryOpen: boolean;
   isSettingsOpen: boolean;
   isSpyglassZoomed: boolean;
+  bowDrawProgress: number;
   respawnPoint: RespawnPoint | null;
   respawnMode: RespawnMode;
 
@@ -629,6 +630,7 @@ interface GameStoreState {
   togglePreferredRifleAmmo: () => void;
   setPreferredRifleAmmo: (ammo: RifleAmmoKey) => void;
   toggleActiveWeaponAmmo: () => void;
+  setBowDrawProgress: (progress: number) => void;
   tickSpoilTimers: (dt: number) => void;
   setTime: (timeOfDay: number, dayCount: number) => void;
   updateStats: (updater: (prev: PlayerStats) => PlayerStats) => void;
@@ -700,6 +702,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   isInventoryOpen: false,
   isSettingsOpen: false,
   isSpyglassZoomed: false,
+  bowDrawProgress: 0,
   respawnPoint: null,
   respawnMode: 'bed',
 
@@ -2065,6 +2068,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }),
 
   setPreferredRifleAmmo: (ammo) => set({ preferredRifleAmmo: ammo }),
+
+  setBowDrawProgress: (progress) =>
+    set((state) => {
+      const clamped = Math.max(0, Math.min(1, progress));
+      if (Math.abs(state.bowDrawProgress - clamped) < 0.025 && clamped !== 0 && clamped !== 1) {
+        return state;
+      }
+      if (state.bowDrawProgress === clamped) return state;
+      return { bowDrawProgress: clamped };
+    }),
 
   toggleActiveWeaponAmmo: () => {
     const state = get();

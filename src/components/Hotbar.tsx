@@ -10,7 +10,13 @@ import {
   Ship,
 } from 'lucide-react';
 import { DINO_SPECIES } from '../data/dinos';
-import { isBoatItem, isBuildingItem, isPureTrapItem, ITEMS } from '../data/items';
+import {
+  isBoatItem,
+  isBuildingItem,
+  isPureTrapItem,
+  isRangedWeaponItem,
+  ITEMS,
+} from '../data/items';
 import { countItemInList, getItemSpoilTime, useGameStore } from '../store/gameStore';
 import { RifleAmmoKey } from '../types/game';
 import { ItemIcon } from './ItemIcon';
@@ -72,84 +78,6 @@ export const Hotbar: React.FC<HotbarProps> = ({
     activeDungeonModalId
   )
     return null;
-
-  // Thanh điều khiển thú cưỡi (Cạn / Bay / Biển / Argentavis cắp thú)
-  if (riddenDino) {
-    const cfg = DINO_SPECIES[riddenDino.species];
-    const hintText = riddenDino.canFly
-      ? riddenDino.isFlying
-        ? 'Đang bay • Space: Lên cao • Ctrl: Hạ cánh'
-        : 'Đang đậu • Space: Cất cánh bay lên'
-      : riddenDino.habitat === 'aquatic'
-      ? 'Bơi đại dương • Space: Nổi lên • Ctrl: Lặn xuống'
-      : cfg.harvestKinds && cfg.harvestKinds.length > 0
-      ? `Tấn công để khai thác tài nguyên x${cfg.harvestMultiplier ?? 3}`
-      : 'Di chuyển tốc độ cao & tấn công mạnh';
-
-    return (
-      <div
-        style={{ bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))' }}
-        onPointerDown={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}
-        className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-emerald-400/45 bg-slate-950/82 px-3.5 py-2 backdrop-blur-md shadow-2xl max-w-[94vw]"
-      >
-        <div className="text-xs leading-tight">
-          <div className="font-extrabold text-emerald-300">
-            Đang cưỡi: {riddenDino.displayName} (Cấp {riddenDino.level})
-          </div>
-          <div className="text-[10px] text-slate-300">{hintText}</div>
-        </div>
-
-        {riddenDino.skillName && (
-          <button
-            type="button"
-            disabled={riddenDino.skillCooldown > 0}
-            onClick={() => onUseSkill?.()}
-            className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold active:scale-95 transition ${
-              riddenDino.skillCooldown > 0
-                ? 'border-white/15 bg-white/10 text-slate-400 cursor-not-allowed'
-                : 'border-fuchsia-400/75 bg-gradient-to-r from-fuchsia-600/40 to-amber-500/35 hover:from-fuchsia-500/55 hover:to-amber-400/45 text-fuchsia-100 cursor-pointer shadow-md shadow-fuchsia-950/50'
-            }`}
-          >
-            <Flame className="w-3.5 h-3.5 text-amber-300" />
-            <span>
-              {riddenDino.skillCooldown > 0
-                ? `${riddenDino.skillName} (${Math.ceil(riddenDino.skillCooldown)}s)`
-                : `${riddenDino.skillName} [F]`}
-            </span>
-          </button>
-        )}
-
-        {riddenDino.canCarry && (
-          <button
-            type="button"
-            onClick={() => onToggleCarry?.()}
-            className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold active:scale-95 transition cursor-pointer ${
-              riddenDino.carriedDinoName
-                ? 'border-fuchsia-400 bg-fuchsia-500/25 text-fuchsia-100'
-                : 'border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35'
-            }`}
-          >
-            <Bird className="w-3.5 h-3.5" />
-            <span>
-              {riddenDino.carriedDinoName
-                ? `Thả ${riddenDino.carriedDinoName} [C]`
-                : 'Cắp thú [C]'}
-            </span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => onDismount?.()}
-          className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/20 hover:bg-amber-500/35 px-3 py-1.5 text-xs font-bold text-amber-100 active:scale-95 transition cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Xuống thú [E]</span>
-        </button>
-      </div>
-    );
-  }
 
   // Thanh điều khiển khi đang lái Thuyền (Bè Gỗ / Thuyền Máy vượt đại dương)
   if (mountedBoatSnapshot) {
@@ -247,6 +175,33 @@ export const Hotbar: React.FC<HotbarProps> = ({
       ? 'rifle_ammo'
       : preferredRifleAmmo;
 
+  const isHoldingMountedRanged = Boolean(
+    riddenDino && activeItem && isRangedWeaponItem(activeItem.itemId)
+  );
+  const mountedAmmoBadge = (() => {
+    if (!isHoldingMountedRanged || !activeItem) return null;
+    if (activeItem.itemId === 'bow' || activeItem.itemId === 'crossbow') {
+      const label = resolvedArrow === 'tranq_arrow' ? 'Mũi tên gây mê' : 'Mũi tên đá';
+      const cnt = resolvedArrow === 'tranq_arrow' ? tranqArrowCount : stoneArrowCount;
+      return `${label}: ${cnt}`;
+    }
+    if (activeItem.itemId === 'longneck_rifle') {
+      const label =
+        resolvedRifleAmmo === 'shocking_tranq_dart'
+          ? 'Đạn siêu mê'
+          : resolvedRifleAmmo === 'tranq_dart'
+          ? 'Đạn gây mê'
+          : 'Đạn súng';
+      return `${label}: ${rifleCounts[resolvedRifleAmmo]}`;
+    }
+    if (activeItem.itemId === 'shotgun') return `Đạn ghém: ${shotgunAmmoCount}`;
+    if (activeItem.itemId === 'assault_rifle') return `Đạn súng: ${rifleAmmoCount}`;
+    if (activeItem.itemId === 'tek_rifle' || activeItem.itemId === 'sovereign_tek_rifle') {
+      return 'Năng lượng Plasma';
+    }
+    return null;
+  })();
+
   return (
     <div
       style={{
@@ -256,13 +211,129 @@ export const Hotbar: React.FC<HotbarProps> = ({
       }}
       className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 select-none max-w-[96vw]"
     >
-      {activeHotbarIndex === null && !isCompactMobile && (
+      {/* Thanh trạng thái khi đang cưỡi thú (nằm gọn phía trên Hotbar 1-6 để vẫn đổi Cung/Súng tự do!) */}
+      {riddenDino && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className={`pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border bg-slate-950/84 backdrop-blur-md shadow-xl ${
+            isHoldingMountedRanged
+              ? 'border-amber-400/55'
+              : 'border-emerald-400/45'
+          } ${isCompactMobile ? 'px-2.5 py-1' : 'px-3 py-1.5'}`}
+        >
+          <div className={`${isCompactMobile ? 'text-[10px]' : 'text-xs'} leading-tight`}>
+            <div className="font-extrabold text-emerald-300 flex flex-wrap items-center gap-1">
+              <span>Đang cưỡi: {riddenDino.displayName}</span>
+              {isHoldingMountedRanged && activeDef ? (
+                <span className="text-amber-300">
+                  • {activeDef.name}
+                  {mountedAmmoBadge ? ` (${mountedAmmoBadge})` : ''}
+                </span>
+              ) : (
+                <span className="text-slate-300 font-semibold">(Cấp {riddenDino.level})</span>
+              )}
+            </div>
+            {!isCompactMobile && (
+              <div className="text-[10px] text-slate-300">
+                {isHoldingMountedRanged
+                  ? 'Chuột trái: Bắn • Chuột phải: Thú cắn • [R]: Đổi đạn • [F]: Kỹ năng • [E]: Xuống thú'
+                  : (() => {
+                      const cfg = DINO_SPECIES[riddenDino.species];
+                      if (riddenDino.canFly) {
+                        return riddenDino.isFlying
+                          ? 'Đang bay • Space: Lên • Ctrl: Hạ • Chọn Cung/Súng [1–6] để bắn'
+                          : 'Đang đậu • Space: Bay lên • Chọn Cung/Súng [1–6] để bắn';
+                      }
+                      if (riddenDino.habitat === 'aquatic') {
+                        return 'Bơi đại dương • Space: Nổi • Ctrl: Lặn • Chọn Cung/Súng [1–6]';
+                      }
+                      return cfg.harvestKinds && cfg.harvestKinds.length > 0
+                        ? `Chuột trái/phải: Cắn & khai thác x${cfg.harvestMultiplier ?? 3} • Chọn Cung/Súng [1–6] để bắn`
+                        : 'Chuột trái/phải: Thú cắn • Chọn Cung/Súng [1–6] để vừa cưỡi vừa bắn';
+                    })()}
+              </div>
+            )}
+          </div>
+
+          {isHoldingMountedRanged &&
+            activeItem &&
+            (activeItem.itemId === 'bow' ||
+              activeItem.itemId === 'crossbow' ||
+              activeItem.itemId === 'longneck_rifle') && (
+              <button
+                type="button"
+                onClick={() =>
+                  activeItem.itemId === 'longneck_rifle'
+                    ? togglePreferredRifleAmmo()
+                    : togglePreferredArrow()
+                }
+                className="flex min-h-[30px] items-center gap-1 rounded-lg border border-fuchsia-400/55 bg-fuchsia-500/20 hover:bg-fuchsia-500/35 px-2 py-0.5 text-[10px] font-bold text-fuchsia-100 active:scale-95 transition cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                <span>Đổi đạn{isCompactMobile ? '' : ' [R]'}</span>
+              </button>
+            )}
+
+          {!isCompactMobile && riddenDino.skillName && (
+            <button
+              type="button"
+              disabled={riddenDino.skillCooldown > 0}
+              onClick={() => onUseSkill?.()}
+              className={`flex min-h-[32px] items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold active:scale-95 transition ${
+                riddenDino.skillCooldown > 0
+                  ? 'border-white/15 bg-white/10 text-slate-400 cursor-not-allowed'
+                  : 'border-fuchsia-400/75 bg-gradient-to-r from-fuchsia-600/40 to-amber-500/35 hover:from-fuchsia-500/55 hover:to-amber-400/45 text-fuchsia-100 cursor-pointer'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5 text-amber-300" />
+              <span>
+                {riddenDino.skillCooldown > 0
+                  ? `${riddenDino.skillName} (${Math.ceil(riddenDino.skillCooldown)}s)`
+                  : `${riddenDino.skillName} [F]`}
+              </span>
+            </button>
+          )}
+
+          {!isCompactMobile && riddenDino.canCarry && (
+            <button
+              type="button"
+              onClick={() => onToggleCarry?.()}
+              className={`flex min-h-[32px] items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold active:scale-95 transition cursor-pointer ${
+                riddenDino.carriedDinoName
+                  ? 'border-fuchsia-400 bg-fuchsia-500/25 text-fuchsia-100'
+                  : 'border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35'
+              }`}
+            >
+              <Bird className="w-3.5 h-3.5" />
+              <span>
+                {riddenDino.carriedDinoName
+                  ? `Thả ${riddenDino.carriedDinoName} [C]`
+                  : 'Cắp thú [C]'}
+              </span>
+            </button>
+          )}
+
+          {!isCompactMobile && (
+            <button
+              type="button"
+              onClick={() => onDismount?.()}
+              className="flex min-h-[32px] items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/20 hover:bg-amber-500/35 px-2.5 py-1 text-[11px] font-bold text-amber-100 active:scale-95 transition cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Xuống [E]</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {!riddenDino && activeHotbarIndex === null && !isCompactMobile && (
         <div className="pointer-events-none flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/70 px-3 py-0.5 text-[10px] font-semibold text-slate-300 backdrop-blur-md shadow">
           <span>Tay không (Fist)</span>
           <span className="text-slate-400">• Hái quả / Đấm gây Mê</span>
         </div>
       )}
-      {activeDef && activeItem && (
+      {!riddenDino && activeDef && activeItem && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}

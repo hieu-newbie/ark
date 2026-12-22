@@ -51,7 +51,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { DINO_SPECIES } from '../data/dinos';
-import { ITEMS } from '../data/items';
+import { isRangedWeaponItem, ITEMS } from '../data/items';
 import { BIOME_CONFIGS } from '../game/BiomeSystem';
 import { countItemInList, MAX_LEVEL, MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
 import { ResourceItemKey } from '../types/game';
@@ -139,6 +139,7 @@ export const HUD: React.FC<HUDProps> = ({
   const activeHotbarIndex = useGameStore((s) => s.activeHotbarIndex);
   const equippedArmor = useGameStore((s) => s.equippedArmor);
   const isSpyglassZoomed = useGameStore((s) => s.isSpyglassZoomed);
+  const bowDrawProgress = useGameStore((s) => s.bowDrawProgress);
   const level = useGameStore((s) => s.level);
   const xp = useGameStore((s) => s.xp);
   const nextLevelXp = useGameStore((s) => s.nextLevelXp);
@@ -291,6 +292,8 @@ export const HUD: React.FC<HUDProps> = ({
   const hasArmorEquipped = Boolean(equippedArmor.chest || equippedArmor.legs);
   const activeUid = activeHotbarIndex !== null ? hotbar[activeHotbarIndex] : null;
   const equippedItem = activeUid ? items.find((it) => it.uid === activeUid) ?? null : null;
+  const isHoldingRanged = Boolean(equippedItem && isRangedWeaponItem(equippedItem.itemId));
+  const isMountedAiming = Boolean(riddenDino && isHoldingRanged);
   const holdingEmptyCryopod = equippedItem?.itemId === 'cryopod';
   const holdingSoothingBalm = equippedItem?.itemId === 'soothing_balm_x10';
   const balmOwnedCount = countItemInList(items, 'soothing_balm_x10');
@@ -1446,7 +1449,7 @@ export const HUD: React.FC<HUDProps> = ({
       {/* TargetHUD */}
       <TargetHUD isCompactMobile={compact} />
 
-      {/* Tâm ngắm */}
+      {/* Tâm ngắm (có tâm chữ thập sắc nét khi cầm Cung/Súng trên yên & vòng tròn độ căng dây cung) */}
       {!isDead && !anyModalOpen && !mountedBoatSnapshot && (
         <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
           <div
@@ -1454,6 +1457,44 @@ export const HUD: React.FC<HUDProps> = ({
               hasTarget ? 'scale-125' : 'scale-100'
             }`}
           >
+            {/* Vòng tròn hiển thị độ căng dây cung khi kéo cung */}
+            {bowDrawProgress > 0.02 && (
+              <svg
+                className="absolute -inset-2.5 h-9 w-9 -rotate-90 pointer-events-none"
+                viewBox="0 0 36 36"
+              >
+                <circle
+                  cx="18"
+                  cy="18"
+                  r="14"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx="18"
+                  cy="18"
+                  r="14"
+                  fill="none"
+                  stroke={bowDrawProgress >= 0.95 ? '#fbbf24' : '#34d399'}
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  strokeDasharray={87.96}
+                  strokeDashoffset={87.96 * (1 - bowDrawProgress)}
+                />
+              </svg>
+            )}
+
+            {/* 4 vạch tâm ngắm ngắm bắn khi cầm Cung / Súng */}
+            {(isMountedAiming || isHoldingRanged) && (
+              <>
+                <span className="absolute -top-2.5 h-1.5 w-0.5 rounded-full bg-white/90 shadow" />
+                <span className="absolute -bottom-2.5 h-1.5 w-0.5 rounded-full bg-white/90 shadow" />
+                <span className="absolute -left-2.5 w-1.5 h-0.5 rounded-full bg-white/90 shadow" />
+                <span className="absolute -right-2.5 w-1.5 h-0.5 rounded-full bg-white/90 shadow" />
+              </>
+            )}
+
             <div
               className={`h-4 w-4 rounded-full border-2 transition-colors duration-150 ${
                 targetDino
@@ -1464,12 +1505,14 @@ export const HUD: React.FC<HUDProps> = ({
                   ? targetHint.requiresAxe
                     ? 'border-amber-400 bg-amber-400/20 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
                     : 'border-emerald-400 bg-emerald-400/20 shadow-[0_0_12px_rgba(52,211,153,0.85)]'
+                  : isMountedAiming
+                  ? 'border-amber-300/90 bg-amber-300/10 shadow-[0_0_8px_rgba(251,191,36,0.5)]'
                   : 'border-white/75 bg-transparent'
               }`}
             />
             <div
               className={`absolute h-1 w-1 rounded-full ${
-                hasTarget ? 'bg-amber-300' : 'bg-white'
+                hasTarget ? 'bg-amber-300' : isMountedAiming ? 'bg-amber-200' : 'bg-white'
               }`}
             />
           </div>
