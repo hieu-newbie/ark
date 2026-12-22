@@ -1550,6 +1550,48 @@ class SoundManager {
     }
   }
 
+  /** Bước chân siêu trầm riêng cho Giganotosaurus (tầm 45m) và Titanosaur (tầm 65m): 65Hz -> 28Hz */
+  public playColossusFootstep(sourcePos: SoundPosition, isTitanosaur: boolean): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx) return;
+    const maxRange = isTitanosaur ? 65 : 45;
+    const distGain = this.computeDistanceFactor(sourcePos, maxRange);
+    if (distGain <= 0.02) return;
+    if (!this.canTrigger(isTitanosaur ? 'colossus-titan' : 'colossus-giga', 260)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.32)) return;
+
+    const t = ctx.currentTime;
+    const jitter = 0.92 + Math.random() * 0.16;
+    const startFreq = (isTitanosaur ? 62 : 65) * jitter;
+    const endFreq = isTitanosaur ? 26 : 28;
+    const vol = (isTitanosaur ? 0.46 : 0.38) * distGain;
+
+    this.spawnTone(ctx, t, 0.3, 'sine', startFreq, endFreq, vol, 0.008);
+    this.spawnNoise(ctx, 'brown', t, 0.26, 'lowpass', 150, 48, vol * 0.72, 0.85, 0.01);
+  }
+
+  /** Tiếng gỗ gãy / đá vỡ khi Giga hoặc Titanosaur càn quét ngang qua (tầm nghe 50m) */
+  public playTrampleBreak(kind: 'tree' | 'rock', sourcePos: SoundPosition): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 50);
+    if (distGain <= 0.025) return;
+    if (!this.canTrigger(`trample-${kind}`, 135)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.24)) return;
+
+    const t = ctx.currentTime;
+    const jitter = 0.88 + Math.random() * 0.24;
+    if (kind === 'tree') {
+      // Tiếng thân cây gãy rắc + tiếng đổ trầm
+      this.spawnNoise(ctx, 'pink', t, 0.18, 'bandpass', 1120 * jitter, 380, 0.28 * distGain, 1.4, 0.006);
+      this.spawnTone(ctx, t, 0.16, 'triangle', 155 * jitter, 52, 0.22 * distGain, 0.006, 360);
+    } else {
+      // Tiếng tảng đá nứt vỡ vụn nặng nề
+      this.spawnNoise(ctx, 'white', t, 0.2, 'bandpass', 1750 * jitter, 620, 0.26 * distGain, 1.1, 0.005);
+      this.spawnTone(ctx, t, 0.18, 'sine', 120 * jitter, 42, 0.28 * distGain, 0.006);
+    }
+  }
+
   // === 5. ÂM THANH SỰ KIỆN & GIAO DIỆN ===
 
   public playLevelUp(): void {

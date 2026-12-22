@@ -138,8 +138,9 @@ export class PlayerController {
   private readonly bosses: ObeliskBossManager;
   private readonly dungeons: DungeonManager;
 
-  // Rung lắc camera, làm chậm & đẩy lùi khi trúng Gầm Địa Chấn (Seismic Roar)
+  // Rung lắc camera, làm chậm & đẩy lùi khi trúng Gầm Địa Chấn (Seismic Roar) & Rung chấn bước chân Giga/Titanosaur
   private cameraShakeTimer = 0;
+  private cameraShakeDuration = 0.25;
   private cameraShakeIntensity = 0;
   private seismicSlowTimer = 0;
   private seismicKnockX = 0;
@@ -1571,7 +1572,9 @@ export class PlayerController {
         if (this.world.getTerrainHeight(nextX, nextZ) > minAllowHeight) {
           mount.position.x = nextX;
           mount.position.z = nextZ;
-          this.world.resolveCollisions(mount.position, mount.colliderRadius);
+          if (mount.species !== 'giganotosaurus' && mount.species !== 'titanosaur') {
+            this.world.resolveCollisions(mount.position, mount.colliderRadius);
+          }
           this.traps.resolveDinoCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
           this.buildings.resolveEntityCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
           actualMoveSpeed = speed;
@@ -1736,8 +1739,11 @@ export class PlayerController {
     if (this.cameraShakeTimer > 0) {
       this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dt);
     }
-    const shakeMagRide =
-      this.cameraShakeTimer > 0 ? this.cameraShakeIntensity * Math.min(1, this.cameraShakeTimer * 1.8) : 0;
+    const shakeRatioRide =
+      this.cameraShakeTimer > 0
+        ? Math.min(1, this.cameraShakeTimer / Math.max(0.05, this.cameraShakeDuration))
+        : 0;
+    const shakeMagRide = this.cameraShakeIntensity * shakeRatioRide * shakeRatioRide;
     this.camera.position.set(
       camX + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide : 0),
       Math.max(camY, groundAtCam + 0.65) + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide * 0.7 : 0),
@@ -2276,7 +2282,16 @@ export class PlayerController {
       this.avatar.visible = false;
       this.fpsRig.visible = !isSpyglassZoom;
 
-      this.camera.position.set(headX, headY, headZ);
+      const shakeRatioFp =
+        this.cameraShakeTimer > 0
+          ? Math.min(1, this.cameraShakeTimer / Math.max(0.05, this.cameraShakeDuration))
+          : 0;
+      const shakeMagFp = this.cameraShakeIntensity * shakeRatioFp * shakeRatioFp;
+      this.camera.position.set(
+        headX + (shakeMagFp > 0 ? (Math.random() - 0.5) * shakeMagFp * 0.6 : 0),
+        headY + (shakeMagFp > 0 ? (Math.random() - 0.5) * shakeMagFp * 0.6 : 0),
+        headZ + (shakeMagFp > 0 ? (Math.random() - 0.5) * shakeMagFp * 0.6 : 0)
+      );
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = this.yaw;
       this.camera.rotation.x = this.pitch;
@@ -2300,10 +2315,11 @@ export class PlayerController {
       const minSafeY = Math.max(groundAtCam + 0.65, groundAtMid + 0.45);
       const camY = Math.max(minSafeY, headY + 0.45 + vert);
 
-      const shakeMag =
+      const shakeRatio =
         this.cameraShakeTimer > 0
-          ? this.cameraShakeIntensity * Math.min(1, this.cameraShakeTimer * 1.8)
+          ? Math.min(1, this.cameraShakeTimer / Math.max(0.05, this.cameraShakeDuration))
           : 0;
+      const shakeMag = this.cameraShakeIntensity * shakeRatio * shakeRatio;
       this.camera.position.set(
         camX + (shakeMag > 0 ? (Math.random() - 0.5) * shakeMag : 0),
         Math.max(camY, groundAtCam + 0.65) + (shakeMag > 0 ? (Math.random() - 0.5) * shakeMag * 0.7 : 0),
@@ -2320,8 +2336,16 @@ export class PlayerController {
   }
 
   public triggerCameraShake(intensity: number, duration = 0.75): void {
-    this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, intensity);
-    this.cameraShakeTimer = Math.max(this.cameraShakeTimer, duration);
+    const curRatio =
+      this.cameraShakeTimer > 0
+        ? Math.min(1, this.cameraShakeTimer / Math.max(0.05, this.cameraShakeDuration))
+        : 0;
+    const currentEffective = this.cameraShakeIntensity * curRatio * curRatio;
+    if (intensity >= currentEffective || this.cameraShakeTimer <= 0) {
+      this.cameraShakeIntensity = intensity;
+      this.cameraShakeDuration = Math.max(0.08, duration);
+      this.cameraShakeTimer = this.cameraShakeDuration;
+    }
   }
 
   public teleportTo(pos: THREE.Vector3, yaw?: number): void {

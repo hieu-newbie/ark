@@ -156,6 +156,7 @@ export interface DinoEntity {
   walkPhase: number;
   wingPhase: number;
   footstepAcc: number;
+  trampleCooldown: number;
 
   corpseTimer: number;
   corpseHarvestLeft: number;
@@ -281,6 +282,19 @@ export class DinoManager {
     y: number,
     z: number,
     scale: number,
+    biome: BiomeId
+  ) => void;
+  public onColossusFootstepTremor?: (
+    x: number,
+    y: number,
+    z: number,
+    species: 'giganotosaurus' | 'titanosaur'
+  ) => void;
+  public onTrampleDebris?: (
+    x: number,
+    y: number,
+    z: number,
+    kind: 'tree' | 'rock' | 'metal_rock',
     biome: BiomeId
   ) => void;
   public onSeismicShockwave?: (
@@ -1314,6 +1328,7 @@ export class DinoManager {
       walkPhase: Math.random() * Math.PI * 2,
       wingPhase: Math.random() * Math.PI * 2,
       footstepAcc: Math.random() * 0.4,
+      trampleCooldown: 0,
 
       corpseTimer: 0,
       corpseHarvestLeft: 3,
@@ -6689,7 +6704,9 @@ export class DinoManager {
         dino.position.x += moveX * moveSpeed * dt;
         dino.position.z += moveZ * moveSpeed * dt;
         if (!dino.isFlying && cfg.habitat !== 'aquatic') {
-          this.world.resolveCollisions(dino.position, dino.colliderRadius);
+          if (dino.species !== 'giganotosaurus' && dino.species !== 'titanosaur') {
+            this.world.resolveCollisions(dino.position, dino.colliderRadius);
+          }
           traps.resolveDinoCollisions(dino.position, dino.colliderRadius, cfg.sizeClass);
           buildings.resolveEntityCollisions(dino.position, dino.colliderRadius, cfg.sizeClass);
         }
@@ -6754,6 +6771,7 @@ export class DinoManager {
 
       dino.group.position.copy(dino.position);
       dino.group.rotation.y = dino.yaw;
+      this.tickColossusTrample(dino, dt, moveSpeed);
       this.updateDinoCameraProximityFade(dino, cameraPos);
       this.animateDinoPose(dino, dt, elapsed, moveSpeed);
     }
@@ -6805,7 +6823,69 @@ export class DinoManager {
     }
     dino.group.position.copy(dino.position);
     dino.group.rotation.y = dino.yaw;
+    this.tickColossusTrample(dino, dt, moveSpeed);
     this.animateDinoPose(dino, dt, elapsed, moveSpeed);
+  }
+
+  /**
+   * Tự động phá hủy cây cối & tảng đá khi Giganotosaurus (bán kính 4.5m) hoặc Titanosaur (bán kính 7.0m)
+   * đi ngang qua (cập nhật 0.12s/lần ~8Hz, chỉ quét chunk hiện tại & chunk kề sát):
+   * - Nếu đã thuần hóa (`dino.tamed`): tự nạp 1 phần Gỗ/Rơm/Đá/Đá lửa/Kim loại thẳng vào túi thú (dừng khi đầy trọng lượng).
+   * - Nếu là thú hoang (`!dino.tamed`): chỉ phá vỡ với hiệu ứng bụi/vụn, KHÔNG sinh vật phẩm rơi rải rác.
+   */
+  private tickColossusTrample(dino: DinoEntity, dt: number, moveSpeed: number): void {
+    if (dino.species !== 'giganotosaurus' && dino.species !== 'titanosaur') return;
+    if (dino.aiState === 'dead' || dino.aiState === 'unconscious' || dino.isFlying) return;
+    // Co-op Client chỉ tự càn quét khi đang trực tiếp cưỡi thú đó (còn thú hoang/thú khác do Host đồng bộ)
+    const isLocalRidden = dino.aiState === 'ridden';
+    if (this.networkClientMode && !isLocalRidden) return;
+
+    dino.trampleCooldown = Math.max(0, dino.trampleCooldown - dt);
+    if (moveSpeed <= 0.5 || dino.trampleCooldown > 0) return;
+    dino.trampleCooldown = 0.12;
+
+    const trampleRadius = dino.species === 'titanosaur' ? 7.0 : 4.5;
+    const res = this.world.trampleResourcesInRadius(
+      dino.position,
+      trampleRadius,
+      dino.tamed,
+      this.lastPlayerPos
+    );
+    if (res.destroyedIds.length === 0) return;
+
+    // Bụi & mảnh vỡ từ Particle Pool dùng chung nếu người chơi ở gần (< 50m)
+    if (this.onTrampleDebris) {
+      for (let i = 0; i < res.destroyedPoints.length; i++) {
+        const pt = res.destroyedPoints[i];
+        const dPlayer = Math.hypot(pt.x - this.lastPlayerPos.x, pt.z - this.lastPlayerPos.z);
+        if (dPlayer < 50) {
+          this.onTrampleDebris(pt.x, pt.y, pt.z, pt.kind, pt.biome);
+        }
+      }
+    }
+
+    // Thu hoạch thông minh vào túi đồ thú đã thuần (dừng cộng thêm khi túi đạt giới hạn trọng lượng)
+    if (dino.tamed) {
+      const cfg = DINO_SPECIES[dino.species];
+      let remainingWeight = Math.max(0, dino.maxWeight - this.getDinoWeight(dino));
+      let addedAny = false;
+      (Object.keys(res.gains) as ResourceItemKey[]).forEach((key) => {
+        const qty = res.gains[key] ?? 0;
+        if (qty <= 0 || remainingWeight <= 0) return;
+        const def = ITEMS[key];
+        const reduction = cfg.weightReductions[key] ?? 0;
+        const unitW = Math.max(0.01, def.weight * (1 - reduction));
+        const fit = Math.min(qty, Math.floor((remainingWeight + 0.001) / unitW));
+        if (fit > 0) {
+          this.addItemToDinoInventory(dino, key, fit);
+          remainingWeight = Math.max(0, remainingWeight - fit * unitW);
+          addedAny = true;
+        }
+      });
+      if (addedAny) {
+        this.onDinoStateChanged?.(this.serializeSingleDino(dino));
+      }
+    }
   }
 
   private animateDinoPose(
@@ -6849,20 +6929,21 @@ export class DinoManager {
       );
     }
 
-    // Bụi đất tung lên (hoặc bọt nước khi lội) dưới bước chân các loài khủng long khổng lồ
+    // Bụi đất tung lên (hoặc bọt nước khi lội) + Rung chấn bước chân cho Giganotosaurus (45m) & Titanosaur (65m)
+    const isColossus = dino.species === 'giganotosaurus' || dino.species === 'titanosaur';
+    const minStepSpeed = isColossus ? 0.5 : 1.2;
     if (
-      this.onGiantFootstep &&
       !isDown &&
       !dino.isFlying &&
       cfg.habitat !== 'aquatic' &&
       dino.group.visible &&
-      moveSpeed > 1.2 &&
+      moveSpeed > minStepSpeed &&
       GIANT_FOOTSTEP_SPECIES.has(dino.species)
     ) {
-      dino.footstepAcc += dt * (0.72 + moveSpeed * 0.16);
+      dino.footstepAcc += dt * (isColossus ? 0.58 + moveSpeed * 0.14 : 0.72 + moveSpeed * 0.16);
       if (dino.footstepAcc >= 1.0) {
         dino.footstepAcc -= 1.0;
-        const stepScale = Math.min(2.6, Math.max(0.85, dino.colliderRadius * 0.48));
+        const stepScale = Math.min(2.8, Math.max(0.85, dino.colliderRadius * 0.48));
         const biome = getBiomeAt(dino.position.x, dino.position.z);
         const stepSurface =
           cachedGroundY <= this.world.waterLevel + 0.14
@@ -6872,8 +6953,18 @@ export class DinoManager {
             : biome === 'beach' || biome === 'desert'
             ? 'sand'
             : 'grass';
-        soundManager.playFootstep(stepSurface, 'giant_dino', dino.position);
-        this.onGiantFootstep(
+        if (isColossus) {
+          soundManager.playColossusFootstep(dino.position, dino.species === 'titanosaur');
+          this.onColossusFootstepTremor?.(
+            dino.position.x,
+            cachedGroundY,
+            dino.position.z,
+            dino.species as 'giganotosaurus' | 'titanosaur'
+          );
+        } else {
+          soundManager.playFootstep(stepSurface, 'giant_dino', dino.position);
+        }
+        this.onGiantFootstep?.(
           dino.position.x,
           cachedGroundY,
           dino.position.z,

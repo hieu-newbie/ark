@@ -165,6 +165,7 @@ type NetPacket =
   | { type: 'boat_remove'; boatId: string }
   | { type: 'boat_state'; boat: SerializedBoat }
   | { type: 'resource_hit'; resourceId: string; damage: number; depleted: boolean }
+  | { type: 'resources_trampled'; resourceIds: string[] }
   | { type: 'dino_hit'; hit: NetDinoHitPayload }
   | { type: 'dino_bola'; dinoId: string }
   | { type: 'dino_balm'; dinoId: string; multiplier: number }
@@ -218,6 +219,7 @@ export interface MultiplayerHandlers {
   applyRemoteBoatRemove: (boatId: string) => void;
   applyRemoteBoatState: (boat: SerializedBoat) => void;
   applyRemoteResourceHit: (resourceId: string, damage: number, depleted: boolean) => void;
+  applyRemoteResourcesTrampled: (resourceIds: string[]) => void;
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
   applyRemoteDinoBola: (dinoId: string) => void;
   applyRemoteDinoBalm: (dinoId: string, multiplier: number) => void;
@@ -956,6 +958,12 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'resources_trampled') {
+      this.handlers.applyRemoteResourcesTrampled(packet.resourceIds);
+      this.broadcastFromHost(packet, conn.peer);
+      return;
+    }
+
     if (packet.type === 'chat') {
       const sender = this.members.find((m) => m.peerId === conn.peer);
       const cleanMsg: ChatMessage = {
@@ -1050,6 +1058,11 @@ export class MultiplayerManager {
 
     if (packet.type === 'resource_hit') {
       this.handlers.applyRemoteResourceHit(packet.resourceId, packet.damage, packet.depleted);
+      return;
+    }
+
+    if (packet.type === 'resources_trampled') {
+      this.handlers.applyRemoteResourcesTrampled(packet.resourceIds);
       return;
     }
 
@@ -1256,6 +1269,11 @@ export class MultiplayerManager {
   public emitDungeonSync(hud: ActiveDungeonHudState | null): void {
     if (this.role !== 'host' || this.clientConns.size === 0) return;
     this.broadcastFromHost({ type: 'dungeon_sync', hud });
+  }
+
+  public emitResourcesTrampled(resourceIds: string[]): void {
+    if (resourceIds.length === 0 || this.role === 'solo') return;
+    this.sendEvent({ type: 'resources_trampled', resourceIds });
   }
 
   public emitSovereignVictory(sourceLabel: string): void {

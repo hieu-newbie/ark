@@ -351,6 +351,30 @@ export class Engine {
         this.particles.emitDustBurst(x, y, z, 7, scale, dustHex);
       }
     };
+    this.dinos.onColossusFootstepTremor = (x, y, z, species) => {
+      const dist = Math.hypot(
+        x - this.camera.position.x,
+        y - this.camera.position.y,
+        z - this.camera.position.z
+      );
+      const maxTremorRange = species === 'titanosaur' ? 65 : 45;
+      if (dist <= maxTremorRange) {
+        const baseIntensity = species === 'titanosaur' ? 0.42 : 0.28;
+        const intensity = baseIntensity * (1 - dist / maxTremorRange);
+        this.player.triggerCameraShake(intensity, 0.25);
+      }
+    };
+    this.dinos.onTrampleDebris = (x, y, z, kind, biome) => {
+      const debrisHex =
+        kind === 'metal_rock'
+          ? 0xfacc15
+          : kind === 'rock'
+          ? 0x94a3b8
+          : biome === 'snow'
+          ? 0xeef6fc
+          : 0x8b5a2b;
+      this.particles.emitDustBurst(x, y + 0.8, z, 6, 1.35, debrisHex);
+    };
 
     // Hệ thống Multiplayer Co-op P2P (PeerJS Host-Client)
     this.multiplayer = new MultiplayerManager(this.world, {
@@ -433,6 +457,9 @@ export class Engine {
       applyRemoteResourceHit: (resId, dmg, depleted) => {
         this.world.applyRemoteResourceHit(resId, dmg, depleted);
       },
+      applyRemoteResourcesTrampled: (resourceIds) => {
+        this.world.applyRemoteTrampledResources(resourceIds, this.player.position);
+      },
       applyRemoteDinoHit: (hit) => {
         this.dinos.applyRemoteDinoHit(hit);
       },
@@ -510,6 +537,8 @@ export class Engine {
     this.dinos.onDinoLeaveBoat = (dinoId) => this.boats.removeDinoFromAllBoats(dinoId);
     this.world.onResourceHit = (resId, dmg, depleted) =>
       this.multiplayer.emitResourceHit(resId, dmg, depleted);
+    this.world.onResourcesTrampled = (resourceIds) =>
+      this.multiplayer.emitResourcesTrampled(resourceIds);
     this.dinos.onClientDinoHit = (hit) => this.multiplayer.emitDinoHit(hit);
     this.dinos.onClientBolaHit = (dinoId) => this.multiplayer.emitDinoBola(dinoId);
     this.dinos.onDinoBalmApplied = (dinoId, mult) => this.multiplayer.emitDinoBalm(dinoId, mult);

@@ -272,6 +272,32 @@ export class ChunkManager {
   }
 
   /**
+   * Duyệt nhanh các node tài nguyên chỉ trong chunk hiện tại và các chunk kề sát (không quét toàn bản đồ, 0 cấp phát mảng).
+   */
+  public forEachNearbyChunkResources(
+    x: number,
+    z: number,
+    radius: number,
+    visitor: (node: WorldResourceNode) => void
+  ): void {
+    const minCx = worldToChunkCoord(x - radius);
+    const maxCx = worldToChunkCoord(x + radius);
+    const minCz = worldToChunkCoord(z - radius);
+    const maxCz = worldToChunkCoord(z + radius);
+
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const chunk = this.chunks.get(chunkKey(cx, cz));
+        if (!chunk || !chunk.populated) continue;
+        const list = chunk.resources;
+        for (let i = 0; i < list.length; i++) {
+          visitor(list[i]);
+        }
+      }
+    }
+  }
+
+  /**
    * Tải ngay lập tức toàn bộ lưới chunk quanh (focusX, focusZ) — dùng khi khởi tạo, tải Save hoặc đổi Seed.
    */
   public forceLoadAround(focusX: number, focusZ: number): void {

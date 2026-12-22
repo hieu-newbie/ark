@@ -25,6 +25,7 @@ import {
   worldToChunkCoord,
 } from './ChunkManager';
 import { FoliageInteractor, FoliageSystem } from './FoliageSystem';
+import { soundManager } from './SoundManager';
 import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 import { WaterSystem } from './WaterSystem';
 import { getWorldSeed, setWorldSeed as setGeneratorWorldSeed } from './WorldGenerator';
@@ -183,6 +184,7 @@ export class World {
   public readonly waterLevel = WATER_LEVEL;
   public readonly water: WaterSystem;
   public onResourceHit?: (resourceId: string, damage: number, depleted: boolean) => void;
+  public onResourcesTrampled?: (resourceIds: string[]) => void;
 
   private terrainMaterial!: THREE.MeshStandardMaterial;
   private chunkManager!: ChunkManager;
@@ -2222,6 +2224,141 @@ export class World {
         node.group.visible = false;
       }
       this.depletedTimers.set(resourceId, rSec);
+    }
+  }
+
+  /**
+   * Càn quét phá hủy tức thì Cây cối (small/medium/large) & Tảng đá (rock/metal_rock) trong vùng `trampleRadius`
+   * của Giganotosaurus (4.5m) và Titanosaur (7.0m):
+   * - Chỉ duyệt tài nguyên trong chunk hiện tại & các chunk kề sát qua `ChunkManager.forEachNearbyChunkResources`.
+   * - Đưa HP về 0, ẩn instance trên InstancedMesh, đặt hẹn giờ tự mọc lại sau 45–60 giây.
+   * - Thú đã thuần (`includeLoot = true`): trả về tài nguyên để nạp thẳng vào túi đồ thú; thú hoang: 0 vật phẩm rơi.
+   */
+  public trampleResourcesInRadius(
+    center: THREE.Vector3,
+    radius: number,
+    includeLoot: boolean,
+    playerPos: THREE.Vector3
+  ): {
+    destroyedIds: string[];
+    destroyedPoints: Array<{ x: number; y: number; z: number; kind: 'tree' | 'rock' | 'metal_rock'; biome: BiomeId }>;
+    gains: Partial<Record<ResourceItemKey, number>>;
+  } {
+    const destroyedIds: string[] = [];
+    const destroyedPoints: Array<{
+      x: number;
+      y: number;
+      z: number;
+      kind: 'tree' | 'rock' | 'metal_rock';
+      biome: BiomeId;
+    }> = [];
+    const gains: Partial<Record<ResourceItemKey, number>> = {};
+
+    const harvestMult = includeLoot ? useGameStore.getState().settings.multipliers.harvestRate : 0;
+    const randInt = (min: number, max: number) =>
+      Math.floor(Math.random() * (max - min + 1)) + min;
+
+    let playedTreeSound = false;
+    let playedRockSound = false;
+
+    this.chunkManager.forEachNearbyChunkResources(center.x, center.z, radius + 3.5, (node) => {
+      if (node.depleted) return;
+      if (node.kind !== 'tree' && node.kind !== 'rock' && node.kind !== 'metal_rock') return;
+
+      const dx = node.x - center.x;
+      const dz = node.z - center.z;
+      const reach = radius + (node.trunkRadius ?? node.radius);
+      if (dx * dx + dz * dz > reach * reach) return;
+
+      // 1. Phá hủy ngay lập tức & hẹn giờ tự mọc lại sau 45–60 giây
+      const respawnSec = 45 + Math.random() * 15;
+      node.hp = 0;
+      node.depleted = true;
+      node.respawnTimer = respawnSec;
+      if (node.isInstancedTree) {
+        this.applyInstancedTreeVisual(node, 0);
+      } else {
+        node.group.visible = false;
+      }
+      this.depletedTimers.set(node.id, respawnSec);
+      destroyedIds.push(node.id);
+      destroyedPoints.push({
+        x: node.x,
+        y: node.y,
+        z: node.z,
+        kind: node.kind,
+        biome: node.biome,
+      });
+
+      // 2. Hiệu ứng vỡ vụn + âm thanh chỉ khi người chơi đứng gần (< 50 đơn vị)
+      const distPlayer = Math.hypot(node.x - playerPos.x, node.z - playerPos.z);
+      if (distPlayer < 50) {
+        this.spawnHitParticles(node);
+        if (node.kind === 'tree' && !playedTreeSound) {
+          playedTreeSound = true;
+          soundManager.playTrampleBreak('tree', { x: node.x, y: node.y + 1.5, z: node.z });
+        } else if (node.kind !== 'tree' && !playedRockSound) {
+          playedRockSound = true;
+          soundManager.playTrampleBreak('rock', { x: node.x, y: node.y + 1.0, z: node.z });
+        }
+      }
+
+      // 3. Thu hoạch thông minh cho Giga / Titanosaur đã thuần hóa (thú hoang KHÔNG sinh loot!)
+      if (includeLoot) {
+        const scale = (base: number) => Math.max(1, Math.round(base * harvestMult));
+        if (node.kind === 'tree') {
+          const tierMult = node.treeTier === 'large' ? 1.6 : node.treeTier === 'medium' ? 1.25 : 1.0;
+          gains.wood = (gains.wood ?? 0) + scale(Math.round(randInt(4, 7) * tierMult));
+          gains.thatch = (gains.thatch ?? 0) + scale(Math.round(randInt(3, 6) * tierMult));
+        } else if (node.kind === 'rock') {
+          gains.stone = (gains.stone ?? 0) + scale(randInt(5, 9));
+          gains.flint = (gains.flint ?? 0) + scale(randInt(2, 5));
+        } else {
+          gains.metal = (gains.metal ?? 0) + scale(randInt(3, 6));
+          gains.stone = (gains.stone ?? 0) + scale(randInt(3, 6));
+          gains.flint = (gains.flint ?? 0) + scale(randInt(2, 4));
+        }
+      }
+    });
+
+    if (destroyedIds.length > 0) {
+      this.onResourcesTrampled?.(destroyedIds);
+    }
+
+    return { destroyedIds, destroyedPoints, gains };
+  }
+
+  /** Đồng bộ hàng loạt danh sách ID cây/đá bị Giga/Titanosaur càn quét từ máy Host sang Client Co-op */
+  public applyRemoteTrampledResources(resourceIds: string[], playerPos?: THREE.Vector3): void {
+    let playedTree = false;
+    let playedRock = false;
+    for (let i = 0; i < resourceIds.length; i++) {
+      const resourceId = resourceIds[i];
+      const respawnSec = 45 + Math.random() * 15;
+      this.depletedTimers.set(resourceId, respawnSec);
+      const node = this.resourceById.get(resourceId);
+      if (!node || node.depleted) continue;
+      node.hp = 0;
+      node.depleted = true;
+      node.respawnTimer = respawnSec;
+      if (node.isInstancedTree) {
+        this.applyInstancedTreeVisual(node, 0);
+      } else {
+        node.group.visible = false;
+      }
+      if (playerPos) {
+        const dist = Math.hypot(node.x - playerPos.x, node.z - playerPos.z);
+        if (dist < 50) {
+          this.spawnHitParticles(node);
+          if (node.kind === 'tree' && !playedTree) {
+            playedTree = true;
+            soundManager.playTrampleBreak('tree', { x: node.x, y: node.y + 1.5, z: node.z });
+          } else if (node.kind !== 'tree' && !playedRock) {
+            playedRock = true;
+            soundManager.playTrampleBreak('rock', { x: node.x, y: node.y + 1.0, z: node.z });
+          }
+        }
+      }
     }
   }
 
