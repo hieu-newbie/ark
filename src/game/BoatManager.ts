@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { ITEMS } from '../data/items';
-import { nextItemUid, useGameStore } from '../store/gameStore';
+import {
+  getItemSpoilTime,
+  nextItemUid,
+  tickInventoryListSpoil,
+  useGameStore,
+} from '../store/gameStore';
 import {
   BoatHint,
   BoatItemKey,
@@ -1140,11 +1145,10 @@ export class BoatManager {
     const source = store.items.find((it) => it.uid === playerItemUid);
     if (!source) return false;
     const def = ITEMS[source.itemId];
+    const spoilMax = getItemSpoilTime(source.itemId);
 
     const canStack =
-      def.stackable &&
-      def.spoilSeconds === undefined &&
-      boat.inventory.some((it) => it.itemId === source.itemId);
+      def.stackable && boat.inventory.some((it) => it.itemId === source.itemId);
     if (!canStack && boat.inventory.length >= spec.maxSlots) {
       store.pushNotice(
         `Khoang chứa ${spec.name} đã đầy (${spec.maxSlots}/${spec.maxSlots} ô)!`,
@@ -1156,12 +1160,20 @@ export class BoatManager {
     const extracted = store.extractItemFromPlayer(playerItemUid, amount);
     if (!extracted) return false;
 
-    if (def.stackable && def.spoilSeconds === undefined) {
+    if (def.stackable) {
       const existing = boat.inventory.find((it) => it.itemId === extracted.itemId);
       if (existing) {
         existing.quantity += extracted.quantity;
+        if (spoilMax !== undefined && existing.spoilRemaining === undefined) {
+          existing.spoilRemaining = Math.min(spoilMax, extracted.spoilRemaining ?? spoilMax);
+        }
       } else {
-        boat.inventory.push(extracted);
+        boat.inventory.push({
+          ...extracted,
+          ...(spoilMax !== undefined
+            ? { spoilRemaining: Math.min(spoilMax, extracted.spoilRemaining ?? spoilMax) }
+            : {}),
+        });
       }
     } else {
       boat.inventory.push(extracted);
@@ -1604,6 +1616,21 @@ export class BoatManager {
       boat.inventory = sb.inventory.map((it) => ({ ...it }));
     }
     this.syncBoatModalIfActive(boat);
+  }
+
+  /** Đếm ngược phân hủy thực phẩm mỗi 1 giây trong khoang chứa thuyền (bảo quản 2.0x như Rương gỗ) */
+  public tickBoatInventorySpoilTimers(dtSeconds: number): void {
+    for (let i = 0; i < this.boats.length; i++) {
+      const boat = this.boats[i];
+      if (boat.inventory.length === 0) continue;
+      const res = tickInventoryListSpoil(boat.inventory, dtSeconds, 2.0);
+      if (!res.changed) continue;
+      boat.inventory = res.items;
+      this.syncBoatModalIfActive(boat);
+      if (res.spoiledCount > 0) {
+        this.onBoatStateChanged?.(this.serializeSingleBoat(boat));
+      }
+    }
   }
 
   public dispose(): void {

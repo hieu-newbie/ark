@@ -19,7 +19,12 @@ import {
 import { DINO_SPECIES, HABITAT_LABELS } from '../data/dinos';
 import { getAcceptedSaddleIds, ITEMS } from '../data/items';
 import { getEngramForItem } from '../data/recipes';
-import { countItemInList, MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
+import {
+  countItemInList,
+  getItemSpoilTime,
+  MAX_TAMED_DINOS,
+  useGameStore,
+} from '../store/gameStore';
 import { DinoSnapshot, FollowDistanceMode, ItemId, TamedBehavior } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
@@ -929,18 +934,57 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                     <div className="text-[11px] text-slate-500 text-center py-3">Trống</div>
                   ) : (
                     <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
-                      {playerItems.map((it) => (
-                        <button
-                          key={it.uid}
-                          type="button"
-                          onClick={() => onTransferToDino(dino.id, it.uid)}
-                          className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 hover:bg-emerald-500/20 hover:border-emerald-400/40 px-2 py-1 text-[11px] font-semibold text-slate-100 transition cursor-pointer"
-                        >
-                          <ItemIcon itemId={it.itemId} className="w-3.5 h-3.5" />
-                          <span>{ITEMS[it.itemId].shortName}</span>
-                          <span className="text-slate-400 tabular-nums">x{it.quantity}</span>
-                        </button>
-                      ))}
+                      {playerItems.map((it) => {
+                        const spoilMax = getItemSpoilTime(it.itemId);
+                        const spoilRem =
+                          spoilMax !== undefined
+                            ? Math.max(0, Math.min(spoilMax, it.spoilRemaining ?? spoilMax))
+                            : null;
+                        const spoilPct =
+                          spoilMax && spoilRem !== null
+                            ? Math.max(0, Math.min(100, (spoilRem / spoilMax) * 100))
+                            : null;
+                        const spoilSec =
+                          spoilRem !== null ? Math.max(1, Math.ceil(spoilRem)) : null;
+                        const spoilBarColor =
+                          spoilPct === null
+                            ? ''
+                            : spoilPct > 55
+                            ? 'bg-emerald-400'
+                            : spoilPct > 25
+                            ? 'bg-amber-400'
+                            : 'bg-rose-500';
+                        return (
+                          <button
+                            key={it.uid}
+                            type="button"
+                            title={
+                              spoilSec !== null
+                                ? `${ITEMS[it.itemId].name} • ⏳ Bị thối sau: ${spoilSec}s`
+                                : ITEMS[it.itemId].name
+                            }
+                            onClick={() => onTransferToDino(dino.id, it.uid)}
+                            className="relative overflow-hidden flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 hover:bg-emerald-500/20 hover:border-emerald-400/40 px-2 py-1 text-[11px] font-semibold text-slate-100 transition cursor-pointer"
+                          >
+                            <ItemIcon itemId={it.itemId} className="w-3.5 h-3.5" />
+                            <span>{ITEMS[it.itemId].shortName}</span>
+                            <span className="text-slate-400 tabular-nums">x{it.quantity}</span>
+                            {spoilSec !== null && (
+                              <span className="text-[10px] text-amber-300 tabular-nums">
+                                ⏳{spoilSec}s
+                              </span>
+                            )}
+                            {spoilPct !== null && (
+                              <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/15">
+                                <div
+                                  className={`h-full transition-all duration-300 ${spoilBarColor}`}
+                                  style={{ width: `${spoilPct}%` }}
+                                />
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -963,18 +1007,58 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                       </div>
                     ) : (
                       <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
-                        {dino.inventory.map((it) => (
-                          <button
-                            key={it.uid}
-                            type="button"
-                            onClick={() => onTransferFromDino(dino.id, it.uid)}
-                            className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 hover:bg-sky-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-100 transition cursor-pointer active:scale-95"
-                          >
-                            <ItemIcon itemId={it.itemId} className="w-3.5 h-3.5" />
-                            <span>{ITEMS[it.itemId].shortName}</span>
-                            <span className="text-emerald-300 tabular-nums">x{it.quantity}</span>
-                          </button>
-                        ))}
+                        {dino.inventory.map((it) => {
+                          const spoilMax = getItemSpoilTime(it.itemId);
+                          const spoilRem =
+                            spoilMax !== undefined
+                              ? Math.max(0, Math.min(spoilMax, it.spoilRemaining ?? spoilMax))
+                              : null;
+                          const spoilPct =
+                            spoilMax && spoilRem !== null
+                              ? Math.max(0, Math.min(100, (spoilRem / spoilMax) * 100))
+                              : null;
+                          // Túi đồ khủng long bảo quản gấp đôi (2.0x)
+                          const spoilSec =
+                            spoilRem !== null ? Math.max(1, Math.ceil(spoilRem * 2.0)) : null;
+                          const spoilBarColor =
+                            spoilPct === null
+                              ? ''
+                              : spoilPct > 55
+                              ? 'bg-emerald-400'
+                              : spoilPct > 25
+                              ? 'bg-amber-400'
+                              : 'bg-rose-500';
+                          return (
+                            <button
+                              key={it.uid}
+                              type="button"
+                              title={
+                                spoilSec !== null
+                                  ? `${ITEMS[it.itemId].name} • ⏳ Bị thối sau: ${spoilSec}s (bảo quản x2)`
+                                  : ITEMS[it.itemId].name
+                              }
+                              onClick={() => onTransferFromDino(dino.id, it.uid)}
+                              className="relative overflow-hidden flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 hover:bg-sky-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-100 transition cursor-pointer active:scale-95"
+                            >
+                              <ItemIcon itemId={it.itemId} className="w-3.5 h-3.5" />
+                              <span>{ITEMS[it.itemId].shortName}</span>
+                              <span className="text-emerald-300 tabular-nums">x{it.quantity}</span>
+                              {spoilSec !== null && (
+                                <span className="text-[10px] text-amber-300 tabular-nums">
+                                  ⏳{spoilSec}s
+                                </span>
+                              )}
+                              {spoilPct !== null && (
+                                <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/15">
+                                  <div
+                                    className={`h-full transition-all duration-300 ${spoilBarColor}`}
+                                    style={{ width: `${spoilPct}%` }}
+                                  />
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

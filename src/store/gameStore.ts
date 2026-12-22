@@ -100,6 +100,111 @@ export const MAX_TAMED_DINOS = 50;
 export const MAX_INVENTORY_SLOTS = 80;
 export const HOTBAR_SIZE = 6;
 
+export function getItemSpoilTime(itemId: ItemId): number | undefined {
+  const def = ITEMS[itemId];
+  return def.spoilTime ?? def.spoilSeconds;
+}
+
+export interface SpoilTickResult {
+  items: InventoryItem[];
+  changed: boolean;
+  spoiledCount: number;
+  firstSpoiledName: string;
+  removedUids: Set<string>;
+}
+
+/**
+ * Đếm ngược phân hủy từng miếng một (per-item stack decay) cho mọi túi đồ / kho chứa / thú.
+ * - `spoilMultiplier = 1.0`: Túi đồ người chơi, Lửa trại, Cối giã (35s thịt sống, 70s thịt chín).
+ * - `spoilMultiplier = 2.0`: Túi đồ khủng long, Rương chứa đồ, Khoang thuyền (70s thịt sống, 140s thịt chín).
+ */
+export function tickInventoryListSpoil(
+  items: InventoryItem[],
+  dtSeconds: number,
+  spoilMultiplier = 1.0
+): SpoilTickResult {
+  let hasPerishable = false;
+  for (let i = 0; i < items.length; i++) {
+    if (getItemSpoilTime(items[i].itemId) !== undefined) {
+      hasPerishable = true;
+      break;
+    }
+  }
+  if (!hasPerishable || dtSeconds <= 0) {
+    return {
+      items,
+      changed: false,
+      spoiledCount: 0,
+      firstSpoiledName: '',
+      removedUids: new Set(),
+    };
+  }
+
+  const effectiveDt = dtSeconds / Math.max(0.1, spoilMultiplier);
+  const nextItems: InventoryItem[] = [];
+  const spoiledByTarget = new Map<ItemId, number>();
+  let totalSpoiled = 0;
+  let firstSpoiledName = '';
+  const removedUids = new Set<string>();
+
+  for (const it of items) {
+    const spoilMax = getItemSpoilTime(it.itemId);
+    if (spoilMax === undefined) {
+      nextItems.push(it);
+      continue;
+    }
+
+    const def = ITEMS[it.itemId];
+    const targetItemId: ItemId = def.spoilsInto ?? 'spoiled_meat';
+    let rem = Math.min(spoilMax, it.spoilRemaining ?? spoilMax) - effectiveDt;
+    let qty = it.quantity;
+
+    while (rem <= 0 && qty > 0) {
+      qty -= 1;
+      totalSpoiled += 1;
+      if (!firstSpoiledName) firstSpoiledName = def.name;
+      spoiledByTarget.set(targetItemId, (spoiledByTarget.get(targetItemId) ?? 0) + 1);
+      rem += spoilMax;
+    }
+
+    if (qty > 0) {
+      nextItems.push({
+        ...it,
+        quantity: qty,
+        spoilRemaining: Number(Math.max(0.05, Math.min(spoilMax, rem)).toFixed(2)),
+      });
+    } else {
+      removedUids.add(it.uid);
+    }
+  }
+
+  for (const [targetId, gain] of spoiledByTarget.entries()) {
+    if (gain <= 0) continue;
+    const existing = nextItems.find((it) => it.itemId === targetId);
+    if (existing) {
+      const idx = nextItems.indexOf(existing);
+      nextItems[idx] = {
+        ...existing,
+        quantity: existing.quantity + gain,
+      };
+    } else {
+      nextItems.push({
+        uid: nextItemUid(targetId),
+        itemId: targetId,
+        quantity: gain,
+      });
+    }
+  }
+
+  return {
+    items: nextItems,
+    changed: true,
+    spoiledCount: totalSpoiled,
+    firstSpoiledName,
+    removedUids,
+  };
+}
+
 export function getMaxCraftableCount(
   recipe: RecipeDefinition,
   inventoryList: InventoryItem[],
@@ -1800,72 +1905,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   tickSpoilTimers: (dt) =>
     set((state) => {
       if (state.screen !== 'playing' || state.isDead) return state;
-      const hasPerishable = state.items.some((it) => ITEMS[it.itemId].spoilSeconds !== undefined);
-      if (!hasPerishable) return state;
-
-      const nextItems: InventoryItem[] = [];
-      let spoiledGained = 0;
-      const spoiledNames: string[] = [];
-      const removedUids = new Set<string>();
-
-      for (const it of state.items) {
-        const spoilMax = ITEMS[it.itemId].spoilSeconds;
-        if (spoilMax === undefined) {
-          nextItems.push(it);
-          continue;
-        }
-
-        let rem = (it.spoilRemaining ?? spoilMax) - dt;
-        let qty = it.quantity;
-
-        while (rem <= 0 && qty > 0) {
-          qty -= 1;
-          spoiledGained += 1;
-          spoiledNames.push(ITEMS[it.itemId].name);
-          rem += spoilMax;
-        }
-
-        if (qty > 0) {
-          nextItems.push({ ...it, quantity: qty, spoilRemaining: rem });
-        } else {
-          removedUids.add(it.uid);
-        }
-      }
-
-      if (spoiledGained > 0) {
-        const existingSpoiled = nextItems.find((it) => it.itemId === 'spoiled_meat');
-        if (existingSpoiled) {
-          const idx = nextItems.indexOf(existingSpoiled);
-          nextItems[idx] = {
-            ...existingSpoiled,
-            quantity: existingSpoiled.quantity + spoiledGained,
-          };
-        } else {
-          nextItems.push({
-            uid: nextItemUid('spoiled_meat'),
-            itemId: 'spoiled_meat',
-            quantity: spoiledGained,
-          });
-        }
-      }
+      const res = tickInventoryListSpoil(state.items, dt, 1.0);
+      if (!res.changed) return state;
 
       const nextHotbar =
-        removedUids.size > 0
-          ? state.hotbar.map((u) => (u && removedUids.has(u) ? null : u))
+        res.removedUids.size > 0
+          ? state.hotbar.map((u) => (u && res.removedUids.has(u) ? null : u))
           : state.hotbar;
 
       const nextToasts =
-        spoiledGained > 0
+        res.spoiledCount > 0
           ? [
               ...state.toasts,
               makeToast(
-                `${spoiledGained} ${spoiledNames[0] ?? 'Thịt'} hết hạn → +${spoiledGained} Thịt thối`,
+                `${res.spoiledCount} ${res.firstSpoiledName || 'Thịt'} bị thối → +${res.spoiledCount} Thịt thối`,
                 'default'
               ),
             ].slice(-6)
           : state.toasts;
 
-      return { items: nextItems, hotbar: nextHotbar, toasts: nextToasts };
+      return { items: res.items, hotbar: nextHotbar, toasts: nextToasts };
     }),
 
   setTime: (timeOfDay, dayCount) => set({ timeOfDay, dayCount }),
@@ -1986,11 +2045,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         parts.push(`+${amount} ${def.name}`);
 
         if (def.stackable) {
+          const spoilMax = getItemSpoilTime(itemId);
           const existing = nextItems.find((it) => it.itemId === itemId);
           if (existing) {
             existing.quantity += amount;
-            if (def.spoilSeconds !== undefined && existing.spoilRemaining === undefined) {
-              existing.spoilRemaining = def.spoilSeconds;
+            // Gộp chồng thông minh: giữ nguyên spoilRemaining hiện tại để không vô tình reset đồng hồ thối
+            if (spoilMax !== undefined && existing.spoilRemaining === undefined) {
+              existing.spoilRemaining = spoilMax;
             }
           } else {
             const uid = nextItemUid(itemId);
@@ -1998,7 +2059,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               uid,
               itemId,
               quantity: amount,
-              ...(def.spoilSeconds !== undefined ? { spoilRemaining: def.spoilSeconds } : {}),
+              ...(spoilMax !== undefined ? { spoilRemaining: spoilMax } : {}),
             });
           }
         } else {
@@ -2065,16 +2126,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const def = ITEMS[incoming.itemId];
       const nextItems = state.items.map((it) => ({ ...it }));
       if (def.stackable) {
+        const spoilMax = getItemSpoilTime(incoming.itemId);
         const existing = nextItems.find((it) => it.itemId === incoming.itemId);
         if (existing) {
           existing.quantity += incoming.quantity;
+          // Gộp chồng thông minh: giữ nguyên spoilRemaining hiện có (nếu chưa có thì lấy từ incoming / spoilMax)
+          if (spoilMax !== undefined && existing.spoilRemaining === undefined) {
+            existing.spoilRemaining = Math.min(spoilMax, incoming.spoilRemaining ?? spoilMax);
+          }
         } else {
           nextItems.push({
             uid: nextItemUid(incoming.itemId),
             itemId: incoming.itemId,
             quantity: incoming.quantity,
-            ...(def.spoilSeconds !== undefined
-              ? { spoilRemaining: incoming.spoilRemaining ?? def.spoilSeconds }
+            ...(spoilMax !== undefined
+              ? { spoilRemaining: Math.min(spoilMax, incoming.spoilRemaining ?? spoilMax) }
               : {}),
           });
         }
@@ -2321,9 +2387,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (actualCount > 1) {
       const effects: string[] = [];
       if (foodAdd > 0) effects.push(`+${foodAdd} Thức ăn`);
+      else if (foodAdd < 0) effects.push(`${foodAdd} Thức ăn`);
       if (waterAdd > 0) effects.push(`+${waterAdd} Nước`);
       else if (waterAdd < 0) effects.push(`${waterAdd} Nước`);
       if (hpAdd > 0) effects.push(`+${hpAdd} Máu`);
+      else if (hpAdd < 0) effects.push(`${hpAdd} Máu`);
       if (staminaAdd > 0) effects.push(`+${staminaAdd} Thể lực`);
       else if (target.itemId === 'narcoberry') effects.push('buồn ngủ');
       toastMsg = `Đã dùng ${actualCount}x ${def.name}${
@@ -2331,7 +2399,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }`;
     } else {
       toastMsg =
-        target.itemId === 'medical_brew'
+        target.itemId === 'spoiled_meat'
+          ? `Đã ăn ${def.name} (${hpAdd} Máu, ${foodAdd} Thức ăn • đau bụng!)`
+          : target.itemId === 'medical_brew'
           ? `Đã uống ${def.name} (+${hpAdd} Máu, +${waterAdd} Nước)`
           : target.itemId === 'stimulant'
           ? `Đã uống ${def.name} (+${staminaAdd} Thể lực, tỉnh táo hoàn toàn, ${waterAdd} Nước)`
@@ -2362,6 +2432,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       soundManager.playEat();
     }
 
+    const nextHpVal =
+      hpAdd < 0
+        ? Math.max(1, state.stats.hp + hpAdd)
+        : Math.max(0, Math.min(state.stats.maxHp, state.stats.hp + hpAdd));
+
     set({
       items: nextItems,
       hotbar: nextHotbar,
@@ -2369,14 +2444,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ...state.stats,
         food: Math.max(0, Math.min(state.stats.maxFood, state.stats.food + foodAdd)),
         water: Math.max(0, Math.min(state.stats.maxWater, state.stats.water + waterAdd)),
-        hp: Math.max(0, Math.min(state.stats.maxHp, state.stats.hp + hpAdd)),
+        hp: nextHpVal,
         stamina: Math.max(
           0,
           Math.min(state.stats.maxStamina, state.stats.stamina + staminaAdd)
         ),
       },
       autoSaveRequestNonce: state.autoSaveRequestNonce + 1,
-      toasts: [...state.toasts, makeToast(toastMsg)].slice(-6),
+      toasts: [
+        ...state.toasts,
+        makeToast(toastMsg, target.itemId === 'spoiled_meat' ? 'warning' : 'default'),
+      ].slice(-6),
     });
 
     return actualCount;
@@ -2448,9 +2526,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const effects: string[] = [];
     if (foodAdd > 0) effects.push(`+${foodAdd} Thức ăn`);
+    else if (foodAdd < 0) effects.push(`${foodAdd} Thức ăn`);
     if (waterAdd > 0) effects.push(`+${waterAdd} Nước`);
     else if (waterAdd < 0) effects.push(`${waterAdd} Nước`);
     if (hpAdd > 0) effects.push(`+${hpAdd} Máu`);
+    else if (hpAdd < 0) effects.push(`${hpAdd} Máu`);
     if (staminaAdd > 0) effects.push(`+${staminaAdd} Thể lực`);
     else if (itemId === 'narcoberry') effects.push('buồn ngủ');
 
@@ -2460,6 +2540,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       soundManager.playEat();
     }
 
+    const nextHpVal =
+      hpAdd < 0
+        ? Math.max(1, state.stats.hp + hpAdd)
+        : Math.max(0, Math.min(state.stats.maxHp, state.stats.hp + hpAdd));
+
     set({
       items: nextItems,
       hotbar: nextHotbar,
@@ -2467,7 +2552,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ...state.stats,
         food: Math.max(0, Math.min(state.stats.maxFood, state.stats.food + foodAdd)),
         water: Math.max(0, Math.min(state.stats.maxWater, state.stats.water + waterAdd)),
-        hp: Math.max(0, Math.min(state.stats.maxHp, state.stats.hp + hpAdd)),
+        hp: nextHpVal,
         stamina: Math.max(
           0,
           Math.min(state.stats.maxStamina, state.stats.stamina + staminaAdd)
@@ -2479,7 +2564,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         makeToast(
           `Đã dùng ${actualCount}x ${def.name}${
             effects.length > 0 ? ` (${effects.join(', ')})` : ''
-          }`
+          }`,
+          itemId === 'spoiled_meat' ? 'warning' : 'default'
         ),
       ].slice(-6),
     });
@@ -2774,12 +2860,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     soundManager.playCraft();
     if (outDef.stackable) {
+      const spoilMax = getItemSpoilTime(recipe.outputItemId);
       const existing = nextItems.find((it) => it.itemId === recipe.outputItemId);
       let itemUid: string;
       if (existing) {
         existing.quantity += totalOutput;
-        if (outDef.spoilSeconds !== undefined && existing.spoilRemaining === undefined) {
-          existing.spoilRemaining = outDef.spoilSeconds;
+        if (spoilMax !== undefined && existing.spoilRemaining === undefined) {
+          existing.spoilRemaining = spoilMax;
         }
         itemUid = existing.uid;
       } else {
@@ -2788,9 +2875,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           uid: itemUid,
           itemId: recipe.outputItemId,
           quantity: totalOutput,
-          ...(outDef.spoilSeconds !== undefined
-            ? { spoilRemaining: outDef.spoilSeconds }
-            : {}),
+          ...(spoilMax !== undefined ? { spoilRemaining: spoilMax } : {}),
         });
       }
       if (isEquippableOnHotbar(recipe.outputItemId) && !nextHotbar.includes(itemUid)) {

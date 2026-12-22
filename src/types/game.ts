@@ -446,7 +446,9 @@ export interface ItemDefinition {
   torpor?: number;
   torporDot?: number;
   torporDotDuration?: number;
+  spoilTime?: number;
   spoilSeconds?: number;
+  spoilsInto?: ItemId;
   reach?: number;
   isRanged?: boolean;
   emitsLight?: boolean;

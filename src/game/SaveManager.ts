@@ -242,13 +242,21 @@ function sanitizeItems(raw: unknown): InventoryItem[] {
     if (typeof item.uid !== 'string' || typeof item.itemId !== 'string') continue;
     if (!ITEMS[item.itemId as keyof typeof ITEMS]) continue;
     const qty = typeof item.quantity === 'number' && item.quantity > 0 ? Math.floor(item.quantity) : 1;
+    const def = ITEMS[item.itemId as keyof typeof ITEMS];
+    const spoilMax = def.spoilTime ?? def.spoilSeconds;
+    const spoilRemaining =
+      spoilMax !== undefined
+        ? typeof item.spoilRemaining === 'number' && Number.isFinite(item.spoilRemaining)
+          ? Math.max(0.1, Math.min(spoilMax, item.spoilRemaining))
+          : spoilMax
+        : undefined;
     valid.push({
       uid: item.uid,
       itemId: item.itemId,
       quantity: qty,
       ...(typeof item.durability === 'number' ? { durability: item.durability } : {}),
       ...(typeof item.maxDurability === 'number' ? { maxDurability: item.maxDurability } : {}),
-      ...(typeof item.spoilRemaining === 'number' ? { spoilRemaining: item.spoilRemaining } : {}),
+      ...(spoilRemaining !== undefined ? { spoilRemaining } : {}),
       ...(item.cryoData ? { cryoData: item.cryoData } : {}),
     });
   }

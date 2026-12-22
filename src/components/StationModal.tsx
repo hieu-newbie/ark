@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import { ITEMS } from '../data/items';
 import { getStationCraftableRecipes } from '../game/BuildingManager';
-import { countItemInList, getMaxCraftableCount, useGameStore } from '../store/gameStore';
+import {
+  countItemInList,
+  getItemSpoilTime,
+  getMaxCraftableCount,
+  useGameStore,
+} from '../store/gameStore';
 import { InventoryItem, ItemId, StationSnapshot } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
@@ -513,12 +518,39 @@ export const StationModal: React.FC<StationModalProps> = ({
                   <div className="grid grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
                     {station.inventory.map((it) => {
                       const def = ITEMS[it.itemId];
+                      const stationSpoilMult = station.kind === 'storage_box' ? 2.0 : 1.0;
+                      const spoilMax = getItemSpoilTime(it.itemId);
+                      const spoilRem =
+                        spoilMax !== undefined
+                          ? Math.max(0, Math.min(spoilMax, it.spoilRemaining ?? spoilMax))
+                          : null;
+                      const spoilPct =
+                        spoilMax && spoilRem !== null
+                          ? Math.max(0, Math.min(100, (spoilRem / spoilMax) * 100))
+                          : null;
+                      const spoilSec =
+                        spoilRem !== null
+                          ? Math.max(1, Math.ceil(spoilRem * stationSpoilMult))
+                          : null;
+                      const spoilBarColor =
+                        spoilPct === null
+                          ? ''
+                          : spoilPct > 55
+                          ? 'bg-emerald-400'
+                          : spoilPct > 25
+                          ? 'bg-amber-400'
+                          : 'bg-rose-500';
                       return (
                         <button
                           key={it.uid}
                           type="button"
+                          title={
+                            spoilSec !== null
+                              ? `${def.name} • ⏳ Bị thối sau: ${spoilSec}s`
+                              : def.name
+                          }
                           onClick={() => onTransferFromStation(station.id, it.uid)}
-                          className="flex min-h-[48px] items-center gap-2 rounded-xl border border-amber-400/25 bg-white/5 hover:bg-amber-500/15 px-2.5 py-1.5 text-left transition active:scale-95 cursor-pointer"
+                          className="relative overflow-hidden flex min-h-[48px] items-center gap-2 rounded-xl border border-amber-400/25 bg-white/5 hover:bg-amber-500/15 px-2.5 py-1.5 text-left transition active:scale-95 cursor-pointer"
                         >
                           <ItemIcon itemId={it.itemId} className="w-5 h-5 shrink-0" />
                           <div className="min-w-0 flex-1">
@@ -527,13 +559,27 @@ export const StationModal: React.FC<StationModalProps> = ({
                             </div>
                             <div className="text-[10px] text-slate-300 flex items-center gap-1.5 tabular-nums">
                               <span>x{it.quantity}</span>
-                              {it.spoilRemaining !== undefined && (
-                                <span className="text-amber-300">
-                                  ⏳ {Math.ceil(it.spoilRemaining)}s
+                              {spoilSec !== null && (
+                                <span
+                                  className={
+                                    spoilPct !== null && spoilPct <= 25
+                                      ? 'text-rose-300 font-bold'
+                                      : 'text-amber-300'
+                                  }
+                                >
+                                  ⏳ {spoilSec}s
                                 </span>
                               )}
                             </div>
                           </div>
+                          {spoilPct !== null && (
+                            <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/15">
+                              <div
+                                className={`h-full transition-all duration-300 ${spoilBarColor}`}
+                                style={{ width: `${spoilPct}%` }}
+                              />
+                            </div>
+                          )}
                         </button>
                       );
                     })}
@@ -559,10 +605,34 @@ export const StationModal: React.FC<StationModalProps> = ({
                   <div className="grid grid-cols-1 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
                     {playerItems.map((it) => {
                       const def = ITEMS[it.itemId];
+                      const spoilMax = getItemSpoilTime(it.itemId);
+                      const spoilRem =
+                        spoilMax !== undefined
+                          ? Math.max(0, Math.min(spoilMax, it.spoilRemaining ?? spoilMax))
+                          : null;
+                      const spoilPct =
+                        spoilMax && spoilRem !== null
+                          ? Math.max(0, Math.min(100, (spoilRem / spoilMax) * 100))
+                          : null;
+                      const spoilSec =
+                        spoilRem !== null ? Math.max(1, Math.ceil(spoilRem)) : null;
+                      const spoilBarColor =
+                        spoilPct === null
+                          ? ''
+                          : spoilPct > 55
+                          ? 'bg-emerald-400'
+                          : spoilPct > 25
+                          ? 'bg-amber-400'
+                          : 'bg-rose-500';
                       return (
                         <div
                           key={it.uid}
-                          className="flex min-h-[46px] items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5"
+                          title={
+                            spoilSec !== null
+                              ? `${def.name} • ⏳ Bị thối sau: ${spoilSec}s`
+                              : def.name
+                          }
+                          className="relative overflow-hidden flex min-h-[46px] items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5"
                         >
                           <div className="flex items-center gap-2 min-w-0 flex-1">
                             <ItemIcon itemId={it.itemId} className="w-5 h-5 shrink-0" />
@@ -572,14 +642,28 @@ export const StationModal: React.FC<StationModalProps> = ({
                               </div>
                               <div className="text-[10px] text-slate-400 flex items-center gap-1.5 tabular-nums">
                                 <span>SL: {it.quantity}</span>
-                                {it.spoilRemaining !== undefined && (
-                                  <span className="text-amber-300">
-                                    ⏳ {Math.ceil(it.spoilRemaining)}s
+                                {spoilSec !== null && (
+                                  <span
+                                    className={
+                                      spoilPct !== null && spoilPct <= 25
+                                        ? 'text-rose-300 font-bold'
+                                        : 'text-amber-300'
+                                    }
+                                  >
+                                    ⏳ {spoilSec}s
                                   </span>
                                 )}
                               </div>
                             </div>
                           </div>
+                          {spoilPct !== null && (
+                            <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/15">
+                              <div
+                                className={`h-full transition-all duration-300 ${spoilBarColor}`}
+                                style={{ width: `${spoilPct}%` }}
+                              />
+                            </div>
+                          )}
 
                           <div className="flex items-center gap-1 shrink-0">
                             {def.stackable && it.quantity > 1 && (

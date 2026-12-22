@@ -3,9 +3,11 @@ import { ITEMS } from '../data/items';
 import { getRecipeById, RECIPES } from '../data/recipes';
 import {
   countItemInList,
+  getItemSpoilTime,
   getMaxCraftableCount,
   MAX_INVENTORY_SLOTS,
   nextItemUid,
+  tickInventoryListSpoil,
   useGameStore,
 } from '../store/gameStore';
 import {
@@ -1183,12 +1185,14 @@ export class BuildingManager {
 
   private addToStationInventory(b: PlacedBuilding, item: InventoryItem): boolean {
     const def = ITEMS[item.itemId];
+    const spoilMax = getItemSpoilTime(item.itemId);
     if (def.stackable) {
       const existing = b.inventory.find((it) => it.itemId === item.itemId);
       if (existing) {
         existing.quantity += item.quantity;
-        if (def.spoilSeconds !== undefined && existing.spoilRemaining === undefined) {
-          existing.spoilRemaining = item.spoilRemaining ?? def.spoilSeconds;
+        // Gộp chồng thông minh: giữ nguyên spoilRemaining hiện tại để không reset đồng hồ thối
+        if (spoilMax !== undefined && existing.spoilRemaining === undefined) {
+          existing.spoilRemaining = Math.min(spoilMax, item.spoilRemaining ?? spoilMax);
         }
         return true;
       }
@@ -1197,6 +1201,9 @@ export class BuildingManager {
     b.inventory.push({
       ...item,
       uid: nextItemUid(item.itemId),
+      ...(spoilMax !== undefined
+        ? { spoilRemaining: Math.min(spoilMax, item.spoilRemaining ?? spoilMax) }
+        : {}),
     });
     return true;
   }
@@ -1483,6 +1490,25 @@ export class BuildingManager {
     }
   }
 
+  /** Đếm ngược thối thịt mỗi 1 giây trong kho công trình (Rương gỗ bảo quản 2.0x; Lửa trại / Cối giã 1.0x) */
+  public tickStationSpoilTimers(dtSeconds: number): void {
+    const activeStationId = useGameStore.getState().activeStationId;
+    for (let i = 0; i < this.buildings.length; i++) {
+      const b = this.buildings[i];
+      if (b.inventory.length === 0) continue;
+      const spoilMult = b.kind === 'storage_box' ? 2.0 : 1.0;
+      const res = tickInventoryListSpoil(b.inventory, dtSeconds, spoilMult);
+      if (!res.changed) continue;
+      b.inventory = res.items;
+      if (activeStationId === b.id) {
+        this.refreshActiveStationSnapshot(b);
+      }
+      if (res.spoiledCount > 0) {
+        this.onBuildingStateChanged?.(this.serializeSingleBuilding(b));
+      }
+    }
+  }
+
   public isNearHeatSource(pos: THREE.Vector3, radius = 10.5): boolean {
     const rSq = radius * radius;
     for (const b of this.buildings) {
@@ -1662,7 +1688,7 @@ export class BuildingManager {
                     uid: nextItemUid('cooked_meat'),
                     itemId: 'cooked_meat',
                     quantity: 1,
-                    spoilRemaining: ITEMS.cooked_meat.spoilSeconds ?? 270,
+                    spoilRemaining: ITEMS.cooked_meat.spoilTime ?? 70,
                   });
                   this.addToStationInventory(b, {
                     uid: nextItemUid('charcoal'),

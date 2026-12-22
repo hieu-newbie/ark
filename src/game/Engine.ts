@@ -1766,11 +1766,18 @@ export class Engine {
         }
       }
 
-      // Cập nhật đồng hồ Spoil Timer (Thịt sống / Thịt cá -> Thịt thối sau 90 giây) mỗi 0.5s
+      // Cập nhật đồng hồ Spoil Timer mỗi 1 giây (Thịt sống 35s / Thịt chín 70s; trong túi thú & rương 2.0x)
+      // Chỉ tick mỗi 1.0s để không gây re-render React mỗi frame
       this.spoilAcc += dt;
-      if (this.spoilAcc >= 0.5) {
-        store.tickSpoilTimers(this.spoilAcc);
+      if (this.spoilAcc >= 1.0) {
+        const spoilStep = this.spoilAcc;
         this.spoilAcc = 0;
+        store.tickSpoilTimers(spoilStep);
+        if (!isMpClient) {
+          this.buildings.tickStationSpoilTimers(spoilStep);
+          this.dinos.tickDinoInventorySpoilTimers(spoilStep);
+          this.boats.tickBoatInventorySpoilTimers(spoilStep);
+        }
       }
 
       // Lưu tự động thông minh lúc rảnh (Idle / Smart Auto-Save, chỉ chạy ở Solo / Host & KHÔNG ghi đè khi isFreshCoopSession = true!):

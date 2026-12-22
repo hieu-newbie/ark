@@ -34,6 +34,7 @@ import { ENGRAM_CATEGORY_LABELS, ENGRAMS, RECIPES } from '../data/recipes';
 import { BIOME_CONFIGS } from '../game/BiomeSystem';
 import {
   countItemInList,
+  getItemSpoilTime,
   getMaxCraftableCount,
   HOTBAR_SIZE,
   MAX_INVENTORY_SLOTS,
@@ -353,13 +354,37 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                         item.durability !== undefined && item.maxDurability
                           ? Math.round((item.durability / item.maxDurability) * 100)
                           : null;
+                      const spoilMax = getItemSpoilTime(item.itemId);
+                      const spoilRem =
+                        spoilMax !== undefined
+                          ? Math.max(0, Math.min(spoilMax, item.spoilRemaining ?? spoilMax))
+                          : null;
+                      const spoilPct =
+                        spoilMax && spoilRem !== null
+                          ? Math.max(0, Math.min(100, (spoilRem / spoilMax) * 100))
+                          : null;
+                      const spoilBarColor =
+                        spoilPct === null
+                          ? ''
+                          : spoilPct > 55
+                          ? 'bg-emerald-400'
+                          : spoilPct > 25
+                          ? 'bg-amber-400'
+                          : 'bg-rose-500';
+                      const spoilSecsDisplay =
+                        spoilRem !== null ? Math.max(1, Math.ceil(spoilRem)) : null;
 
                       return (
                         <button
                           key={item.uid}
                           type="button"
                           onClick={() => setSelectedUid(isSel ? null : item.uid)}
-                          className={`relative flex min-h-[76px] flex-col items-center justify-center rounded-2xl border p-2 text-center transition cursor-pointer active:scale-95 ${
+                          title={
+                            spoilSecsDisplay !== null
+                              ? `${def.name} • ⏳ Bị thối sau: ${spoilSecsDisplay}s`
+                              : def.name
+                          }
+                          className={`relative overflow-hidden flex min-h-[76px] flex-col items-center justify-center rounded-2xl border p-2 text-center transition cursor-pointer active:scale-95 ${
                             isSel
                               ? 'border-emerald-400 bg-emerald-500/20 shadow-md shadow-emerald-950/50'
                               : 'border-white/10 bg-slate-950/55 hover:border-white/25 hover:bg-slate-800/60'
@@ -394,15 +419,17 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                               <span className="text-[10px] font-bold text-slate-300 tabular-nums">
                                 x{item.quantity}
                               </span>
-                              {def.spoilSeconds !== undefined && (
+                              {spoilSecsDisplay !== null && (
                                 <span
                                   className={`mt-0.5 rounded px-1 text-[9px] font-bold tabular-nums ${
-                                    (item.spoilRemaining ?? def.spoilSeconds) <= 15
+                                    spoilPct !== null && spoilPct <= 25
                                       ? 'bg-rose-500/30 text-rose-200 animate-pulse'
-                                      : 'bg-amber-500/20 text-amber-200'
+                                      : spoilPct !== null && spoilPct <= 55
+                                      ? 'bg-amber-500/25 text-amber-200'
+                                      : 'bg-emerald-500/20 text-emerald-200'
                                   }`}
                                 >
-                                  ⏳ {Math.max(1, Math.ceil(item.spoilRemaining ?? def.spoilSeconds))}s
+                                  ⏳ {spoilSecsDisplay}s
                                 </span>
                               )}
                             </div>
@@ -419,6 +446,15 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                                   ? `${item.durability}/${item.maxDurability}`
                                   : `${def.weight}kg`}
                               </div>
+                            </div>
+                          )}
+
+                          {spoilPct !== null && (
+                            <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/15">
+                              <div
+                                className={`h-full transition-all duration-300 ${spoilBarColor}`}
+                                style={{ width: `${spoilPct}%` }}
+                              />
                             </div>
                           )}
                         </button>
@@ -462,19 +498,29 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                                   : `Độ bền: ${selectedItem.durability}/${selectedItem.maxDurability}`}
                               </span>
                             )}
-                            {ITEMS[selectedItem.itemId].spoilSeconds !== undefined && (
-                              <span className="text-xs font-bold text-amber-300 tabular-nums">
-                                ⏳ Hết hạn sau{' '}
-                                {Math.max(
-                                  1,
-                                  Math.ceil(
-                                    selectedItem.spoilRemaining ??
-                                      ITEMS[selectedItem.itemId].spoilSeconds!
-                                  )
-                                )}
-                                s → Thịt thối
-                              </span>
-                            )}
+                            {(() => {
+                              const selSpoilMax = getItemSpoilTime(selectedItem.itemId);
+                              if (selSpoilMax === undefined) return null;
+                              const selRem = Math.max(
+                                0,
+                                Math.min(selSpoilMax, selectedItem.spoilRemaining ?? selSpoilMax)
+                              );
+                              const selPct = (selRem / selSpoilMax) * 100;
+                              const selSec = Math.max(1, Math.ceil(selRem));
+                              return (
+                                <span
+                                  className={`text-xs font-bold tabular-nums ${
+                                    selPct <= 25
+                                      ? 'text-rose-300'
+                                      : selPct <= 55
+                                      ? 'text-amber-300'
+                                      : 'text-emerald-300'
+                                  }`}
+                                >
+                                  ⏳ Bị thối sau: {selSec}s → Thịt thối
+                                </span>
+                              );
+                            })()}
                           </div>
                           <p className="text-xs text-slate-300 leading-snug">
                             {ITEMS[selectedItem.itemId].description}

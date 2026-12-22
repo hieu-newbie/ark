@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { DINO_SPECIES } from '../data/dinos';
 import { isBoatItem, isBuildingItem, isPureTrapItem, ITEMS } from '../data/items';
-import { countItemInList, useGameStore } from '../store/gameStore';
+import { countItemInList, getItemSpoilTime, useGameStore } from '../store/gameStore';
 import { RifleAmmoKey } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
@@ -412,6 +412,26 @@ export const Hotbar: React.FC<HotbarProps> = ({
               ? 'bg-amber-400'
               : 'bg-rose-500';
 
+          const spoilMax = item ? getItemSpoilTime(item.itemId) : undefined;
+          const spoilRem =
+            item && spoilMax !== undefined
+              ? Math.max(0, Math.min(spoilMax, item.spoilRemaining ?? spoilMax))
+              : null;
+          const spoilPct =
+            spoilMax && spoilRem !== null
+              ? Math.max(0, Math.min(100, (spoilRem / spoilMax) * 100))
+              : null;
+          const spoilBarColor =
+            spoilPct === null
+              ? ''
+              : spoilPct > 55
+              ? 'bg-emerald-400'
+              : spoilPct > 25
+              ? 'bg-amber-400'
+              : 'bg-rose-500';
+          const spoilSecsDisplay =
+            spoilRem !== null ? Math.max(1, Math.ceil(spoilRem)) : null;
+
           return (
             <button
               key={idx}
@@ -419,10 +439,12 @@ export const Hotbar: React.FC<HotbarProps> = ({
               onClick={() => selectHotbarSlot(idx)}
               title={
                 item
-                  ? `${item.cryoData ? `Cryopod: ${item.cryoData.displayName}` : ITEMS[item.itemId].name} (Phím ${idx + 1}${isSelected ? ' • Bấm lại để về Tay không' : ''})`
+                  ? `${item.cryoData ? `Cryopod: ${item.cryoData.displayName}` : ITEMS[item.itemId].name}${
+                      spoilSecsDisplay !== null ? ` • ⏳ Bị thối sau: ${spoilSecsDisplay}s` : ''
+                    } (Phím ${idx + 1}${isSelected ? ' • Bấm lại để về Tay không' : ''})`
                   : `Ô trống ${idx + 1}${isSelected ? ' • Bấm lại để bỏ chọn' : ''}`
               }
-              className={`relative flex flex-col items-center justify-center rounded-xl border-2 transition cursor-pointer active:scale-95 ${
+              className={`relative overflow-hidden flex flex-col items-center justify-center rounded-xl border-2 transition cursor-pointer active:scale-95 ${
                 isCompactMobile
                   ? 'min-w-[42px] min-h-[42px] h-[42px] w-[42px]'
                   : 'min-w-[44px] min-h-[44px] h-11 w-11 sm:h-14 sm:w-14'
@@ -467,6 +489,15 @@ export const Hotbar: React.FC<HotbarProps> = ({
                       <div
                         className={`h-full rounded-full transition-all duration-150 ${durBarColor}`}
                         style={{ width: `${durPct}%` }}
+                      />
+                    </div>
+                  )}
+
+                  {spoilPct !== null && (
+                    <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/15">
+                      <div
+                        className={`h-full transition-all duration-300 ${spoilBarColor}`}
+                        style={{ width: `${spoilPct}%` }}
                       />
                     </div>
                   )}

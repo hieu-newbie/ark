@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { DINO_SPECIES } from '../data/dinos';
 import { computeItemsWeight, getAcceptedSaddleIds, ITEMS } from '../data/items';
-import { MAX_TAMED_DINOS, nextItemUid, useGameStore } from '../store/gameStore';
+import {
+  getItemSpoilTime,
+  MAX_TAMED_DINOS,
+  nextItemUid,
+  tickInventoryListSpoil,
+  useGameStore,
+} from '../store/gameStore';
 
 export { MAX_TAMED_DINOS };
 import {
@@ -3130,12 +3136,22 @@ export class DinoManager {
     if (!extracted) return false;
 
     const def = ITEMS[extracted.itemId];
+    const spoilMax = getItemSpoilTime(extracted.itemId);
     if (def.stackable) {
       const existing = dino.inventory.find((it) => it.itemId === extracted.itemId);
       if (existing) {
         existing.quantity += extracted.quantity;
+        // Gộp chồng thông minh: giữ nguyên spoilRemaining hiện tại của chồng thịt trong túi thú
+        if (spoilMax !== undefined && existing.spoilRemaining === undefined) {
+          existing.spoilRemaining = Math.min(spoilMax, extracted.spoilRemaining ?? spoilMax);
+        }
       } else {
-        dino.inventory.push(extracted);
+        dino.inventory.push({
+          ...extracted,
+          ...(spoilMax !== undefined
+            ? { spoilRemaining: Math.min(spoilMax, extracted.spoilRemaining ?? spoilMax) }
+            : {}),
+        });
       }
     } else {
       dino.inventory.push(extracted);
@@ -7290,6 +7306,27 @@ export class DinoManager {
       }
     } else if (this.dinos.length === 0) {
       this.spawnInitialBeachPopulation();
+    }
+  }
+
+  /** Đếm ngược phân hủy thực phẩm mỗi 1 giây trong túi đồ của toàn bộ thú đã thuần (hệ số bảo quản 2.0x -> 70s thịt sống) */
+  public tickDinoInventorySpoilTimers(dtSeconds: number): void {
+    if (this.networkClientMode) return;
+    const store = useGameStore.getState();
+    const activeModalId = store.activeDinoModalId;
+    for (let i = 0; i < this.dinos.length; i++) {
+      const dino = this.dinos[i];
+      if (!dino.tamed || dino.aiState === 'dead' || dino.inventory.length === 0) continue;
+      const res = tickInventoryListSpoil(dino.inventory, dtSeconds, 2.0);
+      if (!res.changed) continue;
+      dino.inventory = res.items;
+      dino.forageBagFull = this.isDinoForageBagFull(dino);
+      if (activeModalId === dino.id) {
+        store.setActiveDinoSnapshot(this.toSnapshot(dino, this.lastPlayerPos));
+      }
+      if (res.spoiledCount > 0) {
+        this.onDinoStateChanged?.(this.serializeSingleDino(dino));
+      }
     }
   }
 
