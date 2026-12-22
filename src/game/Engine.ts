@@ -547,7 +547,13 @@ export class Engine {
           );
           soundManager.playBowShoot();
         } else {
-          const variant = shot.variant ?? (shot.kind === 'plasma' ? 'plasma' : 'bullet');
+          const isTranqPulse =
+            shot.variant === 'plasma_tranq' ||
+            shot.fireMode === 'tranq' ||
+            (shot.kind === 'plasma' && Boolean(shot.isTranq));
+          const variant = isTranqPulse
+            ? 'plasma_tranq'
+            : shot.variant ?? (shot.kind === 'plasma' ? 'plasma' : 'bullet');
           this.projectiles.fireRifleShot(
             origin,
             dir,
@@ -557,12 +563,18 @@ export class Engine {
             0,
             0,
             variant,
-            shot.kind === 'plasma' ? 'tek_rifle' : 'longneck_rifle',
+            isTranqPulse
+              ? 'sovereign_tek_rifle'
+              : shot.kind === 'plasma'
+              ? 'tek_rifle'
+              : 'longneck_rifle',
             0,
             shot.ignoreDinoId ?? undefined,
             true
           );
-          soundManager.playGunShoot(shot.kind === 'plasma' ? 'tek' : 'rifle');
+          soundManager.playGunShoot(
+            isTranqPulse ? 'tek_tranq' : shot.kind === 'plasma' ? 'tek' : 'rifle'
+          );
         }
       },
       applyRemoteDinoBearTrapped: (dinoId, trapId, duration, x, y, z) => {

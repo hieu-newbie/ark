@@ -43,10 +43,12 @@ export const Hotbar: React.FC<HotbarProps> = ({
   const activeHotbarIndex = useGameStore((s) => s.activeHotbarIndex);
   const preferredArrow = useGameStore((s) => s.preferredArrow);
   const preferredRifleAmmo = useGameStore((s) => s.preferredRifleAmmo);
+  const tekRifleMode = useGameStore((s) => s.tekRifleMode);
   const isSpyglassZoomed = useGameStore((s) => s.isSpyglassZoomed);
   const selectHotbarSlot = useGameStore((s) => s.selectHotbarSlot);
   const togglePreferredArrow = useGameStore((s) => s.togglePreferredArrow);
   const togglePreferredRifleAmmo = useGameStore((s) => s.togglePreferredRifleAmmo);
+  const toggleTekRifleMode = useGameStore((s) => s.toggleTekRifleMode);
   const toggleSpyglassZoom = useGameStore((s) => s.toggleSpyglassZoom);
   const isDead = useGameStore((s) => s.isDead);
   const isInventoryOpen = useGameStore((s) => s.isInventoryOpen);
@@ -196,8 +198,11 @@ export const Hotbar: React.FC<HotbarProps> = ({
     }
     if (activeItem.itemId === 'shotgun') return `Đạn ghém: ${shotgunAmmoCount}`;
     if (activeItem.itemId === 'assault_rifle') return `Đạn súng: ${rifleAmmoCount}`;
-    if (activeItem.itemId === 'tek_rifle' || activeItem.itemId === 'sovereign_tek_rifle') {
+    if (activeItem.itemId === 'tek_rifle') {
       return 'Năng lượng Plasma';
+    }
+    if (activeItem.itemId === 'sovereign_tek_rifle') {
+      return tekRifleMode === 'tranq' ? 'Xung Gây Mê • 400 Torpor' : 'Plasma • 450 DMG';
     }
     return null;
   })();
@@ -275,6 +280,25 @@ export const Hotbar: React.FC<HotbarProps> = ({
                 <span>Đổi đạn{isCompactMobile ? '' : ' [R]'}</span>
               </button>
             )}
+
+          {isHoldingMountedRanged && activeItem?.itemId === 'sovereign_tek_rifle' && (
+            <button
+              type="button"
+              onClick={toggleTekRifleMode}
+              title="Chuyển chế độ Plasma / Xung Gây Mê — Phím [R] hoặc [B]"
+              className={`flex min-h-[30px] items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-extrabold active:scale-95 transition cursor-pointer ${
+                tekRifleMode === 'tranq'
+                  ? 'border-purple-400/80 bg-purple-600/35 text-purple-100 hover:bg-purple-600/50'
+                  : 'border-cyan-400/75 bg-cyan-500/25 text-cyan-100 hover:bg-cyan-500/40'
+              }`}
+            >
+              <span>
+                {tekRifleMode === 'tranq'
+                  ? `💤 Xung Gây Mê (400)${isCompactMobile ? '' : ' [R]'}`
+                  : `⚡ Plasma (450)${isCompactMobile ? '' : ' [R]'}`}
+              </span>
+            </button>
+          )}
 
           {!isCompactMobile && riddenDino.skillName && (
             <button
@@ -458,6 +482,24 @@ export const Hotbar: React.FC<HotbarProps> = ({
             <span className="text-cyan-300 text-[10px]">
               • Tia Plasma 140 HP (0 Torpor)
             </span>
+          )}
+          {activeItem.itemId === 'sovereign_tek_rifle' && (
+            <button
+              type="button"
+              onClick={toggleTekRifleMode}
+              title="Chuyển đổi giữa chế độ Plasma (450 DMG) và Xung Gây Mê (400 Torpor) — Phím [R] hoặc [B]"
+              className={`ml-1 inline-flex min-h-[28px] items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold transition cursor-pointer active:scale-95 ${
+                tekRifleMode === 'tranq'
+                  ? 'border-purple-400/80 bg-purple-600/35 text-purple-100 shadow-[0_0_12px_rgba(168,85,247,0.45)] hover:bg-purple-600/50'
+                  : 'border-cyan-400/75 bg-cyan-500/25 text-cyan-100 shadow-[0_0_10px_rgba(56,189,248,0.35)] hover:bg-cyan-500/40'
+              }`}
+            >
+              <span>
+                {tekRifleMode === 'tranq'
+                  ? '💤 Chế độ: Xung Gây Mê (400 Torpor) • [R] Đổi sang Plasma'
+                  : '⚡ Chế độ: Plasma (450 DMG) • [R] Đổi sang Gây mê'}
+              </span>
+            </button>
           )}
         </div>
       )}

@@ -59,6 +59,7 @@ import {
   TamedDinoMarker,
   TamedDinoSummary,
   TargetHint,
+  TekRifleMode,
   TemperatureStatus,
   TrapHint,
   WildSovereignMarker,
@@ -414,6 +415,7 @@ interface GameStoreState {
   activeHotbarIndex: number | null;
   preferredArrow: BowAmmoKey;
   preferredRifleAmmo: RifleAmmoKey;
+  tekRifleMode: TekRifleMode;
   isInventoryOpen: boolean;
   isSettingsOpen: boolean;
   isSpyglassZoomed: boolean;
@@ -629,6 +631,8 @@ interface GameStoreState {
   setPreferredArrow: (ammo: BowAmmoKey) => void;
   togglePreferredRifleAmmo: () => void;
   setPreferredRifleAmmo: (ammo: RifleAmmoKey) => void;
+  toggleTekRifleMode: () => void;
+  setTekRifleMode: (mode: TekRifleMode) => void;
   toggleActiveWeaponAmmo: () => void;
   setBowDrawProgress: (progress: number) => void;
   tickSpoilTimers: (dt: number) => void;
@@ -699,6 +703,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeHotbarIndex: 0,
   preferredArrow: 'tranq_arrow',
   preferredRifleAmmo: 'tranq_dart',
+  tekRifleMode: 'plasma',
   isInventoryOpen: false,
   isSettingsOpen: false,
   isSpyglassZoomed: false,
@@ -2080,10 +2085,33 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return { bowDrawProgress: clamped };
     }),
 
+  toggleTekRifleMode: () =>
+    set((state) => {
+      const next: TekRifleMode = state.tekRifleMode === 'plasma' ? 'tranq' : 'plasma';
+      return {
+        tekRifleMode: next,
+        toasts: [
+          ...state.toasts,
+          makeToast(
+            next === 'tranq'
+              ? '💤 Súng Tek Thần Thoại: Chế độ Xung Gây Mê (400 Torpor/viên)'
+              : '⚡ Súng Tek Thần Thoại: Chế độ Plasma (450 DMG)',
+            next === 'tranq' ? 'levelup' : 'default'
+          ),
+        ].slice(-6),
+      };
+    }),
+
+  setTekRifleMode: (mode) => set({ tekRifleMode: mode }),
+
   toggleActiveWeaponAmmo: () => {
     const state = get();
     const equipped = state.getEquippedItem();
     if (!equipped) return;
+    if (equipped.itemId === 'sovereign_tek_rifle') {
+      state.toggleTekRifleMode();
+      return;
+    }
     if (equipped.itemId === 'bow' || equipped.itemId === 'crossbow') {
       const next: BowAmmoKey =
         state.preferredArrow === 'tranq_arrow' ? 'stone_arrow' : 'tranq_arrow';

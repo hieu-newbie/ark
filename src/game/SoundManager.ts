@@ -12,7 +12,7 @@ import { DinoSpecies } from '../types/game';
  */
 export type FootstepSurface = 'sand' | 'grass' | 'snow' | 'water' | 'stone';
 export type FootstepWeightClass = 'human' | 'human_sprint' | 'medium_dino' | 'giant_dino';
-export type GunSoundVariant = 'rifle' | 'shotgun' | 'assault' | 'tek';
+export type GunSoundVariant = 'rifle' | 'shotgun' | 'assault' | 'tek' | 'tek_tranq';
 export type BossAttackSoundKind = 'web' | 'boulder' | 'fire';
 export type BuildMaterialKind = 'wood' | 'stone' | 'metal';
 export type DinoVocalType = 'roar' | 'hurt' | 'bite';
@@ -1076,11 +1076,19 @@ class SoundManager {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger(`gun-${variant}`, variant === 'assault' ? 75 : 130)) return;
     const jitter = 0.95 + Math.random() * 0.1;
-    if (variant !== 'tek' && this.playOverrideIfAvailable(ctx, 'gun_shoot', 0.9, jitter)) return;
+    if (variant !== 'tek' && variant !== 'tek_tranq' && this.playOverrideIfAvailable(ctx, 'gun_shoot', 0.9, jitter)) return;
 
     const dur = variant === 'assault' ? 0.22 : 0.36;
     if (!this.tryAcquireVoiceSlot(ctx, dur)) return;
     const t = ctx.currentTime;
+
+    if (variant === 'tek_tranq') {
+      // Xung điện gây mê tần số cao đặc trưng cho Súng Tek Thần Thoại chế độ Gây Mê
+      this.spawnTone(ctx, t, 0.18, 'sine', 2650 * jitter, 920, 0.15, 0.003);
+      this.spawnTone(ctx, t + 0.012, 0.16, 'triangle', 3750 * jitter, 1480, 0.11, 0.004, 4200);
+      this.spawnNoise(ctx, 'white', t, 0.11, 'bandpass', 4200, 1800, 0.09, 2.2, 0.003);
+      return;
+    }
 
     if (variant === 'tek') {
       this.spawnTone(ctx, t, 0.22, 'sawtooth', 1420 * jitter, 240, 0.16, 0.004, 2400);

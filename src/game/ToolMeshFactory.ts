@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ToolItemKey } from '../types/game';
 import { createSharedFecesMesh } from './ModelBuilder';
-import { getProceduralTextures } from './TextureGenerator';
+import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 
 export interface ToolMeshRig {
   group: THREE.Group;
@@ -660,7 +660,7 @@ export function createArrowProjectileMesh(isTranq = false): THREE.Group {
 
 /** Tạo đạn Súng trường / Phi tiêu tẩm độc / Đạn gây mê siêu cấp / Tia Tek Plasma 3D hướng +Z */
 export function createRifleProjectileMesh(
-  variant: 'bullet' | 'dart' | 'shocking_dart' | 'plasma'
+  variant: 'bullet' | 'dart' | 'shocking_dart' | 'plasma' | 'plasma_tranq'
 ): THREE.Group {
   const proj = new THREE.Group();
   if (variant === 'shocking_dart') {
@@ -700,21 +700,37 @@ export function createRifleProjectileMesh(
     tail.rotation.x = -Math.PI / 2;
     tail.position.z = -0.24;
     proj.add(body, tip, tail);
-  } else if (variant === 'plasma') {
-    const core = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.045, 0.045, 0.9, 6),
-      new THREE.MeshBasicMaterial({ color: 0xe0f2fe })
+  } else if (variant === 'plasma' || variant === 'plasma_tranq') {
+    const isTranqPulse = variant === 'plasma_tranq';
+    const coreMat = MaterialCache.getOrCreate(
+      isTranqPulse ? 'proj-plasma-tranq-core' : 'proj-plasma-core',
+      () => {
+        const m = new THREE.MeshBasicMaterial({
+          color: isTranqPulse ? 0xf3e8ff : 0xe0f2fe,
+        });
+        m.userData = { isSharedCachedMat: true };
+        return m;
+      }
     );
+    const glowMat = MaterialCache.getOrCreate(
+      isTranqPulse ? 'proj-plasma-tranq-glow' : 'proj-plasma-glow',
+      () => {
+        const m = new THREE.MeshBasicMaterial({
+          color: isTranqPulse ? 0xa855f7 : 0x38bdf8,
+          transparent: true,
+          opacity: isTranqPulse ? 0.78 : 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        m.userData = { isSharedCachedMat: true };
+        return m;
+      }
+    );
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.9, 6), coreMat);
     core.rotation.x = Math.PI / 2;
     const glow = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.09, 1.15, 6),
-      new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
+      new THREE.CylinderGeometry(isTranqPulse ? 0.1 : 0.09, isTranqPulse ? 0.1 : 0.09, 1.18, 6),
+      glowMat
     );
     glow.rotation.x = Math.PI / 2;
     proj.add(core, glow);

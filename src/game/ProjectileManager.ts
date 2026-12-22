@@ -97,16 +97,17 @@ export class ProjectileManager {
     instantTorpor: number,
     torporDot: number,
     torporDotDuration: number,
-    variant: 'bullet' | 'dart' | 'shocking_dart' | 'plasma',
+    variant: 'bullet' | 'dart' | 'shocking_dart' | 'plasma' | 'plasma_tranq',
     weaponId: ToolItemKey = 'longneck_rifle',
     splashRadius = 0,
     ignoreDinoId?: string,
     visualOnly = false
   ): void {
+    const isPlasmaLike = variant === 'plasma' || variant === 'plasma_tranq';
     const mesh = createRifleProjectileMesh(variant);
     const pos = origin.clone();
     const vel = direction.clone().normalize().multiplyScalar(speed);
-    if (variant !== 'plasma') {
+    if (!isPlasmaLike) {
       vel.y += 0.32;
     }
 
@@ -116,7 +117,7 @@ export class ProjectileManager {
 
     this.group.add(mesh);
     this.projectiles.push({
-      kind: variant === 'plasma' ? 'plasma' : 'rifle',
+      kind: isPlasmaLike ? 'plasma' : 'rifle',
       weaponId,
       mesh,
       position: pos,
@@ -126,7 +127,9 @@ export class ProjectileManager {
       torporDot,
       torporDotDuration,
       colorHex:
-        variant === 'plasma'
+        variant === 'plasma_tranq'
+          ? 0xa855f7
+          : variant === 'plasma'
           ? 0x38bdf8
           : variant === 'shocking_dart'
           ? 0x22d3ee
@@ -134,7 +137,7 @@ export class ProjectileManager {
           ? 0x4ade80
           : 0xfde047,
       splashRadius,
-      allowUnderwater: variant === 'plasma',
+      allowUnderwater: isPlasmaLike,
       ownerMountId: ignoreDinoId,
       visualOnly,
       stuck: false,
@@ -355,16 +358,41 @@ export class ProjectileManager {
               proj.ownerMountId
             );
           } else if (proj.kind === 'plasma') {
-            dinos.damageDino(hitDino.id, proj.damage, 0, 'tek_rifle', 1);
-            if (proj.splashRadius > 0) {
-              dinos.applyElementalSplash(
-                proj.position,
-                proj.splashRadius,
-                Math.round(proj.damage * 0.45),
-                0,
-                proj.colorHex,
-                proj.ownerMountId ?? hitDino.id
+            if (proj.torpor > 0) {
+              // Xung Điện Gây Mê từ Súng Tek Thần Thoại (400 Torpor, bắn trúng đầu x1.2 = 480 Torpor)
+              const isHeadshot = dinos.isProjectileHeadshot(hitDino, proj.position);
+              const appliedTorpor = isHeadshot ? Math.round(proj.torpor * 1.2) : proj.torpor;
+              dinos.damageDino(
+                hitDino.id,
+                proj.damage,
+                appliedTorpor,
+                proj.weaponId ?? 'sovereign_tek_rifle',
+                1
               );
+              dinos.spawnTekImpactBurst(proj.position, proj.colorHex, isHeadshot);
+              if (
+                isHeadshot &&
+                hitDino.aiState !== 'dead' &&
+                hitDino.aiState !== 'unconscious' &&
+                hitDino.variant !== 'alpha' &&
+                hitDino.species !== 'apex_sovereign'
+              ) {
+                useGameStore
+                  .getState()
+                  .pushNotice(`🎯 Trúng đầu! +${appliedTorpor} Torpor`, 'levelup');
+              }
+            } else {
+              dinos.damageDino(hitDino.id, proj.damage, 0, proj.weaponId ?? 'tek_rifle', 1);
+              if (proj.splashRadius > 0) {
+                dinos.applyElementalSplash(
+                  proj.position,
+                  proj.splashRadius,
+                  Math.round(proj.damage * 0.45),
+                  0,
+                  proj.colorHex,
+                  proj.ownerMountId ?? hitDino.id
+                );
+              }
             }
           } else if (proj.kind === 'rifle') {
             dinos.damageDino(
@@ -405,17 +433,22 @@ export class ProjectileManager {
           const hitNode = world.findProjectileHit(proj.position);
           if (hitNode) {
             if (proj.kind === 'elemental' || proj.kind === 'plasma') {
-              const sRad = proj.splashRadius > 0 ? proj.splashRadius : 3.5;
-              const sDmg = proj.kind === 'plasma' ? Math.round(proj.damage * 0.5) : proj.damage;
-              dinos.applyElementalSplash(
-                proj.position,
-                sRad,
-                sDmg,
-                proj.torpor,
-                proj.colorHex,
-                proj.ownerMountId
-              );
-              bosses?.tryProjectileHit(proj.position, sDmg, sRad);
+              if (proj.kind === 'plasma' && proj.torpor > 0) {
+                // Xung Gây Mê bắn trúng cây/đá chỉ tạo vòng tia tím nhỏ (không gây sát thương nổ lan)
+                dinos.spawnTekImpactBurst(proj.position, proj.colorHex, false);
+              } else {
+                const sRad = proj.splashRadius > 0 ? proj.splashRadius : 3.5;
+                const sDmg = proj.kind === 'plasma' ? Math.round(proj.damage * 0.5) : proj.damage;
+                dinos.applyElementalSplash(
+                  proj.position,
+                  sRad,
+                  sDmg,
+                  proj.torpor,
+                  proj.colorHex,
+                  proj.ownerMountId
+                );
+                bosses?.tryProjectileHit(proj.position, sDmg, sRad);
+              }
               this.removeAt(i);
             } else if (proj.kind === 'rifle') {
               this.removeAt(i);

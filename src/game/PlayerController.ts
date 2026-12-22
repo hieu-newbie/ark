@@ -68,7 +68,8 @@ export interface NetPlayerShotPayload {
   dy: number;
   dz: number;
   speed: number;
-  variant?: 'bullet' | 'dart' | 'shocking_dart' | 'plasma';
+  variant?: 'bullet' | 'dart' | 'shocking_dart' | 'plasma' | 'plasma_tranq';
+  fireMode?: 'plasma' | 'tranq';
   isTranq?: boolean;
   ignoreDinoId?: string | null;
 }
@@ -1425,23 +1426,30 @@ export class PlayerController {
           }
         } else if (this.equippedToolId === 'tek_rifle' || this.equippedToolId === 'sovereign_tek_rifle') {
           const isSovereign = this.equippedToolId === 'sovereign_tek_rifle';
+          const isTranqPulse = isSovereign && store.tekRifleMode === 'tranq';
+          const fireModes = ITEMS.sovereign_tek_rifle.fireModes;
           attackStaminaCost = isSovereign ? 2 : 3;
           computeMuzzleOrigin(1.25);
-          const baseDmg = isSovereign
-            ? ITEMS.sovereign_tek_rifle.damage ?? 450
-            : ITEMS.tek_rifle.damage ?? 140;
-          const plasmaDmg = Math.round(baseDmg * store.stats.meleeMultiplier);
+          const shotDmg = isTranqPulse
+            ? fireModes?.tranqMode.damage ?? 15
+            : Math.round(
+                (isSovereign
+                  ? fireModes?.plasmaMode.damage ?? ITEMS.sovereign_tek_rifle.damage ?? 450
+                  : ITEMS.tek_rifle.damage ?? 140) * store.stats.meleeMultiplier
+              );
+          const shotTorpor = isTranqPulse ? fireModes?.tranqMode.torpor ?? 400 : 0;
+          const shotVariant = isTranqPulse ? 'plasma_tranq' : 'plasma';
           this.projectiles.fireRifleShot(
             this.arrowOrigin,
             this.camLookDir,
             isSovereign ? 128 : 108,
-            plasmaDmg,
+            shotDmg,
+            shotTorpor,
             0,
             0,
-            0,
-            'plasma',
+            shotVariant,
             this.equippedToolId,
-            isSovereign ? 4.2 : 2.8
+            isTranqPulse ? 0 : isSovereign ? 4.2 : 2.8
           );
           this.muzzleFlashTimer = 0.07;
           this.onLocalShotFired?.({
@@ -1453,10 +1461,12 @@ export class PlayerController {
             dy: this.camLookDir.y,
             dz: this.camLookDir.z,
             speed: isSovereign ? 128 : 108,
-            variant: 'plasma',
+            variant: shotVariant,
+            fireMode: isTranqPulse ? 'tranq' : 'plasma',
+            isTranq: isTranqPulse,
             ignoreDinoId: null,
           });
-          soundManager.playGunShoot('tek');
+          soundManager.playGunShoot(isTranqPulse ? 'tek_tranq' : 'tek');
           if (!isSovereign) {
             store.damageEquippedTool(1);
           }
@@ -2359,24 +2369,31 @@ export class PlayerController {
 
     if (weaponId === 'tek_rifle' || weaponId === 'sovereign_tek_rifle') {
       const isSovereign = weaponId === 'sovereign_tek_rifle';
+      const isTranqPulse = isSovereign && store.tekRifleMode === 'tranq';
+      const fireModes = ITEMS.sovereign_tek_rifle.fireModes;
       this.attackCooldown = isSovereign ? 0.24 : 0.28;
       this.muzzleFlashTimer = 0.07;
       this.gunRecoilTimer = 0.12;
-      const baseDmg = isSovereign
-        ? ITEMS.sovereign_tek_rifle.damage ?? 450
-        : ITEMS.tek_rifle.damage ?? 140;
-      const plasmaDmg = Math.round(baseDmg * store.stats.meleeMultiplier);
+      const shotDmg = isTranqPulse
+        ? fireModes?.tranqMode.damage ?? 15
+        : Math.round(
+            (isSovereign
+              ? fireModes?.plasmaMode.damage ?? ITEMS.sovereign_tek_rifle.damage ?? 450
+              : ITEMS.tek_rifle.damage ?? 140) * store.stats.meleeMultiplier
+          );
+      const shotTorpor = isTranqPulse ? fireModes?.tranqMode.torpor ?? 400 : 0;
+      const shotVariant = isTranqPulse ? 'plasma_tranq' : 'plasma';
       this.projectiles.fireRifleShot(
         this.arrowOrigin,
         this.aimFireDir,
         isSovereign ? 130 : 110,
-        plasmaDmg,
+        shotDmg,
+        shotTorpor,
         0,
         0,
-        0,
-        'plasma',
+        shotVariant,
         weaponId,
-        isSovereign ? 4.2 : 2.8,
+        isTranqPulse ? 0 : isSovereign ? 4.2 : 2.8,
         ignoreId
       );
       this.onLocalShotFired?.({
@@ -2388,10 +2405,12 @@ export class PlayerController {
         dy: this.aimFireDir.y,
         dz: this.aimFireDir.z,
         speed: isSovereign ? 130 : 110,
-        variant: 'plasma',
+        variant: shotVariant,
+        fireMode: isTranqPulse ? 'tranq' : 'plasma',
+        isTranq: isTranqPulse,
         ignoreDinoId: ignoreId,
       });
-      soundManager.playGunShoot('tek');
+      soundManager.playGunShoot(isTranqPulse ? 'tek_tranq' : 'tek');
       if (!isSovereign) {
         store.damageEquippedTool(1);
       }

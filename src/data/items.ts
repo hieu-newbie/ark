@@ -711,15 +711,19 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     name: 'Súng Trường Tek Thần Thoại',
     shortName: 'Tek Thần Thoại',
     description:
-      'Vũ khí Thần Thoại rơi từ Titan Chúa Tể (150k HP): bắn chùm plasma dung nham 450 sát thương/phát, tự hồi năng lượng vô hạn, KHÔNG tốn đạn!',
+      'Đỉnh cao công nghệ Cấp 100: tự chế tạo Súng Tek Thần Thoại năng lượng vô hạn không tốn đạn. Hỗ trợ 2 chế độ: Plasma Hủy Diệt (450 sát thương) và Xung Điện Gây Mê (400 Torpor/viên)!',
     category: 'weapon',
     stackable: false,
     weight: 4.0,
     maxDurability: 500,
     damage: 450,
-    torpor: 0,
+    torpor: 400,
     reach: 6.0,
     isRanged: true,
+    fireModes: {
+      plasmaMode: { damage: 450, torpor: 0, color: '#38bdf8' },
+      tranqMode: { damage: 15, torpor: 400, color: '#a855f7' },
+    },
     accentColor: 'text-amber-300',
   },
   sovereign_tek_blade: {

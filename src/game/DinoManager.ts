@@ -123,6 +123,7 @@ export interface DinoEntity {
   trapLockY: number;
   trapLockZ: number;
   lastTorporHitTimer: number;
+  koShieldUntil: number; // Chặn sát thương dư trong 0.8s ngay sau khi gục ngất để bảo vệ hiệu quả thuần hóa
   waterBuffTimer: number;
   rallyBuffTimer: number;
   skillCooldown: number;
@@ -1438,6 +1439,7 @@ export class DinoManager {
       trapLockY: y,
       trapLockZ: z,
       lastTorporHitTimer: 10,
+      koShieldUntil: -Infinity,
       waterBuffTimer: 0,
       rallyBuffTimer: 0,
       skillCooldown: 0,
@@ -2176,6 +2178,31 @@ export class DinoManager {
     return null;
   }
 
+  /** Kiểm tra phát đạn có trúng vùng đầu khủng long hay không (nhân 1.2x Torpor = 480 cho Xung Gây Mê Tek) */
+  public isProjectileHeadshot(dino: DinoEntity, hitPoint: THREE.Vector3): boolean {
+    if (dino.aiState === 'dead' || dino.aiState === 'unconscious') return false;
+    const scale = dino.variant === 'alpha' ? 1.15 : 1;
+    const h = Math.max(0.8, dino.actualHeight * scale);
+    const relY = (hitPoint.y - dino.position.y) / h;
+    if (relY < 0.62) return false;
+    const dx = hitPoint.x - dino.position.x;
+    const dz = hitPoint.z - dino.position.z;
+    const horizLen = Math.hypot(dx, dz);
+    if (horizLen < 0.05) return true;
+    const fwdX = Math.sin(dino.yaw);
+    const fwdZ = Math.cos(dino.yaw);
+    const dot = (dx * fwdX + dz * fwdZ) / horizLen;
+    return dot >= 0.05;
+  }
+
+  /** Vòng tia va chạm năng lượng Tek (tím điện cho Xung Gây Mê, tái sử dụng MaterialCache & 0 PointLight) */
+  public spawnTekImpactBurst(pos: THREE.Vector3, colorHex: number, heavy = false): void {
+    this.spawnHitParticles(pos, colorHex);
+    if (heavy) {
+      this.spawnHitParticles(pos, 0xe879f9);
+    }
+  }
+
   public setPlayerAimTarget(dinoId: string | null, playerPos: THREE.Vector3): void {
     if (!dinoId) {
       this.playerTargetDinoId = null;
@@ -2329,9 +2356,18 @@ export class DinoManager {
       return true;
     }
 
-    // Doedicurus tự cuộn tròn tăng 70% kháng sát thương khi HP < 35%, và Giáp tự nhiên (Evolution Giga -45% ST)
+    // Bảo vệ thú vừa gục ngất: chặn sát thương dư của phát đạn nối tiếp trong 0.8s để không làm giảm hiệu quả thuần hóa!
     let effectiveDamage = hpDamage;
-    if (dino.species === 'doedicurus' && dino.isCurled) {
+    if (
+      !fromTamedAlly &&
+      dino.aiState === 'unconscious' &&
+      this.currentElapsed < dino.koShieldUntil
+    ) {
+      effectiveDamage = 0;
+    }
+
+    // Doedicurus tự cuộn tròn tăng 70% kháng sát thương khi HP < 35%, và Giáp tự nhiên (Evolution Giga -45% ST)
+    if (effectiveDamage > 0 && dino.species === 'doedicurus' && dino.isCurled) {
       effectiveDamage = Math.max(1, Math.round(effectiveDamage * 0.3));
     }
     if (cfg.damageReduction && cfg.damageReduction > 0 && effectiveDamage > 0) {
@@ -2395,8 +2431,8 @@ export class DinoManager {
       if (torporDamage > 0 || torporDot > 0) {
         store.pushNotice(
           cfg.isUltimateBoss
-            ? `👑 ${dino.displayName} miễn nhiễm hoàn toàn gây mê & không thể thu phục!`
-            : `${dino.displayName} miễn nhiễm gây mê — không thể thuần hóa!`,
+            ? `👑 ${dino.displayName}: Miễn nhiễm gây mê!`
+            : `${dino.displayName}: Miễn nhiễm gây mê!`,
           'warning'
         );
       }
@@ -2545,6 +2581,7 @@ export class DinoManager {
       dino.torpor >= dino.maxTorpor
     ) {
       dino.aiState = 'unconscious';
+      dino.koShieldUntil = this.currentElapsed + 0.8;
       dino.isFlying = false;
       dino.isCurled = false;
       dino.isBolaTrapped = false;

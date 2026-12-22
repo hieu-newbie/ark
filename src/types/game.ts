@@ -104,6 +104,7 @@ export type BowAmmoKey = 'stone_arrow' | 'tranq_arrow';
 export type RifleAmmoKey = 'rifle_ammo' | 'tranq_dart' | 'shocking_tranq_dart';
 export type ShotgunAmmoKey = 'shotgun_ammo';
 export type AmmoItemKey = BowAmmoKey | RifleAmmoKey | ShotgunAmmoKey;
+export type TekRifleMode = 'plasma' | 'tranq';
 
 /** 5 hạng Yên đa năng + 4 bộ Yên chuyên dụng cho T-Rex, Spino, Giga, Titanosaur */
 export type SaddleItemKey =
@@ -487,6 +488,10 @@ export interface ItemDefinition {
   jumpBonus?: number;
   mountDamageBonus?: number;
   saddleTier?: SaddleItemKey;
+  fireModes?: {
+    plasmaMode: { damage: number; torpor: number; color: string };
+    tranqMode: { damage: number; torpor: number; color: string };
+  };
   accentColor: string;
 }
 

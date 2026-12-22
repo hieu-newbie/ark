@@ -323,6 +323,11 @@ export class InputManager {
         } else {
           state.toggleActiveWeaponAmmo();
         }
+      } else if (e.code === 'KeyB') {
+        const equipped = state.getEquippedItem();
+        if (equipped?.itemId === 'sovereign_tek_rifle') {
+          state.toggleTekRifleMode();
+        }
       } else if (e.code === 'KeyC') {
         this.carryQueued = true;
       } else if (e.code === 'KeyT') {

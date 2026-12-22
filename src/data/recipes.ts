@@ -918,7 +918,7 @@ export const ENGRAMS: EngramDefinition[] = [
     id: 'sovereign_tek_rifle',
     name: 'Súng Trường Tek Thần Thoại',
     description:
-      'Đỉnh cao công nghệ Cấp 100: tự chế tạo Súng Tek Thần Thoại (450 sát thương plasma, năng lượng vô hạn không tốn đạn)!',
+      'Đỉnh cao công nghệ Cấp 100: tự chế tạo Súng Tek Thần Thoại năng lượng vô hạn không tốn đạn. Hỗ trợ 2 chế độ: Plasma Hủy Diệt (450 sát thương) và Xung Điện Gây Mê (400 Torpor/viên)!',
     requiredLevel: 100,
     cost: 25,
     category: 'tek',

@@ -115,6 +115,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
   const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
   const activeObeliskId = useGameStore((s) => s.activeObeliskId);
+  const tekRifleMode = useGameStore((s) => s.tekRifleMode);
+  const toggleTekRifleMode = useGameStore((s) => s.toggleTekRifleMode);
   const toggleSpyglassZoom = useGameStore((s) => s.toggleSpyglassZoom);
 
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
@@ -196,6 +198,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const holdingCryopodFilled = activeItem?.itemId === 'cryopod_filled';
   const holdingSoothingBalm = activeItem?.itemId === 'soothing_balm_x10';
   const holdingRanged = Boolean(activeItem && isRangedWeaponItem(activeItem.itemId));
+  const holdingSovereignTek = activeItem?.itemId === 'sovereign_tek_rifle';
   const holdingBowOrCrossbow =
     activeItem?.itemId === 'bow' || activeItem?.itemId === 'crossbow';
   const mountedRangedMode = Boolean(riddenDino && holdingRanged);
@@ -669,6 +672,36 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             >
               <span className="text-[14px] leading-none">🦖</span>
               <span className="text-[8px] font-extrabold leading-none mt-0.5">Cắn</span>
+            </button>
+          )}
+
+          {/* 1c. NÚT CHUYỂN CHẾ ĐỘ SÚNG TEK THẦN THOẠI (44x44px) — Cạnh cụm nút bắn phía dưới, không đè Minimap */}
+          {holdingSovereignTek && !mountedBoatSnapshot && (
+            <button
+              type="button"
+              style={{
+                right: 114,
+                bottom: 4,
+              }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                toggleTekRifleMode();
+              }}
+              aria-label="Chuyển chế độ Súng Tek Thần Thoại"
+              className={`pointer-events-auto absolute flex h-[44px] min-w-[54px] flex-col items-center justify-center rounded-2xl border-2 px-1.5 shadow-lg backdrop-blur-md active:scale-90 transition ${
+                tekRifleMode === 'tranq'
+                  ? 'border-purple-300 bg-purple-600/80 text-purple-50 shadow-purple-950/70 ring-2 ring-purple-300/60'
+                  : 'border-cyan-300 bg-cyan-600/75 text-cyan-50 shadow-cyan-950/70'
+              }`}
+            >
+              <span className="text-[12px] leading-none">
+                {tekRifleMode === 'tranq' ? '💤' : '⚡'}
+              </span>
+              <span className="text-[7.5px] font-black leading-none mt-0.5 whitespace-nowrap">
+                {tekRifleMode === 'tranq' ? '🔄 Gây mê' : '🔄 Plasma'}
+              </span>
             </button>
           )}
 
