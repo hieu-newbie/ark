@@ -36,12 +36,22 @@ export interface DinoMeshRig {
   riderSeatLocal: THREE.Vector3;
   bodyBaseY: number;
   bodyBaseScale: number;
+  scale: number;
   actualHeight: number;
+  dinoHeight: number;
   colliderRadius: number;
   visualRadius: number;
   isGlb?: boolean;
   glbRoot?: THREE.Object3D;
   glbAnimations?: THREE.AnimationClip[];
+}
+
+/**
+ * Ngưỡng độ sâu lội nước an toàn theo chiều cao đứng thực tế của từng cá thể khủng long
+ * (giữ mực nước tối đa ngang cổ/vai ~85% chiều cao, phần đầu & mũi luôn nổi trên mặt nước).
+ */
+export function computeSafeWadeDepth(dinoHeight: number): number {
+  return Math.max(1.2, dinoHeight * 0.85);
 }
 
 export interface GLBModelOverride {
@@ -4375,7 +4385,9 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
     riderSeatLocal,
     bodyBaseY,
     bodyBaseScale: scaleFactor,
+    scale: 1.0,
     actualHeight,
+    dinoHeight: actualHeight,
     colliderRadius,
     visualRadius,
   };
@@ -4428,6 +4440,8 @@ export function buildDinoModel(
   } else if (variant === 'alpha') {
     const tex = getProceduralTextures();
     rig.group.scale.setScalar(1.15);
+    rig.scale = 1.15;
+    rig.dinoHeight = rig.actualHeight * 1.15;
     rig.visualRadius *= 1.15;
     const alphaRedMat = new THREE.MeshStandardMaterial({
       color: 0xdc2626,
@@ -4686,7 +4700,9 @@ export function buildGlbDinoModel(
     riderSeatLocal,
     bodyBaseY: 0,
     bodyBaseScale: 1,
+    scale: alphaVisualMult,
     actualHeight,
+    dinoHeight: actualHeight * alphaVisualMult,
     colliderRadius,
     visualRadius,
     isGlb: true,

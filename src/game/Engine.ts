@@ -336,6 +336,9 @@ export class Engine {
     this.player.onWaterSplash = (x, z, count, scale) => {
       this.particles.emitWaterSplash(x, z, count, scale);
     };
+    this.dinos.onDinoWaterWade = (x, z, scale) => {
+      this.particles.emitWaterSplash(x, z, 4, scale);
+    };
     this.dinos.onGiantFootstep = (x, y, z, scale, biome) => {
       if (y <= WATER_LEVEL + 0.08) {
         this.particles.emitWaterSplash(x, z, 6, scale * 0.9);

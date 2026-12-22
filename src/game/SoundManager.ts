@@ -1550,6 +1550,53 @@ class SoundManager {
     }
   }
 
+  /**
+   * Tiếng lội nước trầm nhẹ cho khủng long băng qua sông nông / đầm lầy:
+   * - Giảm âm 3D theo khoảng cách
+   * - Giới hạn tần suất kích hoạt (280ms) + voice slot để cả đàn lội nước cùng lúc không bị rè âm
+   */
+  public playWaterWade(sourcePos?: SoundPosition, isLarge = false): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx) return;
+
+    const maxRange = isLarge ? 46 : 32;
+    const distGain = this.computeDistanceFactor(sourcePos, maxRange);
+    if (distGain <= 0.025) return;
+
+    if (!this.canTrigger('dino-water-wade', 280)) return;
+    const dur = isLarge ? 0.24 : 0.18;
+    if (!this.tryAcquireVoiceSlot(ctx, dur)) return;
+
+    const t = ctx.currentTime;
+    const jitter = 0.9 + Math.random() * 0.2;
+    const vol = (isLarge ? 0.125 : 0.085) * distGain;
+
+    // Tiếng rẽ nước trầm dịu (Pink Noise bandpass quét tần số xuống thấp)
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t,
+      dur,
+      'bandpass',
+      (isLarge ? 820 : 1080) * jitter,
+      (isLarge ? 260 : 380) * jitter,
+      vol * 1.35,
+      1.15,
+      0.024
+    );
+    // Độ nặng khi nhấc/đạp chân đẩy khối nước
+    this.spawnTone(
+      ctx,
+      t,
+      isLarge ? 0.16 : 0.11,
+      'sine',
+      (isLarge ? 122 : 172) * jitter,
+      isLarge ? 56 : 84,
+      vol * 0.65,
+      0.015
+    );
+  }
+
   /** Bước chân siêu trầm riêng cho Giganotosaurus (tầm 45m) và Titanosaur (tầm 65m): 65Hz -> 28Hz */
   public playColossusFootstep(sourcePos: SoundPosition, isTitanosaur: boolean): void {
     const ctx = this.getReadyCtx();

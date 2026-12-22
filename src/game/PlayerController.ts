@@ -1499,17 +1499,24 @@ export class PlayerController {
         const drain = wantsSprint ? 15 : ascending ? 9 : 4.2;
         mount.stamina = Math.max(0, mount.stamina - drain * dt);
       } else {
-        // Đi bộ trên mặt đất khi đã hạ cánh (lội được qua nước nông Đầm lầy & trượt quanh vật cản)
-        const speed = (wantsSprint ? cfg.runSpeed : cfg.walkSpeed * 1.25) * (mountEncumbered ? 0.3 : 1);
+        // Đi bộ trên mặt đất khi đã hạ cánh (lội sông nông theo chiều cao thực tế `maxSafeWadeDepth` & trượt quanh vật cản)
+        const curGround = this.world.getTerrainHeight(mount.position.x, mount.position.z);
+        const curWaterDepth = Math.max(0, this.world.waterLevel - curGround);
+        const maxSafeWadeDepth =
+          mount.maxSafeWadeDepth || Math.max(1.2, (mount.dinoHeight || mount.actualHeight) * 0.85);
+        const wadeDrag = curWaterDepth > 0.25 ? 0.85 : 1.0;
+        const speed =
+          (wantsSprint ? cfg.runSpeed : cfg.walkSpeed * 1.25) *
+          wadeDrag *
+          (mountEncumbered ? 0.3 : 1);
         if (isMoving) {
           const stepX = this.moveVec.x * speed * dt;
           const stepZ = this.moveVec.z * speed * dt;
           const nextX = mount.position.x + stepX;
           const nextZ = mount.position.z + stepZ;
-          const curGround = this.world.getTerrainHeight(mount.position.x, mount.position.z);
           const nextGround = this.world.getTerrainHeight(nextX, nextZ);
-          const minAllow = this.world.waterLevel - 1.4;
-          if (nextGround > minAllow || nextGround >= curGround) {
+          const nextWaterDepth = Math.max(0, this.world.waterLevel - nextGround);
+          if (nextWaterDepth <= maxSafeWadeDepth || nextGround >= curGround) {
             this.world.resolveDinoSlidingStep(mount.position, stepX, stepZ, mount.colliderRadius);
             this.buildings.resolveEntityCollisions(mount.position, mount.colliderRadius, cfg.sizeClass);
             actualMoveSpeed = speed;
@@ -1520,7 +1527,12 @@ export class PlayerController {
           mount.yaw += diff * Math.min(1, dt * 8);
         }
         const groundY = this.world.getTerrainHeight(mount.position.x, mount.position.z);
-        mount.position.y = Math.max(groundY, this.world.waterLevel - 1.4);
+        const groundWaterDepth = Math.max(0, this.world.waterLevel - groundY);
+        const mountHeight = mount.dinoHeight || mount.actualHeight;
+        mount.position.y =
+          groundWaterDepth <= maxSafeWadeDepth
+            ? groundY
+            : Math.max(groundY, this.world.waterLevel - mountHeight * 0.35);
         mount.stamina = Math.min(mount.maxStamina, mount.stamina + 22 * dt);
       }
     } else if (cfg.habitat === 'aquatic') {
@@ -1557,39 +1569,47 @@ export class PlayerController {
       if (wantsSprint) mount.stamina = Math.max(0, mount.stamina - 14 * dt);
       else mount.stamina = Math.min(mount.maxStamina, mount.stamina + 16 * dt);
     } else {
-      // === CƠ CHẾ CƯỠI CẠN & LƯỠNG CƯ (Spino, Castoroides, Anky, Doed, Theri, Rex, Parasaur, Raptor, Trike) ===
-      const inWater = mount.position.y < this.world.waterLevel + 0.1;
+      // === CƠ CHẾ CƯỠI CẠN & LƯỠNG CƯ (lội sông nông theo chiều cao thực tế `maxSafeWadeDepth`) ===
+      const inDungeon = this.dungeons.isInDungeon();
+      const curGround = inDungeon
+        ? this.dungeons.getArenaFloorY()
+        : this.world.getTerrainHeight(mount.position.x, mount.position.z);
+      const curWaterDepth = inDungeon ? 0 : Math.max(0, this.world.waterLevel - curGround);
+      const maxSafeWadeDepth =
+        mount.maxSafeWadeDepth || Math.max(1.2, (mount.dinoHeight || mount.actualHeight) * 0.85);
+      const inWater = !inDungeon && curWaterDepth > 0.25;
+      const isDeepWater = !inDungeon && curWaterDepth > maxSafeWadeDepth;
+
       const baseSpd =
-        inWater && cfg.canSwim && cfg.swimSpeed
+        inWater && cfg.canSwim && cfg.swimSpeed && isDeepWater
           ? wantsSprint
             ? cfg.swimSpeed * 1.2
             : cfg.swimSpeed * 0.8
           : wantsSprint
           ? cfg.runSpeed
           : cfg.walkSpeed * 1.45;
-      const speed = baseSpd * totalSpeedMult * (mountEncumbered ? 0.28 : 1);
+      // Lực cản nước -15% khi thú cạn lội sông nông, hoặc bơi chậm 0.55x nếu lỡ rơi vào nước sâu hơn đầu
+      const waterDragMult = !inWater || cfg.canSwim ? 1.0 : isDeepWater ? 0.55 : 0.85;
+      const speed = baseSpd * totalSpeedMult * waterDragMult * (mountEncumbered ? 0.28 : 1);
 
       if (isMoving) {
         const stepX = this.moveVec.x * speed * dt;
         const stepZ = this.moveVec.z * speed * dt;
         const nextX = mount.position.x + stepX;
         const nextZ = mount.position.z + stepZ;
-        const minAllowHeight = cfg.canSwim ? -12.0 : this.world.waterLevel - 1.4;
-        const curGround = this.dungeons.isInDungeon()
-          ? this.dungeons.getArenaFloorY()
-          : this.world.getTerrainHeight(mount.position.x, mount.position.z);
-        const nextGround = this.dungeons.isInDungeon()
+        const nextGround = inDungeon
           ? this.dungeons.getArenaFloorY()
           : this.world.getTerrainHeight(nextX, nextZ);
+        const nextWaterDepth = inDungeon ? 0 : Math.max(0, this.world.waterLevel - nextGround);
 
-        // Cho phép lội qua vùng nước nông Đầm lầy (tới SEA_LEVEL - 1.4) hoặc tiến ra khỏi nước sâu về phía đất cao hơn!
-        if (nextGround > minAllowHeight || nextGround >= curGround) {
+        // Cho phép lội thẳng qua sông nông / eo biển khi mực nước <= maxSafeWadeDepth, hoặc bơi (lưỡng cư), hoặc quay về đất cao hơn!
+        if (nextWaterDepth <= maxSafeWadeDepth || cfg.canSwim || nextGround >= curGround) {
           // Ưu tiên húc đổ cây & tảng đá TRƯỚC bước va chạm đối với Giganotosaurus và Titanosaur
           if (mount.species === 'giganotosaurus' || mount.species === 'titanosaur') {
             this.dinos.trampleForMountedColossus(mount, dt, speed);
             mount.position.x += stepX;
             mount.position.z += stepZ;
-          } else if (this.dungeons.isInDungeon()) {
+          } else if (inDungeon) {
             mount.position.x += stepX;
             mount.position.z += stepZ;
           } else {
@@ -1617,18 +1637,18 @@ export class PlayerController {
       mount.velocityY -= GRAVITY * dt;
       mount.position.y += mount.velocityY * dt;
 
-      const groundY = this.dungeons.isInDungeon()
+      const groundY = inDungeon
         ? this.dungeons.getArenaFloorY()
         : this.world.getTerrainHeight(mount.position.x, mount.position.z);
-      if (this.dungeons.isInDungeon()) {
+      if (inDungeon) {
         this.dungeons.clampToArena(mount.position, Math.max(2.5, mount.colliderRadius));
       }
+      const groundWaterDepth = inDungeon ? 0 : Math.max(0, this.world.waterLevel - groundY);
+      const mountHeight = mount.dinoHeight || mount.actualHeight;
       const floatFloor =
-        cfg.canSwim && !this.dungeons.isInDungeon()
-          ? Math.max(groundY, this.world.waterLevel - 0.75)
-          : !this.dungeons.isInDungeon()
-          ? Math.max(groundY, this.world.waterLevel - 1.4)
-          : groundY;
+        inDungeon || groundWaterDepth <= maxSafeWadeDepth
+          ? groundY
+          : Math.max(groundY, this.world.waterLevel - mountHeight * 0.35);
 
       if (mount.position.y <= floatFloor) {
         mount.position.y = floatFloor;
@@ -1729,7 +1749,7 @@ export class PlayerController {
 
     // Góc nhìn thứ 3 tự lùi xa theo chiều cao thực của thú cưỡi (hỗ trợ cả Giga 19.5m & Titanosaur 29.9m)
     const alphaScale = mount.variant === 'alpha' ? 1.15 : 1;
-    const dinoHeight = mount.actualHeight * alphaScale;
+    const dinoHeight = mount.dinoHeight || mount.actualHeight * alphaScale;
     const baseDistance = 5.4;
     const dist = THREE.MathUtils.clamp(
       baseDistance + dinoHeight * 1.4 + mount.colliderRadius * alphaScale * 0.55,
@@ -1752,7 +1772,12 @@ export class PlayerController {
     const groundAtMid = this.dungeons.isInDungeon()
       ? this.dungeons.getArenaFloorY()
       : this.world.getTerrainHeight(midCamX, midCamZ);
-    const minSafeCamY = Math.max(groundAtCam + 0.65, groundAtMid + 0.45);
+    // Giữ camera góc nhìn 3 luôn ở trên mặt nước (+0.8m) khi cưỡi thú cạn/lưỡng cư/bay lội qua sông
+    const minWaterCamY =
+      !this.dungeons.isInDungeon() && cfg.habitat !== 'aquatic'
+        ? this.world.waterLevel + 0.8
+        : -Infinity;
+    const minSafeCamY = Math.max(groundAtCam + 0.65, groundAtMid + 0.45, minWaterCamY);
     const camY = Math.max(
       minSafeCamY,
       anchorY + (cfg.habitat === 'aquatic' ? 0.9 : 1.1) + vert
@@ -1768,7 +1793,10 @@ export class PlayerController {
     const shakeMagRide = this.cameraShakeIntensity * shakeRatioRide * shakeRatioRide;
     this.camera.position.set(
       camX + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide : 0),
-      Math.max(camY, groundAtCam + 0.65) + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide * 0.7 : 0),
+      Math.max(
+        minSafeCamY,
+        camY + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide * 0.7 : 0)
+      ),
       camZ + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide : 0)
     );
     const lookAhead = 22 + dinoHeight * 1.4;

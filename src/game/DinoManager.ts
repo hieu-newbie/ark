@@ -32,7 +32,7 @@ import {
 } from '../types/game';
 import { getBiomeAt, getTerrainSlopeAngles, pickSpeciesForBiome } from './BiomeSystem';
 import { BuildingManager } from './BuildingManager';
-import { buildDinoMesh, buildGlbDinoModel, DinoMeshRig } from './DinoMeshFactory';
+import { buildDinoMesh, buildGlbDinoModel, computeSafeWadeDepth, DinoMeshRig } from './DinoMeshFactory';
 import { FoliageInteractor } from './FoliageSystem';
 import { ClonedGLBModel, glbModelCache } from './GLBModelCache';
 import { NetDinoHitPayload, NetDinoState } from '../network/MultiplayerManager';
@@ -157,6 +157,7 @@ export interface DinoEntity {
   walkPhase: number;
   wingPhase: number;
   footstepAcc: number;
+  wadeSplashAcc: number;
   trampleCooldown: number;
   stuckTimer: number;
   stuckRefX: number;
@@ -183,7 +184,10 @@ export interface DinoEntity {
   riderSeatLocal: THREE.Vector3;
   bodyBaseY: number;
   bodyBaseScale: number;
+  scale: number;
   actualHeight: number;
+  dinoHeight: number;
+  maxSafeWadeDepth: number;
   colliderRadius: number;
   visualRadius: number;
 
@@ -288,6 +292,7 @@ export class DinoManager {
     scale: number,
     biome: BiomeId
   ) => void;
+  public onDinoWaterWade?: (x: number, z: number, scale: number) => void;
   public onColossusFootstepTremor?: (
     x: number,
     y: number,
@@ -1367,6 +1372,7 @@ export class DinoManager {
       walkPhase: Math.random() * Math.PI * 2,
       wingPhase: Math.random() * Math.PI * 2,
       footstepAcc: Math.random() * 0.4,
+      wadeSplashAcc: Math.random() * 0.35,
       trampleCooldown: 0,
       stuckTimer: 0,
       stuckRefX: x,
@@ -1393,7 +1399,10 @@ export class DinoManager {
       riderSeatLocal: rig.riderSeatLocal,
       bodyBaseY: rig.bodyBaseY,
       bodyBaseScale: rig.bodyBaseScale,
+      scale: rig.scale,
       actualHeight: rig.actualHeight,
+      dinoHeight: rig.dinoHeight,
+      maxSafeWadeDepth: computeSafeWadeDepth(rig.dinoHeight),
       colliderRadius: rig.colliderRadius,
       visualRadius: rig.visualRadius,
       isGlb: Boolean(rig.isGlb),
@@ -1596,7 +1605,10 @@ export class DinoManager {
     dino.riderSeatLocal = newRig.riderSeatLocal;
     dino.bodyBaseY = newRig.bodyBaseY;
     dino.bodyBaseScale = newRig.bodyBaseScale;
+    dino.scale = newRig.scale;
     dino.actualHeight = newRig.actualHeight;
+    dino.dinoHeight = newRig.dinoHeight;
+    dino.maxSafeWadeDepth = computeSafeWadeDepth(newRig.dinoHeight);
     dino.colliderRadius = newRig.colliderRadius;
     dino.visualRadius = newRig.visualRadius;
     dino.isGlb = true;
@@ -6735,11 +6747,15 @@ export class DinoManager {
       if (moveSpeed > 0.05) {
         const prevPosX = dino.position.x;
         const prevPosZ = dino.position.z;
-        const probeX = dino.position.x + moveX * 3.8;
-        const probeZ = dino.position.z + moveZ * 3.8;
+        const seaLevel = this.world.waterLevel;
+        const maxSafeWadeDepth = dino.maxSafeWadeDepth;
+        const probeDist = Math.max(3.8, Math.min(7.5, dino.colliderRadius + 2.4));
+        const probeX = dino.position.x + moveX * probeDist;
+        const probeZ = dino.position.z + probeDist * moveZ;
         const probeH = this.world.getTerrainHeight(probeX, probeZ);
         const curH = this.world.getTerrainHeight(dino.position.x, dino.position.z);
-        const shallowWaterLimit = this.world.waterLevel - 1.4;
+        const curWaterDepth = Math.max(0, seaLevel - curH);
+        const nextWaterDepth = Math.max(0, seaLevel - probeH);
 
         if (cfg.habitat === 'aquatic') {
           // Thú biển bơi tự do trong đại dương vô hạn, tự quay đầu tránh lao lên cạn ở mọi quần đảo
@@ -6765,20 +6781,20 @@ export class DinoManager {
             dino.wanderDirZ = moveZ;
           }
         } else if (cfg.habitat === 'air' || cfg.habitat === 'semi_aquatic' || cfg.canSwim) {
-          // Thú bay & lưỡng cư (Spino, Sarco, Baryonyx, Kaprosuchus...) bơi/di chuyển tự do không bị chặn ở mép nước
+          // Thú bay & lưỡng cư (Spino, Sarco, Baryonyx, Kaprosuchus...) lội sông nông & bơi tự do qua biển sâu
         } else {
-          // Thú cạn: CHO PHÉP lội tự do qua nước nông Đầm lầy & Bờ biển tới độ sâu SEA_LEVEL - 1.4!
-          // Chỉ đổi hướng khi phía trước sâu hơn SEA_LEVEL - 1.4, hoặc nếu đang lỡ ở nước sâu hơn thì chủ động bơi về phía đất cao nhất!
-          if (curH < shallowWaterLimit || probeH < shallowWaterLimit) {
+          // Thú cạn: áp dụng ngưỡng lội nước theo chiều cao thực tế `maxSafeWadeDepth = Math.max(1.2, dinoHeight * 0.85)`
+          // (T-Rex, Bronto, Giga, Titanosaur... băng qua sông nông / eo biển nối đảo thoải mái khi đầu vẫn trên mặt nước!)
+          if (curWaterDepth > maxSafeWadeDepth) {
+            // Lỡ rơi vào vùng nước sâu hơn ngưỡng đầu -> nổi ở mặt nước và bơi chậm (0.55x) về phía bờ gần nhất
             const baseAng = Math.atan2(moveZ, moveX);
             let bestAng = baseAng + Math.PI;
             let highest = -Infinity;
-            const scanDist = curH < shallowWaterLimit ? 11.0 : 6.5;
             for (let k = 0; k < 8; k++) {
               const a = baseAng + (k / 8) * Math.PI * 2;
               const hTest = this.world.getTerrainHeight(
-                dino.position.x + Math.cos(a) * scanDist,
-                dino.position.z + Math.sin(a) * scanDist
+                dino.position.x + Math.cos(a) * 12.0,
+                dino.position.z + Math.sin(a) * 12.0
               );
               if (hTest > highest) {
                 highest = hTest;
@@ -6789,6 +6805,38 @@ export class DinoManager {
             moveZ = Math.sin(bestAng);
             dino.wanderDirX = moveX;
             dino.wanderDirZ = moveZ;
+            moveSpeed *= 0.55;
+          } else if (nextWaterDepth > maxSafeWadeDepth) {
+            // Phía trước là biển sâu vượt quá chiều cao đầu -> rẽ dọc bờ hoặc tìm đoạn sông nông hơn để đi qua
+            const baseAng = Math.atan2(moveZ, moveX);
+            const scanDist = Math.max(6.5, dino.colliderRadius + 3.5);
+            let bestAng = baseAng + Math.PI;
+            let bestScore = -Infinity;
+            for (let k = 0; k < 8; k++) {
+              const a = baseAng + (k / 8) * Math.PI * 2;
+              const candX = Math.cos(a);
+              const candZ = Math.sin(a);
+              const hTest = this.world.getTerrainHeight(
+                dino.position.x + candX * scanDist,
+                dino.position.z + candZ * scanDist
+              );
+              const candDepth = Math.max(0, seaLevel - hTest);
+              const align = candX * moveX + candZ * moveZ;
+              // Ưu tiên hướng đi an toàn (depth <= maxSafeWadeDepth) và ít phải quay ngược nhất để men bờ / tìm khúc cạn
+              const score =
+                (candDepth <= maxSafeWadeDepth ? 20 + align * 4 : -candDepth * 2) + hTest * 0.5;
+              if (score > bestScore) {
+                bestScore = score;
+                bestAng = a;
+              }
+            }
+            moveX = Math.cos(bestAng);
+            moveZ = Math.sin(bestAng);
+            dino.wanderDirX = moveX;
+            dino.wanderDirZ = moveZ;
+          } else if (curWaterDepth > 0.25) {
+            // Lực cản nhẹ của nước (-15%) khi thú cạn lội qua sông nông / đầm lầy
+            moveSpeed *= 0.85;
           }
         }
 
@@ -6835,7 +6883,7 @@ export class DinoManager {
             if (movedDist < 0.2) {
               const turnDelta = (Math.PI * 0.5 + Math.random() * Math.PI * 0.5) * (Math.random() < 0.5 ? 1 : -1);
               let escapeAng = dino.yaw + turnDelta;
-              // Chọn hướng thông thoáng có mặt đất cao hơn ngưỡng nước sâu
+              // Chọn hướng thông thoáng phù hợp với ngưỡng độ sâu lội nước của chính loài này
               let bestScore = -Infinity;
               for (let k = 0; k < 6; k++) {
                 const cand = escapeAng + (k * Math.PI) / 3;
@@ -6843,7 +6891,12 @@ export class DinoManager {
                   dino.position.x + Math.sin(cand) * 5.0,
                   dino.position.z + Math.cos(cand) * 5.0
                 );
-                const validLand = cfg.habitat === 'aquatic' ? hCand < -0.6 : hCand >= shallowWaterLimit;
+                const validLand =
+                  cfg.habitat === 'aquatic'
+                    ? hCand < -0.6
+                    : cfg.habitat === 'semi_aquatic' || cfg.canSwim || cfg.habitat === 'air'
+                    ? true
+                    : seaLevel - hCand <= maxSafeWadeDepth;
                 const score = (validLand ? 10 : 0) + (cfg.habitat === 'aquatic' ? -hCand : hCand);
                 if (score > bestScore) {
                   bestScore = score;
@@ -6921,6 +6974,7 @@ export class DinoManager {
         }
       } else {
         const groundY = this.world.getTerrainHeight(dino.position.x, dino.position.z);
+        const groundWaterDepth = Math.max(0, this.world.waterLevel - groundY);
         if (cfg.habitat === 'aquatic') {
           const targetY = Math.min(this.world.waterLevel - 0.85, Math.max(groundY + 1.0, -2.2));
           dino.position.y += (targetY - dino.position.y) * Math.min(1, dt * 3);
@@ -6931,10 +6985,22 @@ export class DinoManager {
               : Math.max(groundY + 5.5, dino.targetAltitude);
           dino.position.y += (desiredY - dino.position.y) * Math.min(1, dt * 2.4);
         } else if (cfg.habitat === 'semi_aquatic' || cfg.canSwim) {
-          dino.position.y = Math.max(groundY, this.world.waterLevel - 0.55);
+          // Lưỡng cư đi sát đáy khi nước nông (<= maxSafeWadeDepth) và nổi bơi mượt ở mực SEA_LEVEL - dinoHeight * 0.35 khi ra sâu
+          if (groundWaterDepth <= dino.maxSafeWadeDepth) {
+            dino.position.y = groundY;
+          } else {
+            const swimY = Math.max(groundY, this.world.waterLevel - dino.dinoHeight * 0.35);
+            dino.position.y += (swimY - dino.position.y) * Math.min(1, dt * 6);
+          }
         } else {
-          // Thú cạn lội qua nước nông Đầm lầy / Bờ biển tự bám mặt đất bên dưới lớp nước (tới ngưỡng SEA_LEVEL - 1.4)
-          dino.position.y = Math.max(groundY, this.world.waterLevel - 1.4);
+          // Thú cạn đi bình thường trên đáy sông khi nước chưa ngập quá cổ/vai (waterDepth <= maxSafeWadeDepth)
+          if (groundWaterDepth <= dino.maxSafeWadeDepth) {
+            dino.position.y = groundY;
+          } else {
+            // Lỡ rơi xuống vùng sâu hơn ngưỡng đầu -> nổi trên mặt nước (SEA_LEVEL - dinoHeight * 0.35) để bơi chậm về bờ
+            const swimY = Math.max(groundY, this.world.waterLevel - dino.dinoHeight * 0.35);
+            dino.position.y += (swimY - dino.position.y) * Math.min(1, dt * 5);
+          }
         }
       }
 
@@ -7072,19 +7138,25 @@ export class DinoManager {
     const cfg = DINO_SPECIES[dino.species];
     const isDown = dino.aiState === 'unconscious' || dino.aiState === 'dead';
 
-    // Bóng tiếp xúc (Contact Shadow) bám sát độ dốc mặt đất (kể cả mức đồ họa Thấp), mờ dần khi thú bay lên cao
+    // Bóng tiếp xúc (Contact Shadow) bám sát độ dốc mặt đất (kể cả mức đồ họa Thấp), ẩn khi đang lội sâu dưới nước hoặc thú bay
+    const terrainYAtDino = this.world.getTerrainHeight(dino.position.x, dino.position.z);
+    const wadeDepthAtDino = Math.max(0, this.world.waterLevel - terrainYAtDino);
     let cachedGroundY = dino.position.y;
-    if (dino.aiState === 'shoulder' || cfg.habitat === 'aquatic') {
+    if (
+      dino.aiState === 'shoulder' ||
+      cfg.habitat === 'aquatic' ||
+      (!dino.isFlying && wadeDepthAtDino > 0.25)
+    ) {
       dino.blobShadow.visible = false;
+      cachedGroundY = terrainYAtDino;
     } else {
       dino.blobShadow.visible = true;
-      const terrainY = this.world.getTerrainHeight(dino.position.x, dino.position.z);
-      cachedGroundY = Math.max(terrainY, this.world.waterLevel + 0.04);
+      cachedGroundY = Math.max(terrainYAtDino, this.world.waterLevel + 0.04);
       const scale = dino.variant === 'alpha' ? 1.15 : 1;
       const alt = Math.max(0, dino.position.y - cachedGroundY);
       dino.blobShadow.position.y = -alt / scale + 0.06;
 
-      if (terrainY >= this.world.waterLevel - 0.1 && alt < 1.5) {
+      if (terrainYAtDino >= this.world.waterLevel - 0.1 && alt < 1.5) {
         const { pitchX, rollZ } = getTerrainSlopeAngles(dino.position.x, dino.position.z);
         const cosY = Math.cos(dino.yaw);
         const sinY = Math.sin(dino.yaw);
@@ -7102,6 +7174,28 @@ export class DinoManager {
         0.14,
         0.74
       );
+    }
+
+    // Hạt bọt nước / gợn sóng từ Particle Pool (0 cấp phát mới) & tiếng lội nước trầm có giới hạn tần suất cho mọi loài lội qua nước (waterDepth > 0.25)
+    if (
+      !isDown &&
+      !dino.isFlying &&
+      cfg.habitat !== 'aquatic' &&
+      dino.group.visible &&
+      moveSpeed > 0.4 &&
+      wadeDepthAtDino > 0.25
+    ) {
+      dino.wadeSplashAcc += dt * (0.95 + Math.min(2.2, moveSpeed * 0.2));
+      if (dino.wadeSplashAcc >= 1.0) {
+        dino.wadeSplashAcc -= 1.0;
+        const pDx = dino.position.x - this.lastPlayerPos.x;
+        const pDz = dino.position.z - this.lastPlayerPos.z;
+        if (pDx * pDx + pDz * pDz <= 55 * 55) {
+          const splashScale = THREE.MathUtils.clamp(dino.colliderRadius * 0.52, 0.55, 2.6);
+          this.onDinoWaterWade?.(dino.position.x, dino.position.z, splashScale);
+          soundManager.playWaterWade(dino.position, cfg.sizeClass === 'large');
+        }
+      }
     }
 
     // Bụi đất tung lên (hoặc bọt nước khi lội) + Rung chấn bước chân cho Giganotosaurus (45m) & Titanosaur (65m)
