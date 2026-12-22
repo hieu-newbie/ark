@@ -4544,6 +4544,33 @@ export class DinoManager {
     };
   }
 
+  /** Kiểm tra người chơi có đang trong giao tranh (bị quái đuổi/cắn hoặc đàn thú đang đánh) để tránh Auto-Save giữa trận */
+  public isPlayerInActiveCombat(playerPos: THREE.Vector3): boolean {
+    if (this.lastAttackedDinoTimer > 0 && this.lastAttackedDinoId) return true;
+    if (
+      this.lastAttackerDinoId &&
+      this.currentElapsed - this.lastAttackedPlayerTime <= 6
+    ) {
+      return true;
+    }
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (d.hp <= 0 || d.aiState === 'dead' || d.aiState === 'unconscious') continue;
+      if (d.tamed && d.combatTargetId) return true;
+      if (
+        !d.tamed &&
+        !d.isUnclaimed &&
+        (d.aiState === 'chase' || d.aiState === 'attack') &&
+        d.aggroTargetType === 'player'
+      ) {
+        const dx = d.position.x - playerPos.x;
+        const dz = d.position.z - playerPos.z;
+        if (dx * dx + dz * dz <= 38 * 38) return true;
+      }
+    }
+    return false;
+  }
+
   /** Ghi nhận khủng long hoang dã vừa gây sát thương lên người chơi hoặc thú người chơi đang cưỡi (duy trì 12 giây) */
   private recordPlayerAttacker(attacker: DinoEntity, nowSec: number): void {
     if (

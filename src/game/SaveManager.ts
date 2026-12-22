@@ -460,13 +460,145 @@ export function validateSaveData(
   return { ok: true, data };
 }
 
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+/**
+ * Thu gọn dữ liệu lưu: chỉ giữ các thực thể động (player, túi đồ, worldSeed, thú đã thuần,
+ * công trình/hòm đồ, bẫy, thuyền) — TUYỆT ĐỐI không lưu lưới địa hình hay cỏ/đá mặc định.
+ * Làm tròn tọa độ 2 chữ số thập phân để giảm kích thước chuỗi JSON và tốc độ ghi localStorage.
+ */
+export function compactSaveData(data: ArkSaveData): ArkSaveData {
+  return {
+    version: 1,
+    savedAt: data.savedAt,
+    worldSeed: data.worldSeed ?? DEFAULT_WORLD_SEED,
+    dayCount: data.dayCount,
+    timeOfDay: round2(data.timeOfDay),
+    settings: data.settings,
+    player: {
+      ...data.player,
+      position: {
+        x: round2(data.player.position.x),
+        y: round2(data.player.position.y),
+        z: round2(data.player.position.z),
+      },
+      yaw: round2(data.player.yaw),
+      pitch: round2(data.player.pitch),
+    },
+    tamedDinos: data.tamedDinos.map((d) => ({
+      ...d,
+      hp: Math.round(d.hp),
+      stamina: Math.round(d.stamina),
+      position: {
+        x: round2(d.position.x),
+        y: round2(d.position.y),
+        z: round2(d.position.z),
+      },
+      yaw: round2(d.yaw),
+    })),
+    wildTamingDinos: (data.wildTamingDinos ?? []).map((w) => ({
+      ...w,
+      hp: Math.round(w.hp),
+      torpor: Math.round(w.torpor),
+      position: {
+        x: round2(w.position.x),
+        y: round2(w.position.y),
+        z: round2(w.position.z),
+      },
+      yaw: round2(w.yaw),
+    })),
+    buildings: data.buildings.map((b) => ({
+      ...b,
+      position: {
+        x: round2(b.position.x),
+        y: round2(b.position.y),
+        z: round2(b.position.z),
+      },
+      rotationY: round2(b.rotationY),
+    })),
+    traps: data.traps.map((t) => ({
+      ...t,
+      position: {
+        x: round2(t.position.x),
+        y: round2(t.position.y),
+        z: round2(t.position.z),
+      },
+      rotationY: round2(t.rotationY),
+    })),
+    boats: (data.boats ?? []).map((bt) => ({
+      ...bt,
+      hp: Math.round(bt.hp),
+      position: {
+        x: round2(bt.position.x),
+        y: round2(bt.position.y),
+        z: round2(bt.position.z),
+      },
+      yaw: round2(bt.yaw),
+    })),
+  };
+}
+
 export function saveToLocalStorage(data: ArkSaveData): boolean {
   try {
-    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(data));
+    const compact = compactSaveData(data);
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(compact));
     return true;
   } catch {
     return false;
   }
+}
+
+type IdleCallbackWindow = Window & {
+  requestIdleCallback?: (
+    cb: (deadline: { didTimeout: boolean; timeRemaining: () => number }) => void,
+    options?: { timeout?: number }
+  ) => number;
+  cancelIdleCallback?: (id: number) => void;
+};
+
+/**
+ * Lưu tự động thông minh vào lúc rảnh (Idle Auto-Save):
+ * - Dùng `requestIdleCallback` (có fallback `setTimeout`) để không bao giờ chặn luồng dựng hình 3D.
+ * - Trả về hàm hủy nếu người chơi thoát game hoặc reset trước khi kịp chạy.
+ */
+export function scheduleIdleSave(
+  buildData: () => ArkSaveData,
+  onComplete?: (ok: boolean, savedAt: number) => void,
+  timeoutMs = 2500
+): () => void {
+  let cancelled = false;
+  const run = () => {
+    if (cancelled) return;
+    const data = buildData();
+    const ok = saveToLocalStorage(data);
+    if (!cancelled && onComplete) {
+      onComplete(ok, data.savedAt);
+    }
+  };
+
+  if (typeof window === 'undefined') {
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }
+
+  const idleWin = window as IdleCallbackWindow;
+  if (typeof idleWin.requestIdleCallback === 'function') {
+    const idleId = idleWin.requestIdleCallback(() => run(), { timeout: timeoutMs });
+    return () => {
+      cancelled = true;
+      idleWin.cancelIdleCallback?.(idleId);
+    };
+  }
+
+  const timerId = window.setTimeout(run, 60);
+  return () => {
+    cancelled = true;
+    window.clearTimeout(timerId);
+  };
 }
 
 export function loadFromLocalStorage(): ArkSaveData | null {

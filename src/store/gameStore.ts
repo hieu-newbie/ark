@@ -323,13 +323,14 @@ interface GameStoreState {
   isDead: boolean;
   respawnNonce: number;
   currentFps: number;
+  currentFrameMs: number;
   targetHint: TargetHint | null;
   toasts: PickupToast[];
 
   // Điều hướng, cài đặt & Multiplier
   startGame: () => void;
   returnToMenu: () => void;
-  setCurrentFps: (fps: number) => void;
+  setCurrentFps: (fps: number, frameMs?: number) => void;
   updateSettings: (partial: Partial<GameSettings>) => void;
   updateMultipliers: (partial: Partial<GameMultipliers>) => void;
   resetMultipliers: () => void;
@@ -565,6 +566,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   isDead: false,
   respawnNonce: 0,
   currentFps: 60,
+  currentFrameMs: 16,
   targetHint: null,
   toasts: [],
 
@@ -660,9 +662,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   clearChatMessages: () => set({ chatMessages: [] }),
 
-  setCurrentFps: (fps) => {
-    if (get().currentFps !== fps) {
-      set({ currentFps: fps });
+  setCurrentFps: (fps, frameMs) => {
+    const cur = get();
+    const nextMs = frameMs !== undefined ? frameMs : cur.currentFrameMs;
+    if (cur.currentFps !== fps || cur.currentFrameMs !== nextMs) {
+      set({ currentFps: fps, currentFrameMs: nextMs });
     }
   },
 

@@ -369,6 +369,36 @@ const MAX_PEBBLE_HIGH = 170;
 const MAX_SHELL_HIGH = 85;
 const MAX_BRANCH_HIGH = 90;
 
+const FLOWER_PALETTE = [
+  0xfde047, 0xfb7185, 0xf8fafc, 0xc084fc, 0x7dd3fc, 0xfb923c, 0xf43f5e, 0xa3e635,
+];
+const SHELL_PALETTE = [0xfef3c7, 0xfde2e4, 0xe2e8f0, 0xfcd5ce];
+const FOLIAGE_SLICE_BUDGET_MS = 2.0;
+
+interface FoliageRebuildJob {
+  centerX: number;
+  centerZ: number;
+  grassStep: number;
+  radSq: number;
+  minGx: number;
+  maxGx: number;
+  minGz: number;
+  maxGz: number;
+  curGx: number;
+  maxGrass: number;
+  maxFerns: number;
+  maxFlowers: number;
+  maxPebbles: number;
+  maxShells: number;
+  maxBranches: number;
+  grassCount: number;
+  fernCount: number;
+  flowerCount: number;
+  pebbleCount: number;
+  shellCount: number;
+  branchCount: number;
+}
+
 export class FoliageSystem {
   public readonly group = new THREE.Group();
 
@@ -383,6 +413,21 @@ export class FoliageSystem {
   private pebbleInstanced!: THREE.InstancedMesh;
   private shellInstanced!: THREE.InstancedMesh;
   private branchInstanced!: THREE.InstancedMesh;
+
+  // Bộ đệm staging dùng chung cho Time-Sliced Foliage Rebuild (tránh giật khung hình mỗi khi đi 10m)
+  private readonly stageGrassMat = new Float32Array(MAX_GRASS_HIGH * 16);
+  private readonly stageGrassCol = new Float32Array(MAX_GRASS_HIGH * 3);
+  private readonly stageFernMat = new Float32Array(MAX_FERN_HIGH * 16);
+  private readonly stageFernCol = new Float32Array(MAX_FERN_HIGH * 3);
+  private readonly stageFlowerMat = new Float32Array(MAX_FLOWER_HIGH * 16);
+  private readonly stageFlowerCol = new Float32Array(MAX_FLOWER_HIGH * 3);
+  private readonly stagePebbleMat = new Float32Array(MAX_PEBBLE_HIGH * 16);
+  private readonly stagePebbleCol = new Float32Array(MAX_PEBBLE_HIGH * 3);
+  private readonly stageShellMat = new Float32Array(MAX_SHELL_HIGH * 16);
+  private readonly stageShellCol = new Float32Array(MAX_SHELL_HIGH * 3);
+  private readonly stageBranchMat = new Float32Array(MAX_BRANCH_HIGH * 16);
+  private readonly stageBranchCol = new Float32Array(MAX_BRANCH_HIGH * 3);
+  private rebuildJob: FoliageRebuildJob | null = null;
 
   private quality: GraphicsQuality;
   private readonly isMobileDevice: boolean;
@@ -597,10 +642,7 @@ export class FoliageSystem {
     }
   }
 
-  public rebuildAround(centerX: number, centerZ: number): void {
-    this.lastCenterX = centerX;
-    this.lastCenterZ = centerZ;
-
+  private createRebuildJob(centerX: number, centerZ: number): FoliageRebuildJob {
     // 3 mức mật độ tối ưu nhiệt độ: Mát máy 40% • Cân bằng 60% • Đẹp tối đa 100%
     const densityMult =
       this.quality === 'high' ? 1.0 : this.quality === 'medium' ? 0.6 : 0.4;
@@ -621,248 +663,344 @@ export class FoliageSystem {
         : Math.min(maxAllowedRadius, this.isMobileDevice ? 36 : 46);
     const grassStep =
       this.quality === 'high' ? 2.08 : this.quality === 'medium' ? 2.28 : 2.52;
-    const radSq = grassRadius * grassRadius;
-
     const minGx = Math.floor((centerX - grassRadius) / grassStep);
     const maxGx = Math.ceil((centerX + grassRadius) / grassStep);
     const minGz = Math.floor((centerZ - grassRadius) / grassStep);
     const maxGz = Math.ceil((centerZ + grassRadius) / grassStep);
 
-    let grassCount = 0;
-    let fernCount = 0;
-    let flowerCount = 0;
-    let pebbleCount = 0;
-    let shellCount = 0;
-    let branchCount = 0;
+    return {
+      centerX,
+      centerZ,
+      grassStep,
+      radSq: grassRadius * grassRadius,
+      minGx,
+      maxGx,
+      minGz,
+      maxGz,
+      curGx: minGx,
+      maxGrass,
+      maxFerns,
+      maxFlowers,
+      maxPebbles,
+      maxShells,
+      maxBranches,
+      grassCount: 0,
+      fernCount: 0,
+      flowerCount: 0,
+      pebbleCount: 0,
+      shellCount: 0,
+      branchCount: 0,
+    };
+  }
 
-    const flowerPalette = [
-      0xfde047, 0xfb7185, 0xf8fafc, 0xc084fc, 0x7dd3fc, 0xfb923c, 0xf43f5e, 0xa3e635,
-    ];
-    const shellPalette = [0xfef3c7, 0xfde2e4, 0xe2e8f0, 0xfcd5ce];
+  private writeStage(
+    matBuf: Float32Array,
+    colBuf: Float32Array,
+    idx: number,
+    mat: THREE.Matrix4,
+    col: THREE.Color
+  ): void {
+    mat.toArray(matBuf, idx * 16);
+    const c3 = idx * 3;
+    colBuf[c3] = col.r;
+    colBuf[c3 + 1] = col.g;
+    colBuf[c3 + 2] = col.b;
+  }
 
-    for (let gx = minGx; gx <= maxGx; gx++) {
-      for (let gz = minGz; gz <= maxGz; gz++) {
-        const jx = (hash2D(gx, gz, 1) - 0.5) * grassStep * 1.45;
-        const jz = (hash2D(gx, gz, 2) - 0.5) * grassStep * 1.45;
-        const wx = gx * grassStep + jx;
-        const wz = gz * grassStep + jz;
+  private processJobColumn(job: FoliageRebuildJob, gx: number): void {
+    const {
+      centerX,
+      centerZ,
+      grassStep,
+      radSq,
+      minGz,
+      maxGz,
+      maxGrass,
+      maxFerns,
+      maxFlowers,
+      maxPebbles,
+      maxShells,
+      maxBranches,
+    } = job;
 
-        const dx = wx - centerX;
-        const dz = wz - centerZ;
-        const distSq = dx * dx + dz * dz;
-        if (distSq > radSq) continue;
+    for (let gz = minGz; gz <= maxGz; gz++) {
+      const jx = (hash2D(gx, gz, 1) - 0.5) * grassStep * 1.45;
+      const jz = (hash2D(gx, gz, 2) - 0.5) * grassStep * 1.45;
+      const wx = gx * grassStep + jx;
+      const wz = gz * grassStep + jz;
 
-        const wy = sampleTerrainHeight(wx, wz);
-        if (wy < 0.28) continue;
-        const biome = getBiomeAt(wx, wz);
-        if (biome === 'ocean') continue;
+      const dx = wx - centerX;
+      const dz = wz - centerZ;
+      if (dx * dx + dz * dz > radSq) continue;
 
-        const roll = hash2D(gx, gz, 3);
-        const rotY = hash2D(gx, gz, 4) * Math.PI * 2;
-        const shade = 0.86 + hash2D(gx, gz, 5) * 0.28;
-        const patch =
-          Math.sin(wx * 0.13 + wz * 0.07) * Math.cos(wz * 0.14 - wx * 0.06) +
-          Math.sin((wx - wz) * 0.06) * 0.42;
+      const wy = sampleTerrainHeight(wx, wz);
+      if (wy < 0.28) continue;
+      const biome = getBiomeAt(wx, wz);
+      if (biome === 'ocean') continue;
 
-        // 1. Cỏ tối ưu Overdraw (giảm ~25% kích thước cụm để không xếp chồng dày đặc gây nghẽn fragment shader)
-        if (grassCount < maxGrass) {
-          let spawn = false;
-          let sXZ = (0.94 + hash2D(gx, gz, 6) * 0.62) * 0.85;
-          let sY = (0.82 + hash2D(gx, gz, 7) * 0.62) * 0.88;
+      const roll = hash2D(gx, gz, 3);
+      const rotY = hash2D(gx, gz, 4) * Math.PI * 2;
+      const shade = 0.86 + hash2D(gx, gz, 5) * 0.28;
+      const patch =
+        Math.sin(wx * 0.13 + wz * 0.07) * Math.cos(wz * 0.14 - wx * 0.06) +
+        Math.sin((wx - wz) * 0.06) * 0.42;
 
-          if (biome === 'jungle') {
-            spawn = roll < 0.78;
-            sXZ *= 1.12;
-            sY *= 1.1;
-            this.color.setHex(roll < 0.5 ? 0xe0f8ca : 0xcbf0b0);
-          } else if (biome === 'beach') {
-            if (wy >= 2.2) {
-              spawn = roll < 0.76;
-              sXZ *= 1.1;
-              sY *= 1.06;
-              this.color.setHex(roll < 0.5 ? 0xe2f6be : 0xedf4ad);
-            } else if (wy >= 0.85) {
-              spawn = patch > 0.12 && roll < 0.68;
-              sXZ *= 1.04;
-              sY *= 0.92;
-              this.color.setHex(roll < 0.45 ? 0xf5eba6 : 0xd4ec9f);
-            }
-          } else if (biome === 'swamp') {
-            spawn = roll < 0.74;
-            sY *= 1.32;
-            this.color.setHex(roll < 0.5 ? 0xc2dd94 : 0xb0ce84);
-          } else if (biome === 'desert') {
-            spawn = patch > 0.24 && roll < 0.34;
-            sY *= 0.76;
-            this.color.setHex(0xeed288);
-          } else if (biome === 'snow' && wy < 16.5) {
-            spawn = patch > 0.14 && roll < 0.42;
-            sY *= 0.8;
-            this.color.setHex(0xd2e6e4);
+      // 1. Cỏ tối ưu Overdraw
+      if (job.grassCount < maxGrass) {
+        let spawn = false;
+        let sXZ = (0.94 + hash2D(gx, gz, 6) * 0.62) * 0.85;
+        let sY = (0.82 + hash2D(gx, gz, 7) * 0.62) * 0.88;
+
+        if (biome === 'jungle') {
+          spawn = roll < 0.78;
+          sXZ *= 1.12;
+          sY *= 1.1;
+          this.color.setHex(roll < 0.5 ? 0xe0f8ca : 0xcbf0b0);
+        } else if (biome === 'beach') {
+          if (wy >= 2.2) {
+            spawn = roll < 0.76;
+            sXZ *= 1.1;
+            sY *= 1.06;
+            this.color.setHex(roll < 0.5 ? 0xe2f6be : 0xedf4ad);
+          } else if (wy >= 0.85) {
+            spawn = patch > 0.12 && roll < 0.68;
+            sXZ *= 1.04;
+            sY *= 0.92;
+            this.color.setHex(roll < 0.45 ? 0xf5eba6 : 0xd4ec9f);
           }
-
-          if (spawn) {
-            this.dummy.position.set(wx, wy - 0.04, wz);
-            this.dummy.rotation.set(
-              (hash2D(gx, gz, 21) - 0.5) * 0.14,
-              rotY,
-              (hash2D(gx, gz, 22) - 0.5) * 0.14
-            );
-            this.dummy.scale.set(sXZ, sY, sXZ);
-            this.dummy.updateMatrix();
-            this.grassInstanced.setMatrixAt(grassCount, this.dummy.matrix);
-            this.color.multiplyScalar(shade);
-            this.grassInstanced.setColorAt(grassCount, this.color);
-            grassCount += 1;
-          }
+        } else if (biome === 'swamp') {
+          spawn = roll < 0.74;
+          sY *= 1.32;
+          this.color.setHex(roll < 0.5 ? 0xc2dd94 : 0xb0ce84);
+        } else if (biome === 'desert') {
+          spawn = patch > 0.24 && roll < 0.34;
+          sY *= 0.76;
+          this.color.setHex(0xeed288);
+        } else if (biome === 'snow' && wy < 16.5) {
+          spawn = patch > 0.14 && roll < 0.42;
+          sY *= 0.8;
+          this.color.setHex(0xd2e6e4);
         }
 
-        // 2. Dương xỉ tiền sử tán xòe rộng (rất đặc trưng của rừng ARK & rìa bãi biển)
-        if (fernCount < maxFerns) {
-          const rollFern = hash2D(gx, gz, 8);
-          let fernChance = 0;
-          if (biome === 'jungle') fernChance = 0.24;
-          else if (biome === 'swamp') fernChance = 0.2;
-          else if (biome === 'beach' && wy >= 1.55) fernChance = 0.15;
-          else if (biome === 'beach' && wy >= 0.95 && patch > 0.15) fernChance = 0.09;
-
-          if (rollFern < fernChance) {
-            const fScale = 0.78 + hash2D(gx, gz, 23) * 0.72;
-            const fx = wx + (hash2D(gx, gz, 24) - 0.5) * 0.9;
-            const fz = wz + (hash2D(gx, gz, 25) - 0.5) * 0.9;
-            const fy = sampleTerrainHeight(fx, fz);
-            if (fy > 0.45) {
-              this.dummy.position.set(fx, fy - 0.05, fz);
-              this.dummy.rotation.set(0, rotY + 0.7, 0);
-              this.dummy.scale.set(fScale, fScale * (0.9 + hash2D(gx, gz, 26) * 0.35), fScale);
-              this.dummy.updateMatrix();
-              this.fernInstanced.setMatrixAt(fernCount, this.dummy.matrix);
-              this.color
-                .setHex(biome === 'swamp' ? 0xb4d48c : rollFern < 0.08 ? 0xd9f5b8 : 0xc6eda8)
-                .multiplyScalar(shade);
-              this.fernInstanced.setColorAt(fernCount, this.color);
-              fernCount += 1;
-            }
-          }
-        }
-
-        // 3. Hoa dại nhiều màu xen kẽ trong thảm cỏ
-        if (
-          flowerCount < maxFlowers &&
-          (biome === 'jungle' || biome === 'swamp' || (biome === 'beach' && wy >= 1.1))
-        ) {
-          const rollFlower = hash2D(gx, gz, 9);
-          if (rollFlower < 0.115) {
-            const fScale = 0.85 + hash2D(gx, gz, 10) * 0.55;
-            const fx = wx + (hash2D(gx, gz, 11) - 0.5) * 0.75;
-            const fz = wz + (hash2D(gx, gz, 12) - 0.5) * 0.75;
-            const fy = sampleTerrainHeight(fx, fz);
-            this.dummy.position.set(fx, fy - 0.02, fz);
-            this.dummy.rotation.set(0, rotY + 1.1, 0);
-            this.dummy.scale.setScalar(fScale);
-            this.dummy.updateMatrix();
-            this.flowerInstanced.setMatrixAt(flowerCount, this.dummy.matrix);
-            const hex =
-              flowerPalette[
-                Math.floor(hash2D(gx, gz, 13) * flowerPalette.length) % flowerPalette.length
-              ];
-            this.color.setHex(hex);
-            this.flowerInstanced.setColorAt(flowerCount, this.color);
-            flowerCount += 1;
-          }
-        }
-
-        // 4. Đá cuội nhỏ trên mặt đất
-        if (pebbleCount < maxPebbles) {
-          const rollPebble = hash2D(gx, gz, 14);
-          const thresh = biome === 'desert' || biome === 'snow' || wy < 1.3 ? 0.1 : 0.055;
-          if (rollPebble < thresh) {
-            const pScale = 0.55 + hash2D(gx, gz, 15) * 0.9;
-            const px = wx + (hash2D(gx, gz, 16) - 0.5) * 0.9;
-            const pz = wz + (hash2D(gx, gz, 17) - 0.5) * 0.9;
-            const py = sampleTerrainHeight(px, pz);
-            if (py > 0.3) {
-              this.dummy.position.set(px, py + 0.03 * pScale, pz);
-              this.dummy.rotation.set(hash2D(gx, gz, 18) * 0.5, rotY, hash2D(gx, gz, 19) * 0.5);
-              this.dummy.scale.set(pScale * 1.1, pScale, pScale);
-              this.dummy.updateMatrix();
-              this.pebbleInstanced.setMatrixAt(pebbleCount, this.dummy.matrix);
-              const pHex =
-                biome === 'desert'
-                  ? rollPebble < 0.04
-                    ? 0x484a52
-                    : 0xb88655
-                  : biome === 'snow'
-                  ? 0xa4b7c9
-                  : biome === 'swamp'
-                  ? 0x5c6655
-                  : biome === 'beach' && py < 1.4
-                  ? 0xc7b187
-                  : 0x7e878e;
-              this.color.setHex(pHex).multiplyScalar(shade);
-              this.pebbleInstanced.setColorAt(pebbleCount, this.color);
-              pebbleCount += 1;
-            }
-          }
-        }
-
-        // 5. Vỏ sò ven biển trên dải cát thấp
-        if (shellCount < maxShells && biome === 'beach' && wy >= 0.3 && wy < 2.2) {
-          const rollShell = hash2D(gx, gz, 27);
-          if (rollShell < 0.095) {
-            const sScale = 0.7 + hash2D(gx, gz, 28) * 0.65;
-            this.dummy.position.set(wx + 0.25, wy + 0.02, wz - 0.25);
-            this.dummy.rotation.set(0.1, rotY * 1.3, (hash2D(gx, gz, 29) - 0.5) * 0.3);
-            this.dummy.scale.setScalar(sScale);
-            this.dummy.updateMatrix();
-            this.shellInstanced.setMatrixAt(shellCount, this.dummy.matrix);
-            const sHex =
-              shellPalette[
-                Math.floor(hash2D(gx, gz, 30) * shellPalette.length) % shellPalette.length
-              ];
-            this.color.setHex(sHex);
-            this.shellInstanced.setColorAt(shellCount, this.color);
-            shellCount += 1;
-          }
-        }
-
-        // 6. Nhánh cây khô mục rải rác trên nền rừng, đầm lầy và bãi cát
-        if (branchCount < maxBranches && biome !== 'snow') {
-          const rollBranch = hash2D(gx, gz, 31);
-          const bThresh = biome === 'jungle' || biome === 'swamp' ? 0.042 : 0.024;
-          if (rollBranch < bThresh) {
-            const bScale = 0.75 + hash2D(gx, gz, 32) * 0.9;
-            this.dummy.position.set(wx - 0.3, wy + 0.02, wz + 0.25);
-            this.dummy.rotation.set(
-              (hash2D(gx, gz, 33) - 0.5) * 0.14,
-              rotY,
-              (hash2D(gx, gz, 34) - 0.5) * 0.14
-            );
-            this.dummy.scale.setScalar(bScale);
-            this.dummy.updateMatrix();
-            this.branchInstanced.setMatrixAt(branchCount, this.dummy.matrix);
+        if (spawn) {
+          this.dummy.position.set(wx, wy - 0.04, wz);
+          this.dummy.rotation.set(
+            (hash2D(gx, gz, 21) - 0.5) * 0.14,
+            rotY,
+            (hash2D(gx, gz, 22) - 0.5) * 0.14
+          );
+          this.dummy.scale.set(sXZ, sY, sXZ);
+          this.dummy.updateMatrix();
+          this.color.multiplyScalar(shade);
+          this.writeStage(
+            this.stageGrassMat,
+            this.stageGrassCol,
+            job.grassCount,
+            this.dummy.matrix,
             this.color
-              .setHex(biome === 'beach' ? 0x9c8669 : biome === 'swamp' ? 0x524838 : 0x6b4b2f)
+          );
+          job.grassCount += 1;
+        }
+      }
+
+      // 2. Dương xỉ tiền sử tán xòe rộng
+      if (job.fernCount < maxFerns) {
+        const rollFern = hash2D(gx, gz, 8);
+        let fernChance = 0;
+        if (biome === 'jungle') fernChance = 0.24;
+        else if (biome === 'swamp') fernChance = 0.2;
+        else if (biome === 'beach' && wy >= 1.55) fernChance = 0.15;
+        else if (biome === 'beach' && wy >= 0.95 && patch > 0.15) fernChance = 0.09;
+
+        if (rollFern < fernChance) {
+          const fScale = 0.78 + hash2D(gx, gz, 23) * 0.72;
+          const fx = wx + (hash2D(gx, gz, 24) - 0.5) * 0.9;
+          const fz = wz + (hash2D(gx, gz, 25) - 0.5) * 0.9;
+          const fy = sampleTerrainHeight(fx, fz);
+          if (fy > 0.45) {
+            this.dummy.position.set(fx, fy - 0.05, fz);
+            this.dummy.rotation.set(0, rotY + 0.7, 0);
+            this.dummy.scale.set(fScale, fScale * (0.9 + hash2D(gx, gz, 26) * 0.35), fScale);
+            this.dummy.updateMatrix();
+            this.color
+              .setHex(biome === 'swamp' ? 0xb4d48c : rollFern < 0.08 ? 0xd9f5b8 : 0xc6eda8)
               .multiplyScalar(shade);
-            this.branchInstanced.setColorAt(branchCount, this.color);
-            branchCount += 1;
+            this.writeStage(
+              this.stageFernMat,
+              this.stageFernCol,
+              job.fernCount,
+              this.dummy.matrix,
+              this.color
+            );
+            job.fernCount += 1;
           }
         }
       }
-    }
 
-    this.commitInstanced(this.grassInstanced, grassCount);
-    this.commitInstanced(this.fernInstanced, fernCount);
-    this.commitInstanced(this.flowerInstanced, flowerCount);
-    this.commitInstanced(this.pebbleInstanced, pebbleCount);
-    this.commitInstanced(this.shellInstanced, shellCount);
-    this.commitInstanced(this.branchInstanced, branchCount);
+      // 3. Hoa dại nhiều màu
+      if (
+        job.flowerCount < maxFlowers &&
+        (biome === 'jungle' || biome === 'swamp' || (biome === 'beach' && wy >= 1.1))
+      ) {
+        const rollFlower = hash2D(gx, gz, 9);
+        if (rollFlower < 0.115) {
+          const fScale = 0.85 + hash2D(gx, gz, 10) * 0.55;
+          const fx = wx + (hash2D(gx, gz, 11) - 0.5) * 0.75;
+          const fz = wz + (hash2D(gx, gz, 12) - 0.5) * 0.75;
+          const fy = sampleTerrainHeight(fx, fz);
+          this.dummy.position.set(fx, fy - 0.02, fz);
+          this.dummy.rotation.set(0, rotY + 1.1, 0);
+          this.dummy.scale.setScalar(fScale);
+          this.dummy.updateMatrix();
+          const hex =
+            FLOWER_PALETTE[
+              Math.floor(hash2D(gx, gz, 13) * FLOWER_PALETTE.length) % FLOWER_PALETTE.length
+            ];
+          this.color.setHex(hex);
+          this.writeStage(
+            this.stageFlowerMat,
+            this.stageFlowerCol,
+            job.flowerCount,
+            this.dummy.matrix,
+            this.color
+          );
+          job.flowerCount += 1;
+        }
+      }
+
+      // 4. Đá cuội nhỏ trên mặt đất
+      if (job.pebbleCount < maxPebbles) {
+        const rollPebble = hash2D(gx, gz, 14);
+        const thresh = biome === 'desert' || biome === 'snow' || wy < 1.3 ? 0.1 : 0.055;
+        if (rollPebble < thresh) {
+          const pScale = 0.55 + hash2D(gx, gz, 15) * 0.9;
+          const px = wx + (hash2D(gx, gz, 16) - 0.5) * 0.9;
+          const pz = wz + (hash2D(gx, gz, 17) - 0.5) * 0.9;
+          const py = sampleTerrainHeight(px, pz);
+          if (py > 0.3) {
+            this.dummy.position.set(px, py + 0.03 * pScale, pz);
+            this.dummy.rotation.set(hash2D(gx, gz, 18) * 0.5, rotY, hash2D(gx, gz, 19) * 0.5);
+            this.dummy.scale.set(pScale * 1.1, pScale, pScale);
+            this.dummy.updateMatrix();
+            const pHex =
+              biome === 'desert'
+                ? rollPebble < 0.04
+                  ? 0x484a52
+                  : 0xb88655
+                : biome === 'snow'
+                ? 0xa4b7c9
+                : biome === 'swamp'
+                ? 0x5c6655
+                : biome === 'beach' && py < 1.4
+                ? 0xc7b187
+                : 0x7e878e;
+            this.color.setHex(pHex).multiplyScalar(shade);
+            this.writeStage(
+              this.stagePebbleMat,
+              this.stagePebbleCol,
+              job.pebbleCount,
+              this.dummy.matrix,
+              this.color
+            );
+            job.pebbleCount += 1;
+          }
+        }
+      }
+
+      // 5. Vỏ sò ven biển trên dải cát thấp
+      if (job.shellCount < maxShells && biome === 'beach' && wy >= 0.3 && wy < 2.2) {
+        const rollShell = hash2D(gx, gz, 27);
+        if (rollShell < 0.095) {
+          const sScale = 0.7 + hash2D(gx, gz, 28) * 0.65;
+          this.dummy.position.set(wx + 0.25, wy + 0.02, wz - 0.25);
+          this.dummy.rotation.set(0.1, rotY * 1.3, (hash2D(gx, gz, 29) - 0.5) * 0.3);
+          this.dummy.scale.setScalar(sScale);
+          this.dummy.updateMatrix();
+          const sHex =
+            SHELL_PALETTE[
+              Math.floor(hash2D(gx, gz, 30) * SHELL_PALETTE.length) % SHELL_PALETTE.length
+            ];
+          this.color.setHex(sHex);
+          this.writeStage(
+            this.stageShellMat,
+            this.stageShellCol,
+            job.shellCount,
+            this.dummy.matrix,
+            this.color
+          );
+          job.shellCount += 1;
+        }
+      }
+
+      // 6. Nhánh cây khô mục
+      if (job.branchCount < maxBranches && biome !== 'snow') {
+        const rollBranch = hash2D(gx, gz, 31);
+        const bThresh = biome === 'jungle' || biome === 'swamp' ? 0.042 : 0.024;
+        if (rollBranch < bThresh) {
+          const bScale = 0.75 + hash2D(gx, gz, 32) * 0.9;
+          this.dummy.position.set(wx - 0.3, wy + 0.02, wz + 0.25);
+          this.dummy.rotation.set(
+            (hash2D(gx, gz, 33) - 0.5) * 0.14,
+            rotY,
+            (hash2D(gx, gz, 34) - 0.5) * 0.14
+          );
+          this.dummy.scale.setScalar(bScale);
+          this.dummy.updateMatrix();
+          this.color
+            .setHex(biome === 'beach' ? 0x9c8669 : biome === 'swamp' ? 0x524838 : 0x6b4b2f)
+            .multiplyScalar(shade);
+          this.writeStage(
+            this.stageBranchMat,
+            this.stageBranchCol,
+            job.branchCount,
+            this.dummy.matrix,
+            this.color
+          );
+          job.branchCount += 1;
+        }
+      }
+    }
   }
 
-  private commitInstanced(mesh: THREE.InstancedMesh, count: number): void {
+  private commitStagedJob(job: FoliageRebuildJob): void {
+    this.commitInstancedFromStage(this.grassInstanced, this.stageGrassMat, this.stageGrassCol, job.grassCount);
+    this.commitInstancedFromStage(this.fernInstanced, this.stageFernMat, this.stageFernCol, job.fernCount);
+    this.commitInstancedFromStage(this.flowerInstanced, this.stageFlowerMat, this.stageFlowerCol, job.flowerCount);
+    this.commitInstancedFromStage(this.pebbleInstanced, this.stagePebbleMat, this.stagePebbleCol, job.pebbleCount);
+    this.commitInstancedFromStage(this.shellInstanced, this.stageShellMat, this.stageShellCol, job.shellCount);
+    this.commitInstancedFromStage(this.branchInstanced, this.stageBranchMat, this.stageBranchCol, job.branchCount);
+    this.lastCenterX = job.centerX;
+    this.lastCenterZ = job.centerZ;
+  }
+
+  private commitInstancedFromStage(
+    mesh: THREE.InstancedMesh,
+    matBuf: Float32Array,
+    colBuf: Float32Array,
+    count: number
+  ): void {
+    if (count > 0) {
+      (mesh.instanceMatrix.array as Float32Array).set(matBuf.subarray(0, count * 16));
+      if (!mesh.instanceColor) {
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(
+          new Float32Array((mesh.instanceMatrix.array.length / 16) * 3),
+          3
+        );
+      }
+      (mesh.instanceColor.array as Float32Array).set(colBuf.subarray(0, count * 3));
+    }
     mesh.count = count;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  public rebuildAround(centerX: number, centerZ: number): void {
+    this.rebuildJob = null;
+    const job = this.createRebuildJob(centerX, centerZ);
+    for (let gx = job.minGx; gx <= job.maxGx; gx++) {
+      this.processJobColumn(job, gx);
+    }
+    this.commitStagedJob(job);
   }
 
   public update(elapsed: number, focusPos: THREE.Vector3, cameraPos?: THREE.Vector3): void {
@@ -870,8 +1008,27 @@ export class FoliageSystem {
     this.windUniform.value = elapsed;
     this.cameraPosUniform.value.copy(cameraPos ?? focusPos);
 
-    if (Math.hypot(focusPos.x - this.lastCenterX, focusPos.z - this.lastCenterZ) > 10) {
-      this.rebuildAround(focusPos.x, focusPos.z);
+    // Nếu người chơi di chuyển xa > 10m -> chạy tái tạo thảm cỏ rải đều nhiều frame (<= 2ms/frame) không gây giật!
+    if (
+      !this.rebuildJob &&
+      Math.hypot(focusPos.x - this.lastCenterX, focusPos.z - this.lastCenterZ) > 10
+    ) {
+      this.rebuildJob = this.createRebuildJob(focusPos.x, focusPos.z);
+    }
+
+    if (this.rebuildJob) {
+      const startMs = performance.now();
+      while (this.rebuildJob.curGx <= this.rebuildJob.maxGx) {
+        this.processJobColumn(this.rebuildJob, this.rebuildJob.curGx);
+        this.rebuildJob.curGx += 1;
+        if (performance.now() - startMs >= FOLIAGE_SLICE_BUDGET_MS) {
+          break;
+        }
+      }
+      if (this.rebuildJob.curGx > this.rebuildJob.maxGx) {
+        this.commitStagedJob(this.rebuildJob);
+        this.rebuildJob = null;
+      }
     }
   }
 

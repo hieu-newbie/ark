@@ -13,7 +13,7 @@ import {
   PLAYER_HEIGHT,
   PlayerAvatarRig,
 } from './PlayerModelBuilder';
-import { getProceduralTextures } from './TextureGenerator';
+import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 
 export { buildPlayerAvatar, createBlobShadow, GLOBAL_DINO_SCALE, PLAYER_HEIGHT };
 export type { PlayerAvatarRig };
@@ -175,6 +175,51 @@ function makeOrganicMat(
   }
 
   return new THREE.MeshStandardMaterial(params);
+}
+
+/**
+ * Khởi tạo sẵn các vật liệu dùng chung cho sinh vật (da vảy, sọc, giáp, lông, da trơn, Alpha, Tek)
+ * trong MaterialCache để `renderer.compile(scene, camera)` biên dịch sẵn shader ngay lúc vào game,
+ * tránh khựng hình khi lần đầu xoay camera gặp sinh vật hoặc biến thể Alpha/Tek.
+ */
+export function prewarmSharedCreatureMaterials(): THREE.Material[] {
+  const tex = getProceduralTextures();
+  return [
+    MaterialCache.getOrCreate('prewarm-creature-scales', () =>
+      makeOrganicMat(0x6b7c54, 'scales', 0.86, undefined, 0, true)
+    ),
+    MaterialCache.getOrCreate('prewarm-creature-stripes', () =>
+      makeOrganicMat(0x7c5c3e, 'stripes', 0.86, undefined, 0, true)
+    ),
+    MaterialCache.getOrCreate('prewarm-creature-armor', () =>
+      makeOrganicMat(0x6d6a62, 'armor', 0.84, undefined, 0, true)
+    ),
+    MaterialCache.getOrCreate('prewarm-creature-feathers', () =>
+      makeOrganicMat(0x9a8f7a, 'feathers', 0.88, undefined, 0, true)
+    ),
+    MaterialCache.getOrCreate('prewarm-creature-leather', () =>
+      makeOrganicMat(0x6f4e37, 'leather', 0.88, undefined, 0, false)
+    ),
+    MaterialCache.getOrCreate('prewarm-creature-alpha-aura', () =>
+      new THREE.MeshBasicMaterial({
+        color: 0xff2a1f,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    ),
+    MaterialCache.getOrCreate('prewarm-creature-tek-emissive', () =>
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.75,
+        roughness: 0.35,
+        metalness: 0.65,
+        map: tex.dinoArmorDiffuse,
+      })
+    ),
+  ];
 }
 
 /**

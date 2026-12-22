@@ -9,6 +9,7 @@ import { BuildingManager } from './BuildingManager';
 import { DinoManager } from './DinoManager';
 import { FoliageInteractor } from './FoliageSystem';
 import { InputManager } from './InputManager';
+import { prewarmSharedCreatureMaterials } from './ModelBuilder';
 import { ObeliskBossManager } from './ObeliskBossManager';
 import { ParticleSystem } from './ParticleSystem';
 import { PlayerController } from './PlayerController';
@@ -20,11 +21,12 @@ import {
   loadFromLocalStorage,
   parseSaveJsonString,
   saveToLocalStorage,
+  scheduleIdleSave,
 } from './SaveManager';
 import { SkySystem } from './SkySystem';
 import { soundManager } from './SoundManager';
 import { SupplyDropManager } from './SupplyDropManager';
-import { getProceduralTextures } from './TextureGenerator';
+import { getProceduralTextures, MaterialCache } from './TextureGenerator';
 import { TrapManager } from './TrapManager';
 import { World } from './World';
 import {
@@ -110,6 +112,7 @@ export class Engine {
   private lastRenderTime = 0;
   private fpsSampleStart = 0;
   private fpsFrameCount = 0;
+  private frameWorkSumMs = 0;
   private currentFpsLimit: FpsLimitOption = 60;
   private elapsed = 0;
   private gameHours = 8.5;
@@ -117,6 +120,12 @@ export class Engine {
   private lastStoreSync = 0;
   private spoilAcc = 0;
   private autoSaveAcc = 0;
+  private autoSavePending = false;
+  private playerIdleSec = 0;
+  private wasPauseUiOpen = false;
+  private lastSavePerfMs = 0;
+  private cancelPendingIdleSave: (() => void) | null = null;
+  private readonly lastPlayerIdlePos = new THREE.Vector3(99999, 0, 99999);
   private currentQuality: GraphicsQuality;
   private disposed = false;
 
@@ -415,6 +424,9 @@ export class Engine {
 
     this.applyQuality(this.currentQuality);
     this.updateDayNight(0);
+    // Biên dịch sẵn toàn bộ shader dùng chung (nước biển, lửa trại, hào quang Alpha, hiệu ứng hạt, da khủng long)
+    // trước khi bước vào vòng lặp điều khiển -> loại bỏ khựng hình khi xoay camera gặp hiệu ứng mới lần đầu
+    this.prewarmShaders();
 
     this.onResizeBound = this.handleResize.bind(this);
     window.addEventListener('resize', this.onResizeBound);
@@ -427,6 +439,71 @@ export class Engine {
     this.lastRenderTime = startNow;
     this.fpsSampleStart = startNow;
     this.loop(startNow);
+  }
+
+  /**
+   * Shader Pre-Warming: Khởi tạo sẵn các vật liệu dùng chung (nước biển, lửa trại, hào quang Alpha,
+   * hạt tác động/độc, da sinh vật) rồi gọi `renderer.compile(scene, camera)` 1 lần duy nhất lúc vào game.
+   */
+  private prewarmShaders(): void {
+    const warmupGroup = new THREE.Group();
+    const tinyGeom = new THREE.PlaneGeometry(0.01, 0.01);
+    const tex = getProceduralTextures();
+
+    const warmupMats: THREE.Material[] = [
+      ...prewarmSharedCreatureMaterials(),
+      MaterialCache.getOrCreate('prewarm-campfire-flame', () =>
+        new THREE.MeshBasicMaterial({
+          color: 0xff922b,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      ),
+      MaterialCache.getOrCreate('prewarm-campfire-glow', () =>
+        new THREE.MeshStandardMaterial({
+          color: 0xff6b2b,
+          emissive: 0xff5a1f,
+          emissiveIntensity: 1.4,
+          roughness: 0.5,
+        })
+      ),
+      MaterialCache.getOrCreate('prewarm-poison-wisp', () =>
+        new THREE.MeshBasicMaterial({
+          color: 0x4ade80,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      ),
+      MaterialCache.getOrCreate('prewarm-soft-particle', () =>
+        new THREE.MeshBasicMaterial({
+          map: tex.blobShadow,
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.5,
+          depthWrite: false,
+        })
+      ),
+    ];
+
+    for (let i = 0; i < warmupMats.length; i++) {
+      const m = new THREE.Mesh(tinyGeom, warmupMats[i]);
+      m.position.set(0, -500, 0);
+      m.frustumCulled = false;
+      warmupGroup.add(m);
+    }
+
+    this.scene.add(warmupGroup);
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Bỏ qua nếu thiết bị WebGL chưa sẵn sàng biên dịch trước
+    }
+    this.scene.remove(warmupGroup);
+    tinyGeom.dispose();
   }
 
   /** Khởi tạo lười (lazy) EffectComposer + UnrealBloomPass độ phân giải 0.5x — chỉ dùng ở mức Đẹp tối đa */
@@ -753,6 +830,13 @@ export class Engine {
   }
 
   public saveGameNow(isAuto = false): boolean {
+    if (this.cancelPendingIdleSave) {
+      this.cancelPendingIdleSave();
+      this.cancelPendingIdleSave = null;
+    }
+    this.autoSavePending = false;
+    this.autoSaveAcc = 0;
+    this.lastSavePerfMs = performance.now();
     const data = this.buildSaveData();
     const ok = saveToLocalStorage(data);
     if (ok) {
@@ -761,6 +845,28 @@ export class Engine {
       store.pushNotice(isAuto ? 'Đã lưu tiến trình (Tự động)' : 'Đã lưu tiến trình!');
     }
     return ok;
+  }
+
+  /**
+   * Trì hoãn lưu tự động sang lúc trình duyệt rảnh (`requestIdleCallback` / `setTimeout`)
+   * để tuyệt đối không làm khựng khung hình khi đang chạy, cưỡi thú, lái thuyền hay giao tranh.
+   */
+  private triggerSmartIdleAutoSave(): void {
+    if (this.cancelPendingIdleSave || this.disposed) return;
+    this.autoSavePending = false;
+    this.autoSaveAcc = 0;
+    this.lastSavePerfMs = performance.now();
+    this.cancelPendingIdleSave = scheduleIdleSave(
+      () => this.buildSaveData(),
+      (ok, savedAt) => {
+        this.cancelPendingIdleSave = null;
+        if (ok && !this.disposed) {
+          const store = useGameStore.getState();
+          store.setLastSavedAt(savedAt);
+          store.pushNotice('Đã lưu tiến trình (Tự động)');
+        }
+      }
+    );
   }
 
   public applySaveData(data: ArkSaveData): void {
@@ -788,7 +894,14 @@ export class Engine {
     this.dinos.restoreTamedDinos(data.tamedDinos);
     this.dinos.restoreWildTamingDinos(data.wildTamingDinos);
     this.player.setTransform(data.player.position, data.player.yaw, data.player.pitch);
+    if (this.cancelPendingIdleSave) {
+      this.cancelPendingIdleSave();
+      this.cancelPendingIdleSave = null;
+    }
     this.autoSaveAcc = 0;
+    this.autoSavePending = false;
+    this.playerIdleSec = 0;
+    this.lastSavePerfMs = performance.now();
     this.updateDayNight(0);
   }
 
@@ -819,7 +932,14 @@ export class Engine {
     this.boats.clearAllBoats(this.dinos);
     this.dinos.resetForNewGame();
     this.player.resetToSpawn(true);
+    if (this.cancelPendingIdleSave) {
+      this.cancelPendingIdleSave();
+      this.cancelPendingIdleSave = null;
+    }
     this.autoSaveAcc = 0;
+    this.autoSavePending = false;
+    this.playerIdleSec = 0;
+    this.lastSavePerfMs = performance.now();
     this.updateDayNight(0);
   }
 
@@ -1229,25 +1349,12 @@ export class Engine {
 
     const rawDt = this.lastRenderTime > 0 ? (now - this.lastRenderTime) / 1000 : 1 / 60;
     this.lastRenderTime = now;
+    const frameWorkStart = performance.now();
 
-    // Đo FPS thực tế mỗi 500ms (chỉ đẩy vào store khi người chơi bật Hiển thị FPS)
-    this.fpsFrameCount += 1;
-    const fpsElapsed = now - this.fpsSampleStart;
-    if (fpsElapsed >= 500) {
-      const measured = Math.min(
-        this.currentFpsLimit,
-        Math.round((this.fpsFrameCount * 1000) / fpsElapsed)
-      );
-      this.fpsFrameCount = 0;
-      this.fpsSampleStart = now;
-      if (store.settings.showFps) {
-        store.setCurrentFps(measured);
-      }
-    }
-
-    // Chống nhảy khung hình (Lag Spike): luôn kẹp delta <= 0.05s để nhân vật & khủng long không xuyên tường/rơi đất
-    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
-    this.elapsed += dt;
+    // Chống nhảy khung hình sau lag (Delta Clamping): khóa toàn bộ vật lý, AI, thuyền & camera <= 0.05s
+    const safeDelta = Math.min(Math.max(rawDt, 0.001), 0.05);
+    const dt = safeDelta;
+    this.elapsed += safeDelta;
 
     // Cập nhật mức đồ họa & âm lượng ngay lập tức nếu người dùng thay đổi ở Cài đặt
     if (store.settings.quality !== this.currentQuality) {
@@ -1399,12 +1506,49 @@ export class Engine {
         this.spoilAcc = 0;
       }
 
-      // Lưu tự động mỗi 60 giây vào localStorage (chỉ chạy ở Solo / Host để Client không ghi đè save)
+      // Lưu tự động thông minh lúc rảnh (Idle / Smart Auto-Save, chỉ chạy ở Solo / Host):
+      // - KHÔNG ghi localStorage khi đang chạy nước rút, cưỡi thú tốc độ cao, lái thuyền hoặc giao tranh!
+      // - Chờ người chơi dừng di chuyển >= 1.5s HOẶC ngay khi mở Túi đồ / Cài đặt rồi dùng requestIdleCallback.
       if (!store.isDead && !isMpClient) {
-        this.autoSaveAcc += dt;
+        this.autoSaveAcc += safeDelta;
         if (this.autoSaveAcc >= 60) {
-          this.autoSaveAcc = 0;
-          this.saveGameNow(true);
+          this.autoSavePending = true;
+        }
+
+        const movedDistSq = this.player.position.distanceToSquared(this.lastPlayerIdlePos);
+        this.lastPlayerIdlePos.copy(this.player.position);
+        const speedPerSec = Math.sqrt(movedDistSq) / safeDelta;
+        const pauseUiOpen = store.isInventoryOpen || store.isSettingsOpen;
+        const justOpenedPauseUi = pauseUiOpen && !this.wasPauseUiOpen;
+        this.wasPauseUiOpen = pauseUiOpen;
+
+        const isBusyMoving =
+          this.player.getIsRunning() ||
+          this.player.getIsAttacking() ||
+          Boolean(store.mountedBoatId && speedPerSec > 0.6) ||
+          Boolean(store.ridingDinoId && speedPerSec > 2.2) ||
+          speedPerSec > 0.45;
+
+        if (isBusyMoving) {
+          this.playerIdleSec = 0;
+        } else {
+          this.playerIdleSec += safeDelta;
+        }
+
+        if (
+          justOpenedPauseUi &&
+          (this.autoSavePending || now - this.lastSavePerfMs >= 15000)
+        ) {
+          this.triggerSmartIdleAutoSave();
+        } else if (this.autoSavePending && !this.cancelPendingIdleSave) {
+          const inCombat =
+            Boolean(store.activeBossHud) ||
+            this.dinos.isPlayerInActiveCombat(this.player.position);
+          const safeIdleMoment = !isBusyMoving && !inCombat && this.playerIdleSec >= 1.5;
+          const forceSafeCap = this.autoSaveAcc >= 180 && !this.player.getIsAttacking() && !inCombat;
+          if (safeIdleMoment || forceSafeCap) {
+            this.triggerSmartIdleAutoSave();
+          }
         }
       }
     } else {
@@ -1515,10 +1659,35 @@ export class Engine {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+
+    // Đo FPS & thời gian xử lý khung hình (ms) mỗi 500ms (chỉ đẩy vào store khi người chơi bật Hiển thị FPS)
+    this.frameWorkSumMs += performance.now() - frameWorkStart;
+    this.fpsFrameCount += 1;
+    const fpsElapsed = now - this.fpsSampleStart;
+    if (fpsElapsed >= 500) {
+      const measured = Math.min(
+        this.currentFpsLimit,
+        Math.round((this.fpsFrameCount * 1000) / fpsElapsed)
+      );
+      const avgWorkMs = Math.max(
+        1,
+        Math.round(this.frameWorkSumMs / Math.max(1, this.fpsFrameCount))
+      );
+      this.fpsFrameCount = 0;
+      this.frameWorkSumMs = 0;
+      this.fpsSampleStart = now;
+      if (store.settings.showFps) {
+        store.setCurrentFps(measured, avgWorkMs);
+      }
+    }
   };
 
   public dispose(): void {
     this.disposed = true;
+    if (this.cancelPendingIdleSave) {
+      this.cancelPendingIdleSave();
+      this.cancelPendingIdleSave = null;
+    }
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResizeBound);
     window.removeEventListener('orientationchange', this.onResizeBound);

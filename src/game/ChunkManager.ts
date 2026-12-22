@@ -29,6 +29,9 @@ export interface WorldChunk {
   bgForestMeshes: THREE.InstancedMesh[];
   seaRockMesh: THREE.InstancedMesh | null;
   trunks: ChunkTrunkCollider[];
+  populated: boolean;
+  maxHeight: number;
+  minHeight: number;
 }
 
 export interface ChunkBuilderCallbacks {
@@ -82,12 +85,16 @@ function createChunkPrng(worldSeed: number, cx: number, cz: number, salt = 0): (
   };
 }
 
+const CHUNK_FRAME_BUDGET_MS = 4.0;
+const MAX_TERRAIN_GEOM_POOL = 18;
+
 /**
- * Hệ thống Tải & Giải phóng Chunk Động (128x128 mỗi chunk):
+ * Hệ thống Tải & Giải phóng Chunk Động theo Ngân sách Thời gian (Time-Sliced Queue 128x128):
  * - PC: tải lưới 7x7 chunk quanh người chơi (radius = 3).
  * - Mobile: tải lưới 5x5 chunk quanh người chơi (radius = 2).
- * - Đỉnh biên của 2 chunk kề nhau lấy cùng tọa độ chính xác nên liền mạch 100%, không khe hở.
- * - Giải phóng triệt để Geometry & InstancedMesh buffer khi rời tầm nhìn -> đi xa vô hạn không rò rỉ RAM.
+ * - Tách mỗi chunk thành 2 frame độc lập (Frame N: dựng lưới địa hình; Frame N+1: rải tài nguyên & InstancedMesh),
+ *   và chỉ giải phóng tối đa 1 chunk cũ mỗi frame -> triệt tiêu hoàn toàn hiện tượng khựng 1–2 giây.
+ * - Tái sử dụng bộ đệm đỉnh (Buffer Pooling) với Float32Array dùng chung & hồ BufferGeometry tránh rác GC.
  */
 export class ChunkManager {
   public readonly group = new THREE.Group();
@@ -102,7 +109,22 @@ export class ChunkManager {
 
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
-  private pendingQueue: Array<{ cx: number; cz: number; distSq: number }> = [];
+  // Hàng đợi 3 pha: Giải phóng (tối đa 1/frame), Rải vật thể bước 2 (tối đa 1/frame), Dựng địa hình bước 1 (tối đa 1/frame)
+  private terrainQueue: Array<{ cx: number; cz: number; distSq: number }> = [];
+  private populateQueue: string[] = [];
+  private readonly populateQueuedSet = new Set<string>();
+  private unloadQueue: string[] = [];
+  private readonly unloadQueuedSet = new Set<string>();
+
+  // Buffer Pooling dùng chung cho tính toán địa hình + hồ tái sử dụng BufferGeometry
+  private readonly terrainVertexCount: number;
+  private readonly scratchHeightGrid: Float32Array;
+  private readonly scratchPositions: Float32Array;
+  private readonly scratchUvs: Float32Array;
+  private readonly scratchColors: Float32Array;
+  private readonly scratchNormals: Float32Array;
+  private readonly sharedTerrainIndex: THREE.BufferAttribute;
+  private readonly terrainGeomPool: THREE.BufferGeometry[] = [];
 
   // Shared prototype geometries cho rừng nền InstancedMesh & đá biển (tạo 1 lần duy nhất, hủy ở dispose())
   private readonly bgJungleTrunkGeom: THREE.CylinderGeometry;
@@ -129,6 +151,34 @@ export class ChunkManager {
     this.unloadRadius = this.loadRadius + 1;
     // 16 chia hết 128 (8m/ô trên Mobile), 24 trên PC (~5.33m/ô mượt sắc nét)
     this.terrainSegments = isMobile ? 16 : 24;
+
+    // Cấp phát sẵn bộ đệm dùng chung cho mọi chunk địa hình (tránh cấp phát rác GC liên tục)
+    const cols = this.terrainSegments + 1;
+    this.terrainVertexCount = cols * cols;
+    this.scratchHeightGrid = new Float32Array((cols + 1) * (cols + 1));
+    this.scratchPositions = new Float32Array(this.terrainVertexCount * 3);
+    this.scratchUvs = new Float32Array(this.terrainVertexCount * 2);
+    this.scratchColors = new Float32Array(this.terrainVertexCount * 3);
+    this.scratchNormals = new Float32Array(this.terrainVertexCount * 3);
+
+    const indices = new Uint16Array(this.terrainSegments * this.terrainSegments * 6);
+    let idxPtr = 0;
+    for (let iz = 0; iz < this.terrainSegments; iz++) {
+      for (let ix = 0; ix < this.terrainSegments; ix++) {
+        const a = iz * cols + ix;
+        const b = a + 1;
+        const c = (iz + 1) * cols + ix;
+        const d = c + 1;
+        // Winding hướng lên +Y khớp hoàn toàn với PlaneGeometry sau rotateX(-PI/2)
+        indices[idxPtr++] = a;
+        indices[idxPtr++] = c;
+        indices[idxPtr++] = b;
+        indices[idxPtr++] = b;
+        indices[idxPtr++] = c;
+        indices[idxPtr++] = d;
+      }
+    }
+    this.sharedTerrainIndex = new THREE.BufferAttribute(indices, 1);
 
     this.bgJungleTrunkGeom = new THREE.CylinderGeometry(0.3, 0.72, 5.8, 7);
     this.bgJungleTrunkGeom.translate(0, 2.9, 0);
@@ -208,14 +258,25 @@ export class ChunkManager {
     const centerCz = worldToChunkCoord(focusZ);
     this.lastCenterCx = centerCx;
     this.lastCenterCz = centerCz;
-    this.pendingQueue = [];
+    this.terrainQueue = [];
+    this.populateQueue = [];
+    this.populateQueuedSet.clear();
+    this.unloadQueue = [];
+    this.unloadQueuedSet.clear();
 
     // Giải phóng các chunk nằm ngoài tầm tải
-    for (const [key, chunk] of this.chunks.entries()) {
+    for (const [key, chunk] of Array.from(this.chunks.entries())) {
       const dx = Math.abs(chunk.cx - centerCx);
       const dz = Math.abs(chunk.cz - centerCz);
       if (dx > this.unloadRadius || dz > this.unloadRadius) {
         this.unloadChunk(key, chunk);
+      }
+    }
+
+    // Hoàn tất bước 2 cho các chunk đã dựng địa hình nhưng chưa rải vật thể
+    for (const chunk of this.chunks.values()) {
+      if (!chunk.populated) {
+        this.populateChunkStage2(chunk);
       }
     }
 
@@ -233,16 +294,22 @@ export class ChunkManager {
     toBuild.sort((a, b) => a.distSq - b.distSq);
 
     for (const item of toBuild) {
-      this.loadChunk(item.cx, item.cz);
+      const chunk = this.buildChunkStage1Terrain(item.cx, item.cz);
+      if (chunk) {
+        this.populateChunkStage2(chunk);
+      }
     }
   }
 
   /**
-   * Cập nhật streaming động mỗi frame:
-   * - Khi người chơi bước sang chunk mới: giải phóng chunk cũ quá xa & xếp hàng chunk mới.
-   * - Xây dựng tối đa 2 chunk mỗi frame để di chuyển/bay tốc độ cao luôn mượt 60 FPS không khựng hình.
+   * Cập nhật streaming động theo ngân sách thời gian (Time-Sliced Queue):
+   * - Tuyệt đối không tạo hoặc xóa nhiều chunk trong cùng 1 frame (ngân sách <= 4ms, tối đa 1 tác vụ nhỏ/frame):
+   *   1) Nếu có chunk cũ quá xa -> chỉ dispose() tối đa 1 chunk/frame.
+   *   2) Nếu có chunk đã dựng địa hình (Frame N) -> rải InstancedMesh & tài nguyên ở Frame N+1 (tối đa 1 chunk/frame).
+   *   3) Nếu có chunk mới trong hàng đợi -> chỉ dựng lưới địa hình của 1 chunk/frame.
    */
   public update(focusX: number, focusZ: number): void {
+    const startMs = performance.now();
     const centerCx = worldToChunkCoord(focusX);
     const centerCz = worldToChunkCoord(focusZ);
 
@@ -250,12 +317,15 @@ export class ChunkManager {
       this.lastCenterCx = centerCx;
       this.lastCenterCz = centerCz;
 
-      // 1. Giải phóng ngay các chunk vượt quá bán kính unload (hysteresis +1 chống nhấp nháy ở biên)
+      // 1. Đưa các chunk vượt quá bán kính unload vào hàng đợi giải phóng từng bước (KHÔNG xóa ồ ạt trong 1 frame!)
       for (const [key, chunk] of this.chunks.entries()) {
         const dx = Math.abs(chunk.cx - centerCx);
         const dz = Math.abs(chunk.cz - centerCz);
         if (dx > this.unloadRadius || dz > this.unloadRadius) {
-          this.unloadChunk(key, chunk);
+          if (!this.unloadQueuedSet.has(key)) {
+            this.unloadQueuedSet.add(key);
+            this.unloadQueue.push(key);
+          }
         }
       }
 
@@ -271,22 +341,62 @@ export class ChunkManager {
         }
       }
       queue.sort((a, b) => a.distSq - b.distSq);
-      this.pendingQueue = queue;
+      this.terrainQueue = queue;
     }
 
-    // 3. Xây tối đa 2 chunk/frame để khung hình luôn mượt
-    let budget = this.isMobile ? 1 : 2;
-    while (budget > 0 && this.pendingQueue.length > 0) {
-      const next = this.pendingQueue.shift()!;
-      if (this.chunks.has(chunkKey(next.cx, next.cz))) continue;
+    // Ngân sách thời gian <= 4ms & tối đa 1 tác vụ nhỏ mỗi frame
+    if (performance.now() - startMs >= CHUNK_FRAME_BUDGET_MS) return;
+
+    // Pha A: Giải phóng tối đa 1 chunk cũ quá tầm mỗi frame
+    while (this.unloadQueue.length > 0) {
+      const key = this.unloadQueue.shift()!;
+      this.unloadQueuedSet.delete(key);
+      const chunk = this.chunks.get(key);
+      if (!chunk) continue;
+      // Nếu người chơi quay đầu lại trước khi kịp xóa -> giữ nguyên chunk này
+      if (
+        Math.abs(chunk.cx - centerCx) <= this.unloadRadius &&
+        Math.abs(chunk.cz - centerCz) <= this.unloadRadius
+      ) {
+        continue;
+      }
+      this.unloadChunk(key, chunk);
+      return;
+    }
+
+    // Pha B (Frame N+1): Rải tài nguyên, bụi quả & rừng InstancedMesh cho tối đa 1 chunk đã có lưới địa hình
+    while (this.populateQueue.length > 0) {
+      const key = this.populateQueue.shift()!;
+      this.populateQueuedSet.delete(key);
+      const chunk = this.chunks.get(key);
+      if (!chunk || chunk.populated) continue;
+      if (
+        Math.abs(chunk.cx - centerCx) > this.unloadRadius ||
+        Math.abs(chunk.cz - centerCz) > this.unloadRadius
+      ) {
+        continue;
+      }
+      this.populateChunkStage2(chunk);
+      return;
+    }
+
+    // Pha C (Frame N): Tạo lưới địa hình cho tối đa 1 chunk mới (nhờ Buffer Pooling nên rất nhanh < 2ms)
+    while (this.terrainQueue.length > 0) {
+      const next = this.terrainQueue.shift()!;
+      const key = chunkKey(next.cx, next.cz);
+      if (this.chunks.has(key)) continue;
       if (
         Math.abs(next.cx - centerCx) > this.loadRadius ||
         Math.abs(next.cz - centerCz) > this.loadRadius
       ) {
         continue;
       }
-      this.loadChunk(next.cx, next.cz);
-      budget -= 1;
+      const chunk = this.buildChunkStage1Terrain(next.cx, next.cz);
+      if (chunk && !this.populateQueuedSet.has(key)) {
+        this.populateQueuedSet.add(key);
+        this.populateQueue.push(key);
+      }
+      return;
     }
   }
 
@@ -297,7 +407,11 @@ export class ChunkManager {
     for (const [key, chunk] of Array.from(this.chunks.entries())) {
       this.unloadChunk(key, chunk);
     }
-    this.pendingQueue = [];
+    this.terrainQueue = [];
+    this.populateQueue = [];
+    this.populateQueuedSet.clear();
+    this.unloadQueue = [];
+    this.unloadQueuedSet.clear();
     this.lastCenterCx = Number.NaN;
     this.lastCenterCz = Number.NaN;
   }
@@ -328,73 +442,113 @@ export class ChunkManager {
     }
   }
 
-  private loadChunk(cx: number, cz: number): void {
+  /** Bước 1 (Frame N): Chỉ tạo lưới địa hình 128x128 từ Buffer Pool */
+  private buildChunkStage1Terrain(cx: number, cz: number): WorldChunk | null {
     const key = chunkKey(cx, cz);
-    if (this.chunks.has(key)) return;
-
-    const worldSeed = getWorldSeed();
-    const minX = cx * CHUNK_SIZE;
-    const minZ = cz * CHUNK_SIZE;
-    const maxX = minX + CHUNK_SIZE;
-    const maxZ = minZ + CHUNK_SIZE;
+    if (this.chunks.has(key)) return null;
 
     const group = new THREE.Group();
     const enableShadows = this.quality !== 'low';
 
-    // 1. Xây lưới địa hình 128x128 khớp đỉnh biên tuyệt đối với chunk kề nhau
     const { mesh: terrainMesh, maxHeight, minHeight } = this.buildChunkTerrain(
       cx,
       cz,
       enableShadows
     );
     group.add(terrainMesh);
-
-    const resources: WorldResourceNode[] = [];
-    const trunks: ChunkTrunkCollider[] = [];
-    const bgForestMeshes: THREE.InstancedMesh[] = [];
-    let seaRockMesh: THREE.InstancedMesh | null = null;
-
-    // 2. Sinh tài nguyên có thể thu thập (cây, đá, kim loại, bụi quả, đàn cá) xác định theo (seed, cx, cz)
-    if (maxHeight > -10.0) {
-      this.populateChunkResources(cx, cz, minX, minZ, maxX, maxZ, worldSeed, resources, group, enableShadows);
-    }
-
-    // 3. Sinh rừng nền InstancedMesh dày đặc nếu chunk có đất liền cao hơn mặt biển
-    if (maxHeight > 1.1) {
-      this.populateChunkBackgroundForest(
-        cx,
-        cz,
-        minX,
-        minZ,
-        worldSeed,
-        resources,
-        trunks,
-        bgForestMeshes,
-        group,
-        enableShadows
-      );
-    }
-
-    // 4. Sinh các mỏm đá đại dương rải rác ở vùng biển sâu/ven đảo tạo cảnh quan sinh động
-    if (minHeight < -4.5) {
-      seaRockMesh = this.populateChunkSeaRocks(cx, cz, minX, minZ, worldSeed, group, enableShadows);
-    }
-
     this.group.add(group);
+
     const chunk: WorldChunk = {
       key,
       cx,
       cz,
       group,
       terrainMesh,
-      resources,
-      bgForestMeshes,
-      seaRockMesh,
-      trunks,
+      resources: [],
+      bgForestMeshes: [],
+      seaRockMesh: null,
+      trunks: [],
+      populated: false,
+      maxHeight,
+      minHeight,
     };
 
     this.chunks.set(key, chunk);
+    return chunk;
+  }
+
+  /** Bước 2 (Frame N+1): Rải tài nguyên (cây, đá, kim loại, bụi quả, cá) & rừng InstancedMesh cho chunk */
+  private populateChunkStage2(chunk: WorldChunk): void {
+    if (chunk.populated) return;
+    chunk.populated = true;
+
+    const worldSeed = getWorldSeed();
+    const minX = chunk.cx * CHUNK_SIZE;
+    const minZ = chunk.cz * CHUNK_SIZE;
+    const maxX = minX + CHUNK_SIZE;
+    const maxZ = minZ + CHUNK_SIZE;
+    const enableShadows = this.quality !== 'low';
+
+    // 1. Sinh tài nguyên có thể thu thập (cây, đá, kim loại, bụi quả, đàn cá)
+    if (chunk.maxHeight > -10.0) {
+      this.populateChunkResources(
+        chunk.cx,
+        chunk.cz,
+        minX,
+        minZ,
+        maxX,
+        maxZ,
+        worldSeed,
+        chunk.resources,
+        chunk.group,
+        enableShadows
+      );
+    }
+
+    // 2. Sinh rừng nền InstancedMesh dày đặc nếu chunk có đất liền cao hơn mặt biển
+    if (chunk.maxHeight > 1.1) {
+      this.populateChunkBackgroundForest(
+        chunk.cx,
+        chunk.cz,
+        minX,
+        minZ,
+        worldSeed,
+        chunk.resources,
+        chunk.trunks,
+        chunk.bgForestMeshes,
+        chunk.group,
+        enableShadows
+      );
+    }
+
+    // 3. Sinh các mỏm đá đại dương rải rác ở vùng biển sâu/ven đảo
+    if (chunk.minHeight < -4.5) {
+      chunk.seaRockMesh = this.populateChunkSeaRocks(
+        chunk.cx,
+        chunk.cz,
+        minX,
+        minZ,
+        worldSeed,
+        chunk.group,
+        enableShadows
+      );
+    }
+
     this.callbacks.onChunkLoaded(chunk);
+  }
+
+  /** Lấy BufferGeometry tái sử dụng từ Pool (hoặc tạo mới 1 lần với chung IndexBuffer) */
+  private acquireTerrainGeometry(): THREE.BufferGeometry {
+    const recycled = this.terrainGeomPool.pop();
+    if (recycled) return recycled;
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.terrainVertexCount * 3), 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.terrainVertexCount * 2), 2));
+    geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.terrainVertexCount * 3), 3));
+    geom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.terrainVertexCount * 3), 3));
+    geom.setIndex(this.sharedTerrainIndex);
+    return geom;
   }
 
   private buildChunkTerrain(
@@ -403,57 +557,110 @@ export class ChunkManager {
     enableShadows: boolean
   ): { mesh: THREE.Mesh; maxHeight: number; minHeight: number } {
     const segs = this.terrainSegments;
+    const cols = segs + 1;
+    const gridStride = cols + 1;
+    const step = CHUNK_SIZE / segs;
     const minX = cx * CHUNK_SIZE;
     const minZ = cz * CHUNK_SIZE;
     const centerX = minX + CHUNK_SIZE * 0.5;
     const centerZ = minZ + CHUNK_SIZE * 0.5;
 
-    const geom = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
-    geom.rotateX(-Math.PI / 2);
+    const heights = this.scratchHeightGrid;
+    const positions = this.scratchPositions;
+    const uvs = this.scratchUvs;
+    const colors = this.scratchColors;
+    const normals = this.scratchNormals;
 
-    const pos = geom.attributes.position as THREE.BufferAttribute;
-    const uv = geom.attributes.uv as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-
-    const cols = segs + 1;
     let maxHeight = -Infinity;
     let minHeight = Infinity;
 
-    for (let iz = 0; iz <= segs; iz++) {
-      // PlaneGeometry sau rotateX(-PI/2): hàng iz=0 ở -CHUNK_SIZE/2 (minZ), hàng iz=segs ở +CHUNK_SIZE/2 (maxZ)
-      const wz = iz === segs ? (cz + 1) * CHUNK_SIZE : minZ + (iz / segs) * CHUNK_SIZE;
-      const lz = wz - centerZ;
-
-      for (let ix = 0; ix <= segs; ix++) {
-        const wx = ix === segs ? (cx + 1) * CHUNK_SIZE : minX + (ix / segs) * CHUNK_SIZE;
-        const lx = wx - centerX;
-        const i = iz * cols + ix;
-
+    // Bước 1: Tính lưới độ cao 1 lần duy nhất (kèm 1 hàng/cột biên để tính dốc & pháp tuyến mà không gọi lại noise 3x!)
+    for (let iz = 0; iz <= cols; iz++) {
+      const wz =
+        iz === segs
+          ? (cz + 1) * CHUNK_SIZE
+          : iz === cols
+          ? (cz + 1) * CHUNK_SIZE + step
+          : minZ + iz * step;
+      const rowOffset = iz * gridStride;
+      for (let ix = 0; ix <= cols; ix++) {
+        const wx =
+          ix === segs
+            ? (cx + 1) * CHUNK_SIZE
+            : ix === cols
+            ? (cx + 1) * CHUNK_SIZE + step
+            : minX + ix * step;
         const wy = getTerrainHeight(wx, wz);
-        if (wy > maxHeight) maxHeight = wy;
-        if (wy < minHeight) minHeight = wy;
-
-        pos.setXYZ(i, lx, wy, lz);
-        // UV theo tọa độ thế giới (12m/lần lặp) giúp texture đất nối liền mạch 100% qua mọi ranh giới chunk
-        uv.setXY(i, wx / 12, -wz / 12);
-
-        // Tính độ dốc thực tế tại đỉnh để tự lộ đất nâu & đá vách núi ở sườn dốc (slope > 0.45)
-        const slopeStep = 2.4;
-        const hx = getTerrainHeight(wx + slopeStep, wz);
-        const hz = getTerrainHeight(wx, wz + slopeStep);
-        const slope = Math.hypot(hx - wy, hz - wy) / slopeStep;
-
-        const [r, g, b] = getTerrainColorRGB(wx, wz, wy, slope);
-        colors[i * 3] = r;
-        colors[i * 3 + 1] = g;
-        colors[i * 3 + 2] = b;
+        heights[rowOffset + ix] = wy;
+        if (ix <= segs && iz <= segs) {
+          if (wy > maxHeight) maxHeight = wy;
+          if (wy < minHeight) minHeight = wy;
+        }
       }
     }
 
-    pos.needsUpdate = true;
-    uv.needsUpdate = true;
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geom.computeVertexNormals();
+    // Bước 2: Điền trực tiếp vào các mảng Float32Array dùng chung (positions, uvs, colors, normals)
+    const invStep = 1 / step;
+    for (let iz = 0; iz <= segs; iz++) {
+      const wz = iz === segs ? (cz + 1) * CHUNK_SIZE : minZ + iz * step;
+      const lz = wz - centerZ;
+      const hRow = iz * gridStride;
+      const hRowNext = (iz + 1) * gridStride;
+
+      for (let ix = 0; ix <= segs; ix++) {
+        const wx = ix === segs ? (cx + 1) * CHUNK_SIZE : minX + ix * step;
+        const lx = wx - centerX;
+        const i = iz * cols + ix;
+        const i3 = i * 3;
+        const i2 = i * 2;
+
+        const wy = heights[hRow + ix];
+        const hx = heights[hRow + ix + 1];
+        const hz = heights[hRowNext + ix];
+
+        positions[i3] = lx;
+        positions[i3 + 1] = wy;
+        positions[i3 + 2] = lz;
+
+        // UV theo tọa độ thế giới (12m/lần lặp) giúp texture đất nối liền mạch 100% qua mọi ranh giới chunk
+        uvs[i2] = wx / 12;
+        uvs[i2 + 1] = -wz / 12;
+
+        // Tính độ dốc & pháp tuyến trực tiếp từ lưới độ cao đã cache -> giảm 66% chi phí CPU!
+        const dxH = (hx - wy) * invStep;
+        const dzH = (hz - wy) * invStep;
+        const slope = Math.hypot(dxH, dzH);
+
+        const invLen = 1 / Math.hypot(-dxH, 1, -dzH);
+        normals[i3] = -dxH * invLen;
+        normals[i3 + 1] = invLen;
+        normals[i3 + 2] = -dzH * invLen;
+
+        const [r, g, b] = getTerrainColorRGB(wx, wz, wy, slope);
+        colors[i3] = r;
+        colors[i3 + 1] = g;
+        colors[i3 + 2] = b;
+      }
+    }
+
+    // Bước 3: Nạp dữ liệu từ scratch buffers vào BufferGeometry tái sử dụng từ Pool
+    const geom = this.acquireTerrainGeometry();
+    const posAttr = geom.attributes.position as THREE.BufferAttribute;
+    const uvAttr = geom.attributes.uv as THREE.BufferAttribute;
+    const colAttr = geom.attributes.color as THREE.BufferAttribute;
+    const normAttr = geom.attributes.normal as THREE.BufferAttribute;
+
+    (posAttr.array as Float32Array).set(positions);
+    (uvAttr.array as Float32Array).set(uvs);
+    (colAttr.array as Float32Array).set(colors);
+    (normAttr.array as Float32Array).set(normals);
+
+    posAttr.needsUpdate = true;
+    uvAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    normAttr.needsUpdate = true;
+    geom.computeBoundingBox();
+    geom.computeBoundingSphere();
 
     const mesh = new THREE.Mesh(geom, this.callbacks.terrainMaterial);
     mesh.position.set(centerX, 0, centerZ);
@@ -898,11 +1105,20 @@ export class ChunkManager {
 
   private unloadChunk(key: string, chunk: WorldChunk): void {
     this.chunks.delete(key);
-    this.callbacks.onChunkUnloaded(chunk);
+    this.populateQueuedSet.delete(key);
+    this.unloadQueuedSet.delete(key);
+    if (chunk.populated) {
+      this.callbacks.onChunkUnloaded(chunk);
+    }
     this.group.remove(chunk.group);
 
-    // 1. Giải phóng lưới địa hình riêng của chunk
-    chunk.terrainMesh.geometry.dispose();
+    // 1. Trả lưới địa hình về Buffer Pool để tái sử dụng ở chunk kế tiếp (tránh rác GC)
+    const terrainGeom = chunk.terrainMesh.geometry;
+    if (this.terrainGeomPool.length < MAX_TERRAIN_GEOM_POOL) {
+      this.terrainGeomPool.push(terrainGeom);
+    } else {
+      terrainGeom.dispose();
+    }
 
     // 2. Giải phóng buffer của các InstancedMesh (không hủy geometry dùng chung)
     for (const bg of chunk.bgForestMeshes) {
@@ -925,6 +1141,9 @@ export class ChunkManager {
 
   public dispose(): void {
     this.clearAllChunks();
+    while (this.terrainGeomPool.length > 0) {
+      this.terrainGeomPool.pop()!.dispose();
+    }
     this.bgJungleTrunkGeom.dispose();
     this.bgJungleCanopyGeom.dispose();
     this.bgSnowTrunkGeom.dispose();

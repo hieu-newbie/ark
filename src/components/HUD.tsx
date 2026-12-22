@@ -179,6 +179,7 @@ export const HUD: React.FC<HUDProps> = ({
   const showFps = useGameStore((s) => s.settings.showFps);
   const fpsLimit = useGameStore((s) => s.settings.fpsLimit);
   const currentFps = useGameStore((s) => s.currentFps);
+  const currentFrameMs = useGameStore((s) => s.currentFrameMs);
   const riddenDino = useGameStore((s) => s.riddenDino);
   const mountedBoatSnapshot = useGameStore((s) => s.mountedBoatSnapshot);
   const shoulderPetId = useGameStore((s) => s.shoulderPetId);
@@ -450,7 +451,8 @@ export const HUD: React.FC<HUDProps> = ({
 
           {showFps && (
             <div
-              className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-2 py-1 text-[10px] font-black font-mono tabular-nums backdrop-blur-md ${
+              title={`Tốc độ khung hình thực tế & thời gian xử lý mỗi khung hình (Giới hạn ${fpsLimit} FPS)`}
+              className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-2 py-1 text-[10px] font-black font-mono tabular-nums whitespace-nowrap backdrop-blur-md ${
                 currentFps >= fpsLimit - 6
                   ? 'border-emerald-400/55 bg-slate-950/80 text-emerald-300'
                   : currentFps >= 26
@@ -458,7 +460,7 @@ export const HUD: React.FC<HUDProps> = ({
                   : 'border-rose-400/60 bg-slate-950/80 text-rose-300'
               }`}
             >
-              {currentFps} FPS
+              {currentFps} FPS • {currentFrameMs}ms
             </div>
           )}
 
@@ -600,8 +602,8 @@ export const HUD: React.FC<HUDProps> = ({
 
           {showFps && (
             <div
-              title={`Tốc độ khung hình thực tế (Giới hạn ${fpsLimit} FPS)`}
-              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-black font-mono tabular-nums backdrop-blur-md ${
+              title={`Tốc độ khung hình thực tế & thời gian xử lý mỗi khung hình (Giới hạn ${fpsLimit} FPS)`}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-black font-mono tabular-nums whitespace-nowrap backdrop-blur-md ${
                 currentFps >= fpsLimit - 6
                   ? 'border-emerald-400/55 bg-slate-950/75 text-emerald-300'
                   : currentFps >= 26
@@ -609,7 +611,9 @@ export const HUD: React.FC<HUDProps> = ({
                   : 'border-rose-400/60 bg-slate-950/75 text-rose-300'
               }`}
             >
-              <span>{currentFps} FPS</span>
+              <span>
+                {currentFps} FPS • {currentFrameMs}ms
+              </span>
               <span className="text-[9px] font-bold text-slate-400">/{fpsLimit}</span>
             </div>
           )}
