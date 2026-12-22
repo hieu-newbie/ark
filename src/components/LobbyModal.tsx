@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Backpack,
   Check,
   Copy,
   Crown,
@@ -10,21 +11,26 @@ import {
   Play,
   PlusCircle,
   RefreshCw,
+  ShieldCheck,
+  Sprout,
   Users,
   Wifi,
   X,
 } from 'lucide-react';
+import { ITEMS } from '../data/items';
+import { loadFromLocalStorage } from '../game/SaveManager';
 import {
   MAX_ROOM_PLAYERS,
   normalizeRoomCode,
   savePlayerName,
 } from '../network/MultiplayerManager';
-import { useGameStore } from '../store/gameStore';
+import { MAX_TAMED_DINOS, useGameStore } from '../store/gameStore';
+import { CoopStartMode } from '../types/game';
 
 interface LobbyModalProps {
   onClose: () => void;
-  onHostRoom: (playerName: string) => Promise<void>;
-  onJoinRoom: (roomCode: string, playerName: string) => Promise<void>;
+  onHostRoom: (playerName: string, mode: CoopStartMode) => Promise<void>;
+  onJoinRoom: (roomCode: string, playerName: string, mode: CoopStartMode) => Promise<void>;
   onLeaveRoom: () => void;
   onEnterWorld?: () => void;
 }
@@ -43,9 +49,63 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   const mpError = useGameStore((s) => s.mpError);
   const mpMembers = useGameStore((s) => s.mpMembers);
   const mpPlayerName = useGameStore((s) => s.mpPlayerName);
+  const isFreshCoopSession = useGameStore((s) => s.isFreshCoopSession);
+  const liveLevel = useGameStore((s) => s.level);
+  const liveItems = useGameStore((s) => s.items);
+  const liveEquippedArmor = useGameStore((s) => s.equippedArmor);
+  const liveTamedCount = useGameStore((s) => s.tamedDinoSummaries.length);
   const setMultiplayerState = useGameStore((s) => s.setMultiplayerState);
 
+  // Tóm tắt dữ liệu nhân vật & đàn thú sắp mang theo khi vào Co-op
+  const rosterPreview = useMemo(() => {
+    const saved = loadFromLocalStorage();
+    if (screen === 'playing') {
+      const armorNames = [liveEquippedArmor.chest, liveEquippedArmor.legs]
+        .filter(Boolean)
+        .map((it) => ITEMS[it!.itemId]?.name)
+        .filter(Boolean);
+      const gearLabel =
+        armorNames.length > 0
+          ? armorNames.join(' + ')
+          : `${liveItems.length} vật phẩm trong túi`;
+      return {
+        hasExistingData: liveLevel > 1 || liveTamedCount > 0 || liveItems.length > 0 || Boolean(saved),
+        level: liveLevel,
+        tamedCount: Math.min(MAX_TAMED_DINOS, liveTamedCount),
+        gearLabel,
+      };
+    }
+
+    if (saved) {
+      const ownedSaved = saved.tamedDinos.filter((d) => !d.isUnclaimed);
+      const armorNames = [saved.player.equippedArmor.chest, saved.player.equippedArmor.legs]
+        .filter(Boolean)
+        .map((it) => ITEMS[it!.itemId]?.name)
+        .filter(Boolean);
+      const gearLabel =
+        armorNames.length > 0
+          ? armorNames.join(' + ')
+          : `${saved.player.items.length} vật phẩm trong túi`;
+      return {
+        hasExistingData: true,
+        level: saved.player.level,
+        tamedCount: Math.min(MAX_TAMED_DINOS, ownedSaved.length),
+        gearLabel,
+      };
+    }
+
+    return {
+      hasExistingData: false,
+      level: 1,
+      tamedCount: 0,
+      gearLabel: 'Chưa có trang bị (Nhân vật Lv 1)',
+    };
+  }, [screen, liveLevel, liveItems.length, liveEquippedArmor, liveTamedCount]);
+
   const [tab, setTab] = useState<'host' | 'join'>(mpRole === 'client' ? 'join' : 'host');
+  const [coopMode, setCoopMode] = useState<CoopStartMode>(
+    rosterPreview.hasExistingData ? 'bring_roster' : 'fresh_start'
+  );
   const [nameInput, setNameInput] = useState(mpPlayerName);
   const [codeInput, setCodeInput] = useState(mpRoomCode ?? '');
   const [copied, setCopied] = useState(false);
@@ -63,7 +123,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   const handleHost = async () => {
     const cleanName = commitName();
     try {
-      await onHostRoom(cleanName);
+      await onHostRoom(cleanName, coopMode);
     } catch {
       // Lỗi đã được hiển thị trong mpError
     }
@@ -74,7 +134,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
     const cleanCode = normalizeRoomCode(codeInput);
     setCodeInput(cleanCode);
     try {
-      await onJoinRoom(cleanCode, cleanName);
+      await onJoinRoom(cleanCode, cleanName, coopMode);
     } catch {
       // Lỗi đã được hiển thị trong mpError
     }
@@ -152,6 +212,96 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
               className="w-full min-h-[44px] rounded-xl border border-white/15 bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none disabled:opacity-60 select-text"
             />
           </div>
+
+          {/* Lựa chọn mang theo Đàn thú & Nhân vật hay Chơi lại từ đầu Lv 1 (hiện trước khi kết nối) */}
+          {!isConnected && (
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Chọn chế độ nhân vật &amp; đàn thú khi vào Co-op
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {/* Thẻ 1: Mang theo đàn thú & nhân vật */}
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setCoopMode('bring_roster')}
+                  className={`text-left rounded-2xl border p-3 transition cursor-pointer active:scale-[0.99] ${
+                    coopMode === 'bring_roster'
+                      ? 'border-emerald-400 bg-emerald-500/18 shadow-[0_0_16px_rgba(52,211,153,0.2)]'
+                      : 'border-white/12 bg-slate-950/60 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-xs sm:text-sm font-extrabold text-emerald-200 leading-snug">
+                      🦖 Mang theo đàn thú &amp; nhân vật của tôi
+                    </div>
+                    {rosterPreview.hasExistingData && (
+                      <span className="rounded-full border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[9px] font-extrabold text-emerald-200 shrink-0">
+                        Mặc định
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2 space-y-1 text-[11px] text-slate-200">
+                    <div className="flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                      <span>
+                        Cấp <strong className="text-white">{rosterPreview.level}</strong> • Đàn thú:{' '}
+                        <strong className="text-emerald-300">
+                          {rosterPreview.tamedCount} / {MAX_TAMED_DINOS} con
+                        </strong>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-slate-300">
+                      <Backpack className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span className="truncate">{rosterPreview.gearLabel}</span>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-[10px] text-slate-400 leading-relaxed">
+                    Giữ nguyên cấp độ, yên, túi đồ thú và triệu hồi vòng cung (chế độ Đứng yên) quanh bạn.
+                  </p>
+                </button>
+
+                {/* Thẻ 2: Chơi lại từ đầu Lv 1 */}
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setCoopMode('fresh_start')}
+                  className={`text-left rounded-2xl border p-3 transition cursor-pointer active:scale-[0.99] ${
+                    coopMode === 'fresh_start'
+                      ? 'border-sky-400 bg-sky-500/18 shadow-[0_0_16px_rgba(56,189,248,0.2)]'
+                      : 'border-white/12 bg-slate-950/60 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-xs sm:text-sm font-extrabold text-sky-200 leading-snug">
+                      🌱 Chơi lại từ đầu (Nhân vật mới Lv 1)
+                    </div>
+                  </div>
+                  <div className="mt-2 space-y-1 text-[11px] text-slate-200">
+                    <div className="flex items-center gap-1.5">
+                      <Sprout className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      <span>
+                        Nhân vật mới <strong className="text-white">Cấp 1</strong> •{' '}
+                        <strong className="text-sky-300">0 thú thuần</strong>
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-[10px] text-slate-400 leading-relaxed">
+                    Bảo vệ tuyệt đối file lưu chơi đơn gốc (Auto-Save không ghi đè trừ khi bạn tự bấm lưu trong Cài đặt).
+                  </p>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isConnected && isFreshCoopSession && (
+            <div className="flex items-center gap-2 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-2 text-[11px] font-semibold text-sky-100">
+              <Sprout className="w-4 h-4 text-sky-300 shrink-0" />
+              <span>
+                Đang chơi phiên Co-op mới từ Lv 1 — file lưu chơi đơn gốc của bạn đang được bảo vệ an toàn.
+              </span>
+            </div>
+          )}
 
           {/* 2 Tab Tạo phòng / Vào phòng */}
           <div className="grid grid-cols-2 gap-2">

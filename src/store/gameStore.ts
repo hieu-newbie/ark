@@ -307,6 +307,7 @@ interface GameStoreState {
   mpHostDisconnected: boolean;
   mpMembers: LobbyMember[];
   mpPlayerName: string;
+  isFreshCoopSession: boolean;
   remotePlayerMarkers: RemotePlayerMarker[];
   isLobbyOpen: boolean;
   isChatOpen: boolean;
@@ -357,6 +358,8 @@ interface GameStoreState {
     }>
   ) => void;
   setWorldSeed: (seed: number) => void;
+  setFreshCoopSession: (fresh: boolean) => void;
+  resetPlayerForFreshCoop: () => void;
   setRemotePlayerMarkers: (markers: RemotePlayerMarker[]) => void;
   pushChatMessage: (msg: ChatMessage) => void;
   clearChatMessages: () => void;
@@ -551,6 +554,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   mpHostDisconnected: false,
   mpMembers: [],
   mpPlayerName: getSavedPlayerName(),
+  isFreshCoopSession: false,
   remotePlayerMarkers: [],
   isLobbyOpen: false,
   isChatOpen: false,
@@ -652,6 +656,62 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setMultiplayerState: (partial) => set(partial),
 
   setWorldSeed: (seed) => set({ worldSeed: seed }),
+
+  setFreshCoopSession: (fresh) => set({ isFreshCoopSession: Boolean(fresh) }),
+
+  /** Đặt nhân vật về cấp 1 + hành trang khởi đầu cho phiên Co-op Chơi lại từ đầu (KHÔNG xóa file lưu Solo!) */
+  resetPlayerForFreshCoop: () =>
+    set((state) => ({
+      stats: { ...INITIAL_STATS },
+      items: [],
+      equippedArmor: { chest: null, legs: null },
+      hotbar: [null, null, null, null, null, null],
+      activeHotbarIndex: null,
+      preferredArrow: 'tranq_arrow',
+      preferredRifleAmmo: 'tranq_dart',
+      respawnPoint: null,
+      respawnMode: 'beach',
+      targetDino: null,
+      interactableDino: null,
+      interactableTrap: null,
+      interactableBuilding: null,
+      interactablePoop: null,
+      interactableBoat: null,
+      interactableSupplyDrop: null,
+      interactableObelisk: null,
+      dismantleProgress: 0,
+      activeDinoModalId: null,
+      activeDinoSnapshot: null,
+      activeStationId: null,
+      activeStationSnapshot: null,
+      activeBoatModalId: null,
+      activeBoatSnapshot: null,
+      activeSupplyDropId: null,
+      activeSupplyDropSnapshot: null,
+      activeObeliskId: null,
+      activeObeliskSnapshot: null,
+      activeBossHud: null,
+      ridingDinoId: null,
+      riddenDino: null,
+      mountedBoatId: null,
+      mountedBoatSnapshot: null,
+      shoulderPetId: null,
+      shoulderPetName: null,
+      shoulderPetSpecies: null,
+      discoveredSpecies: [],
+      tamedSpecies: [],
+      level: 1,
+      xp: 0,
+      nextLevelXp: getNextLevelXp(1),
+      statPoints: 0,
+      engramPoints: 0,
+      unlockedEngrams: [...DEFAULT_UNLOCKED_ENGRAMS],
+      tamedDinoMarkers: [],
+      tamedDinoSummaries: [],
+      isDead: false,
+      isFreshCoopSession: true,
+      settings: state.settings,
+    })),
 
   setRemotePlayerMarkers: (markers) => {
     const prev = get().remotePlayerMarkers;
@@ -1255,7 +1315,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         prev.tamingProgress === dino.tamingProgress &&
         prev.distance === dino.distance &&
         prev.isBolaTrapped === dino.isBolaTrapped &&
-        prev.bolaRemaining === dino.bolaRemaining)
+        prev.bolaRemaining === dino.bolaRemaining &&
+        prev.isRegeneratingHp === dino.isRegeneratingHp &&
+        prev.regenBoosted === dino.regenBoosted)
     ) {
       return;
     }

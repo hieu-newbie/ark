@@ -233,9 +233,14 @@ export const TamedDinosModal: React.FC<TamedDinosModalProps> = ({
                   {/* Thanh Máu (HP) */}
                   <div className="mt-2.5">
                     <div className="flex items-center justify-between text-[11px] mb-1">
-                      <span className="flex items-center gap-1 font-semibold text-rose-300">
+                      <span className="flex items-center gap-1.5 font-semibold text-rose-300">
                         <Heart className="w-3.5 h-3.5" />
-                        Máu (HP)
+                        <span>Máu (HP)</span>
+                        {dino.isRegeneratingHp && (
+                          <span className="rounded-full border border-emerald-400/60 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-200 animate-pulse">
+                            {dino.regenBoosted ? '+3%/s 🍖' : '+1.5%/s'}
+                          </span>
+                        )}
                       </span>
                       <span className="font-bold tabular-nums text-slate-100">
                         {dino.hp} / {dino.maxHp}

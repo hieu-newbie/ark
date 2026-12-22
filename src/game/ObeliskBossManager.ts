@@ -1370,6 +1370,7 @@ export class ObeliskBossManager {
         const baseAllyDmg = Math.max(12, allyCfg.riddenDamage || allyCfg.wildDamage || 25);
         const dmg = Math.round(baseAllyDmg * (1 + (ally.level - 1) * 0.045));
         ally.attackAnimTimer = 0.35;
+        dinos.markDinoCombat(ally.id);
         boss.allyAttackCooldowns.set(ally.id, 1.25);
         if (targetMinionIdx !== -1) {
           this.damageMinion(targetMinionIdx, dmg);
@@ -1673,6 +1674,7 @@ export class ObeliskBossManager {
 
   private damageAlliedDino(ally: DinoEntity, rawDmg: number, dinos: DinoManager): void {
     const { finalDamage } = dinos.applySaddleArmorMitigation(ally, rawDmg);
+    dinos.markDinoCombat(ally.id);
     ally.hp = Math.max(0, ally.hp - finalDamage);
     ally.hitTimer = 0.25;
     if (ally.hp <= 0) {

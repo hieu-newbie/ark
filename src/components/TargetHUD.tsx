@@ -207,9 +207,10 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
           )}
         </div>
 
-        {/* Cảnh báo Phase 3.6, 3.8, Gia súc, Hiệu ứng Thuần hóa x10 & Thời gian nghỉ tiêu hóa Titanosaur */}
+        {/* Cảnh báo Phase 3.6, 3.8, Gia súc, Hồi máu tự động, Hiệu ứng Thuần hóa x10 & Thời gian nghỉ tiêu hóa */}
         {(hasBalmX10 ||
           isDigestingPassive ||
+          (isTamed && targetDino.isRegeneratingHp) ||
           targetDino.poisonRemaining > 0 ||
           targetDino.aiState === 'torpor_flee' ||
           targetDino.isBolaTrapped ||
@@ -229,6 +230,14 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
               {isDigestingPassive && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/25 border border-amber-400/80 px-2 py-0.5 text-[10px] font-extrabold text-amber-100 tabular-nums">
                   ⏳ Đang tiêu hóa... chờ {targetDino.passiveFeedCooldown}s để cho ăn tiếp
+                </span>
+              )}
+              {isTamed && targetDino.isRegeneratingHp && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 border border-emerald-400/75 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200 animate-pulse">
+                  <Heart className="w-3 h-3 text-emerald-300 fill-emerald-300" />
+                  {targetDino.regenBoosted
+                    ? 'Đang hồi máu (+3%/s • Thức ăn)'
+                    : 'Đang hồi máu (+1.5%/s)'}
                 </span>
               )}
               {isTamed && targetDino.isAttackingTarget && (

@@ -41,7 +41,13 @@ import {
   WorldSnapshotPayload,
 } from '../network/MultiplayerManager';
 import { useGameStore } from '../store/gameStore';
-import { BiomeId, BossId, FpsLimitOption, GraphicsQuality } from '../types/game';
+import {
+  BiomeId,
+  BossId,
+  CoopStartMode,
+  FpsLimitOption,
+  GraphicsQuality,
+} from '../types/game';
 
 const REAL_SECONDS_PER_GAME_DAY = 180; // 1 ngày trong game = 3 phút thực tế
 const SHADOW_FRUSTUM_RADIUS = 45; // Bán kính phủ bóng tối ưu quanh người chơi (45m)
@@ -404,6 +410,28 @@ export class Engine {
       },
       applyRemoteDinoClaim: (dino, newOwnerId, newOwnerName) => {
         this.dinos.applyRemoteDinoClaim(dino, newOwnerId, newOwnerName);
+      },
+      applyRemoteRosterTransfer: (clientPeerId, payload) => {
+        const summoned = this.dinos.spawnTransferredClientRoster(
+          clientPeerId,
+          payload.playerName,
+          payload.spawnPos,
+          payload.tamedDinos
+        );
+        const s = useGameStore.getState();
+        s.setTamedDinoMarkers(this.dinos.getTamedMarkers(s.ridingDinoId));
+        s.setTamedDinoSummaries(
+          this.dinos.getTamedDinoSummaries(this.player.position, s.ridingDinoId)
+        );
+        return summoned;
+      },
+      applyRemoteRosterSync: (_ownerPeerId, _ownerName, dinos) => {
+        this.dinos.upsertSyncedTamedDinos(dinos);
+        const s = useGameStore.getState();
+        s.setTamedDinoMarkers(this.dinos.getTamedMarkers(s.ridingDinoId));
+        s.setTamedDinoSummaries(
+          this.dinos.getTamedDinoSummaries(this.player.position, s.ridingDinoId)
+        );
       },
       onNetworkRoleChanged: (role) => {
         this.dinos.setNetworkClientMode(role === 'client');
@@ -772,16 +800,206 @@ export class Engine {
 
   // === HỆ THỐNG MULTIPLAYER CO-OP ===
 
-  public async hostCoopRoom(playerName: string): Promise<string> {
-    return this.multiplayer.createRoom(playerName);
+  /** Khởi tạo thế giới mới trong bộ nhớ cho phiên Co-op Chơi lại từ đầu (KHÔNG xóa file lưu Solo!) */
+  private startFreshInMemoryCoopWorld(): void {
+    const store = useGameStore.getState();
+    if (store.ridingDinoId) this.player.dismountCurrentDino();
+    if (store.mountedBoatId) this.player.exitCurrentBoat();
+    store.resetPlayerForFreshCoop();
+    const freshSeed = generateRandomWorldSeed();
+    const spawn = this.world.getSafeSpawnPoint();
+    const appliedSeed = this.world.setWorldSeed(freshSeed, spawn);
+    store.setWorldSeed(appliedSeed);
+    this.bosses.rebuildObelisksForSeed(appliedSeed);
+    this.supplyDrops.reset();
+    this.dayCount = 1;
+    this.gameHours = 8.5;
+    this.buildings.clearAllBuildings();
+    this.traps.clearAllTraps();
+    this.boats.clearAllBoats(this.dinos);
+    this.dinos.resetForNewGame();
+    this.player.resetToSpawn(true);
+    this.autoSaveAcc = 0;
+    this.autoSavePending = false;
+    this.updateDayNight(0);
   }
 
-  public async joinCoopRoom(roomCode: string, playerName: string): Promise<void> {
+  public async hostCoopRoom(
+    playerName: string,
+    mode: CoopStartMode = 'bring_roster'
+  ): Promise<string> {
+    const store = useGameStore.getState();
+    if (mode === 'fresh_start') {
+      store.setFreshCoopSession(true);
+      this.startFreshInMemoryCoopWorld();
+    } else {
+      store.setFreshCoopSession(false);
+      // Nếu đang ở Menu chính và đã có bản lưu Solo -> nạp sẵn để Host mang toàn bộ đàn thú & căn cứ vào phòng
+      if (store.screen === 'menu') {
+        const saved = loadFromLocalStorage();
+        if (saved) {
+          this.applySaveData(saved);
+        }
+      }
+    }
+    const code = await this.multiplayer.createRoom(playerName);
+    if (mode === 'fresh_start') {
+      useGameStore
+        .getState()
+        .pushNotice(
+          '🌱 Đã mở phòng Co-op mới từ Lv 1 (File lưu chơi đơn gốc của bạn được bảo vệ)!',
+          'levelup'
+        );
+    }
+    return code;
+  }
+
+  public async joinCoopRoom(
+    roomCode: string,
+    playerName: string,
+    mode: CoopStartMode = 'bring_roster'
+  ): Promise<void> {
+    const store = useGameStore.getState();
+    let rosterToTransfer: ReturnType<DinoManager['serializeOwnedTamedDinos']> = [];
+
+    if (mode === 'fresh_start') {
+      if (store.ridingDinoId) this.player.dismountCurrentDino();
+      if (store.mountedBoatId) this.player.exitCurrentBoat();
+      store.resetPlayerForFreshCoop();
+      this.dinos.clearAllTamedForFreshSession();
+    } else {
+      store.setFreshCoopSession(false);
+      if (store.screen === 'menu') {
+        // Nạp nhân vật & đàn thú từ file lưu Solo của Client trước khi vào thế giới Host
+        const saved = loadFromLocalStorage();
+        if (saved) {
+          store.hydrateFromSave(saved);
+          rosterToTransfer = saved.tamedDinos
+            .filter((d) => !d.isUnclaimed)
+            .slice(0, 50);
+        }
+      } else {
+        if (store.ridingDinoId) this.player.dismountCurrentDino();
+        if (store.mountedBoatId) this.player.exitCurrentBoat();
+        rosterToTransfer = this.dinos.serializeOwnedTamedDinos();
+      }
+    }
+
     await this.multiplayer.joinRoom(roomCode, playerName);
+
+    // Đặt Client ở điểm bờ biển an toàn trên bản đồ Host (đảm bảo không rơi xuống biển sâu)
+    const safeSpawn = this.world.getSafeSpawnPoint();
+    this.player.setTransform(
+      { x: safeSpawn.x, y: safeSpawn.y, z: safeSpawn.z },
+      0,
+      -0.08
+    );
+
+    if (mode === 'bring_roster' && rosterToTransfer.length > 0) {
+      const updatedStore = useGameStore.getState();
+      this.multiplayer.emitPlayerRosterTransfer({
+        playerName,
+        level: updatedStore.level,
+        spawnPos: {
+          x: this.player.position.x,
+          y: this.player.position.y,
+          z: this.player.position.z,
+        },
+        tamedDinos: rosterToTransfer,
+      });
+      updatedStore.pushNotice(
+        `🦖 Đang triệu hồi ${rosterToTransfer.length} khủng long của bạn quanh vị trí xuất hiện (chế độ Đứng yên)!`,
+        'levelup'
+      );
+    } else if (mode === 'fresh_start') {
+      useGameStore
+        .getState()
+        .pushNotice(
+          '🌱 Đã vào phòng Co-op với nhân vật mới Lv 1 (File lưu chơi đơn gốc được bảo vệ)!',
+          'levelup'
+        );
+    }
+  }
+
+  /**
+   * Lưu tiến trình Co-op (nhân vật + đàn thú thuộc quyền sở hữu của riêng người chơi) về file lưu cục bộ.
+   * - Nếu là Client: gộp nhân vật & đàn thú cập nhật vào thế giới chơi đơn gốc (giữ nguyên căn cứ/thuyền Solo nếu có).
+   * - Nếu là Host: lưu toàn bộ thế giới hiện tại về máy.
+   */
+  public saveCoopProgressToLocal(explicitUserClick = true): boolean {
+    const store = useGameStore.getState();
+    const isClient = this.multiplayer.isClient();
+    const selfPeerId = this.multiplayer.getSelfOwnerId();
+    const ownedDinos = this.dinos.serializeOwnedTamedDinos(isClient ? selfPeerId : undefined);
+    const liveData = this.buildSaveData();
+
+    let toSave: ArkSaveData = liveData;
+    if (isClient) {
+      const existingSolo = loadFromLocalStorage();
+      if (existingSolo) {
+        toSave = {
+          ...existingSolo,
+          savedAt: liveData.savedAt,
+          settings: liveData.settings,
+          player: {
+            ...liveData.player,
+            // Giữ lại tọa độ an toàn trên bản đồ Solo của chính người chơi
+            position: existingSolo.player.position,
+            respawnPoint: existingSolo.player.respawnPoint,
+          },
+          tamedDinos: ownedDinos,
+        };
+      } else {
+        toSave = {
+          ...liveData,
+          tamedDinos: ownedDinos,
+        };
+      }
+    } else {
+      toSave = {
+        ...liveData,
+        tamedDinos: this.dinos.serializeTamedDinos(),
+      };
+    }
+
+    const ok = saveToLocalStorage(toSave);
+    if (ok) {
+      store.setLastSavedAt(toSave.savedAt);
+      if (explicitUserClick) {
+        store.setFreshCoopSession(false);
+        store.pushNotice(
+          `💾 Đã lưu tiến trình Co-op về máy (Cấp ${toSave.player.level} • ${ownedDinos.length} thú thuần)!`,
+          'levelup'
+        );
+      } else {
+        store.pushNotice(
+          `💾 Đã lưu nhân vật & ${ownedDinos.length} thú thuần cập nhật từ Co-op về máy!`,
+          'levelup'
+        );
+      }
+    }
+    return ok;
   }
 
   public leaveCoopRoom(): void {
+    const store = useGameStore.getState();
+    const wasClient = this.multiplayer.isClient();
+    const wasFresh = store.isFreshCoopSession;
+
+    // Người chơi chọn "Mang theo đàn thú" tự động lưu lại nhân vật & đàn thú cập nhật khi rời phòng!
+    if (!wasFresh && wasClient) {
+      this.saveCoopProgressToLocal(false);
+    }
+
     this.multiplayer.disconnect(false);
+    store.setFreshCoopSession(false);
+
+    if (wasFresh) {
+      store.pushNotice(
+        'Đã rời phòng Co-op (File lưu chơi đơn gốc của bạn được giữ nguyên).',
+        'default'
+      );
+    }
   }
 
   public sendChatMessage(text: string): void {
@@ -789,11 +1007,15 @@ export class Engine {
   }
 
   public savePersonalInventoryAndReturn(): void {
-    this.saveGameNow(false);
-    useGameStore.getState().setMultiplayerState({ mpHostDisconnected: false });
+    const store = useGameStore.getState();
+    if (!store.isFreshCoopSession) {
+      this.saveCoopProgressToLocal(false);
+    }
+    store.setMultiplayerState({ mpHostDisconnected: false });
+    store.setFreshCoopSession(false);
     this.input.exitPointerLock();
     this.input.reset();
-    useGameStore.getState().returnToMenu();
+    store.returnToMenu();
   }
 
   // === HỆ THỐNG LƯU / TẢI GAME (localStorage + JSON) ===
@@ -1410,6 +1632,7 @@ export class Engine {
         if (cur.ridingDinoId) {
           const mount = this.dinos.getDinoById(cur.ridingDinoId);
           if (mount && mount.hp > 0) {
+            this.dinos.markDinoCombat(mount.id);
             const { finalDamage, blocked } = this.dinos.applySaddleArmorMitigation(mount, damage);
             mount.hp = Math.max(0, mount.hp - finalDamage);
             cur.pushNotice(
@@ -1538,10 +1761,10 @@ export class Engine {
         this.spoilAcc = 0;
       }
 
-      // Lưu tự động thông minh lúc rảnh (Idle / Smart Auto-Save, chỉ chạy ở Solo / Host):
+      // Lưu tự động thông minh lúc rảnh (Idle / Smart Auto-Save, chỉ chạy ở Solo / Host & KHÔNG ghi đè khi isFreshCoopSession = true!):
       // - KHÔNG ghi localStorage khi đang chạy nước rút, cưỡi thú tốc độ cao, lái thuyền hoặc giao tranh!
       // - Chờ người chơi dừng di chuyển >= 1.5s HOẶC ngay khi mở Túi đồ / Cài đặt rồi dùng requestIdleCallback.
-      if (!store.isDead && !isMpClient) {
+      if (!store.isDead && !isMpClient && !store.isFreshCoopSession) {
         this.autoSaveAcc += safeDelta;
         if (this.autoSaveAcc >= 60) {
           this.autoSavePending = true;

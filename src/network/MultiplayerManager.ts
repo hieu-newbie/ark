@@ -76,8 +76,18 @@ export interface NetDinoState {
   isAttackingTarget?: boolean;
   isForageBagFull?: boolean;
   isGrazing?: boolean;
+  isRegeneratingHp?: boolean;
+  regenBoosted?: boolean;
   forageAnchor?: { x: number; z: number } | null;
   inventory?: InventoryItem[];
+}
+
+export interface PlayerRosterTransferPayload {
+  peerId: string;
+  playerName: string;
+  level: number;
+  spawnPos: { x: number; y: number; z: number };
+  tamedDinos: SerializedTamedDino[];
 }
 
 export interface NetDinoHitPayload {
@@ -182,6 +192,13 @@ type NetPacket =
       newOwnerId: string;
       newOwnerName: string;
     }
+  | { type: 'PLAYER_ROSTER_TRANSFER'; payload: PlayerRosterTransferPayload }
+  | {
+      type: 'PLAYER_ROSTER_SYNC';
+      ownerPeerId: string;
+      ownerName: string;
+      dinos: SerializedTamedDino[];
+    }
   | { type: 'chat'; message: ChatMessage };
 
 export interface MultiplayerHandlers {
@@ -220,6 +237,15 @@ export interface MultiplayerHandlers {
     dino: SerializedTamedDino,
     newOwnerId: string,
     newOwnerName: string
+  ) => void;
+  applyRemoteRosterTransfer: (
+    clientPeerId: string,
+    payload: PlayerRosterTransferPayload
+  ) => SerializedTamedDino[];
+  applyRemoteRosterSync: (
+    ownerPeerId: string,
+    ownerName: string,
+    dinos: SerializedTamedDino[]
   ) => void;
   onNetworkRoleChanged: (role: MultiplayerRole) => void;
 }
@@ -895,6 +921,39 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'PLAYER_ROSTER_TRANSFER') {
+      const sender = this.members.find((m) => m.peerId === conn.peer);
+      const safeName = sender?.name ?? packet.payload.playerName ?? 'Đồng đội';
+      const payload: PlayerRosterTransferPayload = {
+        ...packet.payload,
+        peerId: conn.peer,
+        playerName: safeName,
+      };
+      const summoned = this.handlers.applyRemoteRosterTransfer(conn.peer, payload);
+      if (summoned.length > 0) {
+        // Phát đồng bộ đàn thú đã gắn tiền tố & xếp vòng cung cho TOÀN BỘ Client (gồm cả chủ sở hữu!)
+        this.broadcastFromHost({
+          type: 'PLAYER_ROSTER_SYNC',
+          ownerPeerId: conn.peer,
+          ownerName: safeName,
+          dinos: summoned,
+        });
+        const msg: ChatMessage = {
+          id: nextChatId(),
+          senderName: 'Hệ thống',
+          text: `🦖 ${safeName} (Lv ${payload.level}) đã mang theo ${summoned.length} khủng long vào phòng (chế độ Đứng yên quanh điểm xuất hiện)!`,
+          timestamp: Date.now(),
+          isSystem: true,
+        };
+        useGameStore.getState().pushChatMessage(msg);
+        this.broadcastFromHost({ type: 'chat', message: msg });
+        useGameStore
+          .getState()
+          .pushNotice(`${safeName} đã triệu hồi ${summoned.length} khủng long vào phòng!`, 'levelup');
+      }
+      return;
+    }
+
     if (packet.type === 'chat') {
       const sender = this.members.find((m) => m.peerId === conn.peer);
       const cleanMsg: ChatMessage = {
@@ -1029,6 +1088,15 @@ export class MultiplayerManager {
 
     if (packet.type === 'DINO_CLAIM') {
       this.handlers.applyRemoteDinoClaim(packet.dino, packet.newOwnerId, packet.newOwnerName);
+      return;
+    }
+
+    if (packet.type === 'PLAYER_ROSTER_SYNC') {
+      this.handlers.applyRemoteRosterSync(
+        packet.ownerPeerId,
+        packet.ownerName,
+        packet.dinos
+      );
       return;
     }
 
@@ -1198,6 +1266,19 @@ export class MultiplayerManager {
 
   public emitResourceHit(resourceId: string, damage: number, depleted: boolean): void {
     this.sendEvent({ type: 'resource_hit', resourceId, damage, depleted });
+  }
+
+  public emitPlayerRosterTransfer(
+    payload: Omit<PlayerRosterTransferPayload, 'peerId'>
+  ): void {
+    if (this.role !== 'client' || !this.hostConn || !this.hostConn.open) return;
+    this.sendPacket(this.hostConn, {
+      type: 'PLAYER_ROSTER_TRANSFER',
+      payload: {
+        ...payload,
+        peerId: this.getSelfOwnerId(),
+      },
+    });
   }
 
   public emitDinoHit(hit: NetDinoHitPayload): void {

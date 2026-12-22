@@ -17,7 +17,7 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { Engine } from './game/Engine';
 import { InputManager } from './game/InputManager';
 import { useGameStore } from './store/gameStore';
-import { BossId, FollowDistanceMode, TamedBehavior } from './types/game';
+import { BossId, CoopStartMode, FollowDistanceMode, TamedBehavior } from './types/game';
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -136,14 +136,14 @@ export const App: React.FC = () => {
     setLobbyOpen(true);
   };
 
-  const handleHostRoom = async (playerName: string) => {
+  const handleHostRoom = async (playerName: string, mode: CoopStartMode) => {
     if (!engineRef.current) return;
-    await engineRef.current.hostCoopRoom(playerName);
+    await engineRef.current.hostCoopRoom(playerName, mode);
   };
 
-  const handleJoinRoom = async (roomCode: string, playerName: string) => {
+  const handleJoinRoom = async (roomCode: string, playerName: string, mode: CoopStartMode) => {
     if (!engineRef.current) return;
-    await engineRef.current.joinCoopRoom(roomCode, playerName);
+    await engineRef.current.joinCoopRoom(roomCode, playerName, mode);
     setLobbyOpen(false);
     startGame();
   };
@@ -171,7 +171,12 @@ export const App: React.FC = () => {
   };
 
   const handleSaveNow = () => {
-    engineRef.current?.saveGameNow(false);
+    const state = useGameStore.getState();
+    if (state.mpRole !== 'solo' || state.isFreshCoopSession) {
+      engineRef.current?.saveCoopProgressToLocal(true);
+    } else {
+      engineRef.current?.saveGameNow(false);
+    }
   };
 
   const handleExportSave = () => {
@@ -186,8 +191,13 @@ export const App: React.FC = () => {
   };
 
   const handleReturnToMenu = () => {
-    if (!engineRef.current?.multiplayer.isClient()) {
-      engineRef.current?.saveGameNow(false);
+    const state = useGameStore.getState();
+    if (!state.isFreshCoopSession) {
+      if (engineRef.current?.multiplayer.isClient()) {
+        engineRef.current.saveCoopProgressToLocal(false);
+      } else {
+        engineRef.current?.saveGameNow(false);
+      }
     }
     engineRef.current?.input.exitPointerLock();
     engineRef.current?.input.reset();

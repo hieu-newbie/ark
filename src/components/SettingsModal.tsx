@@ -56,6 +56,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const mpRole = useGameStore((s) => s.mpRole);
   const mpRoomCode = useGameStore((s) => s.mpRoomCode);
   const mpMembers = useGameStore((s) => s.mpMembers);
+  const isFreshCoopSession = useGameStore((s) => s.isFreshCoopSession);
   const updateSettings = useGameStore((s) => s.updateSettings);
   const updateMultipliers = useGameStore((s) => s.updateMultipliers);
   const resetMultipliers = useGameStore((s) => s.resetMultipliers);
@@ -165,8 +166,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
                 Lưu tiến trình &amp; Sao lưu JSON
               </span>
-              <span className="text-[10px] text-slate-400">Tự động lưu mỗi 60 giây</span>
+              <span className="text-[10px] text-slate-400">
+                {isFreshCoopSession
+                  ? 'Auto-Save tạm tắt để bảo vệ file Solo gốc'
+                  : 'Tự động lưu lúc rảnh (60s)'}
+              </span>
             </div>
+
+            {isFreshCoopSession && (
+              <div className="rounded-xl border border-sky-400/45 bg-sky-500/15 px-3 py-2 text-[11px] font-semibold text-sky-100">
+                🌱 Phiên Co-op <strong>Chơi lại từ đầu (Lv 1)</strong> đang chạy — file lưu chơi đơn gốc của bạn được bảo vệ. Bấm nút bên dưới chỉ khi bạn muốn ghi lưu tiến trình Co-op này về máy.
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
@@ -175,7 +186,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-400 bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-xs sm:text-sm font-extrabold text-slate-950 active:scale-95 transition cursor-pointer"
               >
                 <Save className="w-4 h-4" />
-                <span>Lưu game</span>
+                <span>
+                  {mpRole !== 'solo' || isFreshCoopSession
+                    ? 'Lưu tiến trình Co-op về máy'
+                    : 'Lưu game'}
+                </span>
               </button>
 
               <button

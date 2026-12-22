@@ -380,6 +380,8 @@ export interface TamedDinoSummary {
   recallCooldown: number;
   pingRemaining: number;
   inventoryCount: number;
+  isRegeneratingHp?: boolean;
+  regenBoosted?: boolean;
 }
 
 export type DinoHabitat = 'land' | 'semi_aquatic' | 'aquatic' | 'air';
@@ -806,6 +808,8 @@ export interface DinoSnapshot {
   saddleItemId?: SaddleItemKey;
   distance: number;
   corpseRemaining?: number;
+  isRegeneratingHp?: boolean;
+  regenBoosted?: boolean;
 }
 
 export interface TrapHint {
@@ -839,6 +843,7 @@ export interface BuildingPiece {
 /** === PHASE 5: MULTIPLAYER CO-OP (PEERJS P2P) & CHAT === */
 export type MultiplayerRole = 'solo' | 'host' | 'client';
 export type MultiplayerStatus = 'idle' | 'creating' | 'connecting' | 'connected' | 'error';
+export type CoopStartMode = 'bring_roster' | 'fresh_start';
 
 export interface LobbyMember {
   peerId: string;

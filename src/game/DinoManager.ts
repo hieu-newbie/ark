@@ -95,6 +95,14 @@ export interface DinoEntity {
   pingTimer: number;
   pingBeam?: THREE.Group;
 
+  // Tự phục hồi HP ngoài giao tranh cho thú đã thuần (sau 8s rời giao tranh: 1.5%/s cơ bản, 3%/s khi ăn thức ăn trong túi)
+  lastCombatTime: number;
+  foodRegenBoostRemaining: number;
+  healPopupTimer: number;
+  healPopupAccum: number;
+  isRegeneratingHp: boolean;
+  regenBoosted: boolean;
+
   // Trạng thái chuyên biệt Phase 3.5, 3.6 & 60+ Loài
   isFlying: boolean;
   isCurled: boolean;
@@ -653,6 +661,8 @@ export class DinoManager {
         recallCooldown: Math.ceil(d.recallCooldown),
         pingRemaining: Math.ceil(d.pingTimer),
         inventoryCount: invCount,
+        isRegeneratingHp: d.isRegeneratingHp,
+        regenBoosted: d.regenBoosted,
       });
     }
 
@@ -985,6 +995,12 @@ export class DinoManager {
       forageBagFull: false,
       recallCooldown: 0,
       pingTimer: 0,
+      lastCombatTime: -999,
+      foodRegenBoostRemaining: 0,
+      healPopupTimer: 0,
+      healPopupAccum: 0,
+      isRegeneratingHp: false,
+      regenBoosted: false,
 
       isFlying: startsFlying,
       isCurled: false,
@@ -1464,6 +1480,8 @@ export class DinoManager {
       saddleItemId: cfg.saddleItemId,
       distance: Number(dino.position.distanceTo(playerPos).toFixed(1)),
       corpseRemaining: dino.aiState === 'dead' ? Math.ceil(dino.corpseTimer) : undefined,
+      isRegeneratingHp: dino.tamed && dino.isRegeneratingHp,
+      regenBoosted: dino.tamed && dino.regenBoosted,
     };
   }
 
@@ -2373,6 +2391,12 @@ export class DinoManager {
     dino.releasePeaceTimer = 0;
     dino.tamingMultiplier = 1;
     dino.passiveFeedCooldown = 0;
+    dino.lastCombatTime = -999;
+    dino.foodRegenBoostRemaining = 0;
+    dino.healPopupTimer = 0;
+    dino.healPopupAccum = 0;
+    dino.isRegeneratingHp = false;
+    dino.regenBoosted = false;
     dino.aggroTargetType = 'none';
     dino.wildTargetId = null;
     dino.wildFleeFromId = null;
@@ -3590,6 +3614,168 @@ export class DinoManager {
     });
   }
 
+  /** Số hồi máu nhỏ màu xanh lá (`+HP`) nổi lên mỗi 2 giây khi thú đã thuần tự phục hồi gần người chơi */
+  private spawnHealPopup(
+    worldPos: THREE.Vector3,
+    targetHeight: number,
+    amount: number,
+    boosted = false
+  ): void {
+    const val = Math.max(1, Math.round(amount));
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 68;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = boosted ? '900 36px system-ui, sans-serif' : '800 32px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(6, 78, 59, 0.92)';
+    const text = `+${val} HP`;
+    ctx.strokeText(text, 80, 34);
+    ctx.fillStyle = boosted ? '#4ade80' : '#86efac';
+    ctx.fillText(text, 80, 34);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    const jitterX = (Math.random() - 0.5) * 0.65;
+    const jitterZ = (Math.random() - 0.5) * 0.65;
+    sprite.position.set(
+      worldPos.x + jitterX,
+      worldPos.y + Math.max(1.2, targetHeight * 0.82) + 0.45,
+      worldPos.z + jitterZ
+    );
+    const scale = boosted ? 1.75 : 1.55;
+    sprite.scale.set(scale, scale * 0.42, 1);
+    sprite.renderOrder = 48;
+    this.group.add(sprite);
+
+    this.damagePopups.push({
+      sprite,
+      texture,
+      velocity: new THREE.Vector3(jitterX * 0.2, 1.5, jitterZ * 0.2),
+      life: 0,
+      maxLife: 0.95,
+    });
+  }
+
+  /** Ghi nhận mốc thời gian giao tranh gần nhất của 1 con thú (reset đồng hồ 8s hồi máu ngoài giao tranh) */
+  public markDinoCombat(dinoId: string): void {
+    const dino = this.getDinoById(dinoId);
+    if (!dino) return;
+    dino.lastCombatTime = this.currentElapsed;
+    dino.isRegeneratingHp = false;
+    dino.regenBoosted = false;
+    dino.healPopupTimer = 0;
+    dino.healPopupAccum = 0;
+  }
+
+  /** Tiêu thụ 1 đơn vị thức ăn hợp khẩu vị trong túi thú (Thịt cho thú ăn thịt; Quả/Trái cây cho thú ăn cỏ) */
+  private consumeRegenFoodFromDino(dino: DinoEntity): boolean {
+    if (dino.inventory.length === 0) return false;
+    const diet = DINO_SPECIES[dino.species].diet;
+    const preferredFoods: ItemId[] =
+      diet === 'carnivore' || diet === 'piscivore'
+        ? ['cooked_meat', 'raw_meat', 'raw_fish']
+        : diet === 'herbivore'
+        ? ['tropical_fruit', 'berry', 'stimberry']
+        : ['cooked_meat', 'raw_meat', 'tropical_fruit', 'berry', 'raw_fish'];
+
+    for (const foodId of preferredFoods) {
+      const idx = dino.inventory.findIndex((it) => it.itemId === foodId && it.quantity > 0);
+      if (idx !== -1) {
+        const entry = dino.inventory[idx];
+        entry.quantity -= 1;
+        if (entry.quantity <= 0) {
+          dino.inventory.splice(idx, 1);
+        }
+        dino.forageBagFull = this.isDinoForageBagFull(dino);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Tự phục hồi HP ngoài giao tranh cho toàn bộ thú đã thuần (Solo & Host Co-op):
+   * - Sau 8 giây kể từ `lastCombatTime`: hồi cơ bản 1.5% maxHp / giây.
+   * - Nếu túi thú có thức ăn hợp khẩu vị: mỗi 4 giây tự ăn 1 đơn vị -> nhân đôi tốc độ hồi lên 3% maxHp / giây!
+   * - Hiện số `+HP` màu xanh lá mỗi 2 giây khi người chơi đứng gần (< 30 đơn vị).
+   */
+  private tickTamedHpRegen(
+    dino: DinoEntity,
+    dt: number,
+    elapsed: number,
+    playerPos: THREE.Vector3
+  ): void {
+    if (!dino.tamed || dino.aiState === 'dead' || dino.hp <= 0 || dino.hp >= dino.maxHp) {
+      if (dino.isRegeneratingHp) {
+        dino.isRegeneratingHp = false;
+        dino.regenBoosted = false;
+        dino.healPopupTimer = 0;
+        dino.healPopupAccum = 0;
+      }
+      return;
+    }
+
+    if (elapsed - dino.lastCombatTime < 8.0) {
+      dino.isRegeneratingHp = false;
+      dino.regenBoosted = false;
+      dino.healPopupTimer = 0;
+      dino.healPopupAccum = 0;
+      return;
+    }
+
+    dino.isRegeneratingHp = true;
+    if (dino.foodRegenBoostRemaining > 0) {
+      dino.foodRegenBoostRemaining = Math.max(0, dino.foodRegenBoostRemaining - dt);
+    }
+    if (dino.foodRegenBoostRemaining <= 0) {
+      if (this.consumeRegenFoodFromDino(dino)) {
+        dino.foodRegenBoostRemaining = 4.0;
+      }
+    }
+    dino.regenBoosted = dino.foodRegenBoostRemaining > 0;
+
+    const ratePerSec = dino.regenBoosted ? 0.03 : 0.015;
+    const beforeHp = dino.hp;
+    dino.hp = Math.min(dino.maxHp, dino.hp + dino.maxHp * ratePerSec * dt);
+    const healed = dino.hp - beforeHp;
+    dino.healPopupAccum += healed;
+    dino.healPopupTimer += dt;
+
+    if (dino.healPopupTimer >= 2.0 || dino.hp >= dino.maxHp) {
+      if (dino.healPopupAccum >= 0.5 && dino.aiState !== 'shoulder') {
+        const dx = dino.position.x - playerPos.x;
+        const dz = dino.position.z - playerPos.z;
+        if (dx * dx + dz * dz < 30 * 30) {
+          this.spawnHealPopup(
+            dino.position,
+            dino.actualHeight,
+            Math.max(1, Math.round(dino.healPopupAccum)),
+            dino.regenBoosted
+          );
+        }
+      }
+      dino.healPopupTimer = 0;
+      dino.healPopupAccum = 0;
+      if (dino.hp >= dino.maxHp) {
+        dino.isRegeneratingHp = false;
+        dino.regenBoosted = false;
+      }
+    }
+  }
+
   private updateDamagePopups(dt: number): void {
     for (let i = this.damagePopups.length - 1; i >= 0; i--) {
       const pop = this.damagePopups[i];
@@ -3728,6 +3914,11 @@ export class DinoManager {
       if (wasAlive && knockbackPower > 0 && target.hp > 0 && target.aiState !== 'dead') {
         this.applyKnockback(target, dino.position, knockbackPower);
       }
+    }
+    if (targetsToHit.length > 0) {
+      dino.lastCombatTime = this.currentElapsed;
+      dino.isRegeneratingHp = false;
+      dino.regenBoosted = false;
     }
 
     // Đòn đánh lan khi cưỡi cũng gây sát thương trực tiếp lên Boss Obelisk & nhện con!
@@ -4559,6 +4750,9 @@ export class DinoManager {
         const spinoBoost =
           dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
         const finalDmg = Math.round(baseDmg * rallyBoost * spinoBoost);
+        dino.lastCombatTime = this.currentElapsed;
+        dino.isRegeneratingHp = false;
+        dino.regenBoosted = false;
         this.damageDino(combatTarget.id, finalDmg, 0, null, 1, dino.id, 0, 0, true);
         if (
           combatTarget.hp <= 0 ||
@@ -4949,6 +5143,16 @@ export class DinoManager {
 
       victim.hp = Math.max(0, victim.hp - dmg);
       victim.hitTimer = 0.26;
+      if (victim.tamed) {
+        victim.lastCombatTime = elapsed;
+        victim.isRegeneratingHp = false;
+        victim.regenBoosted = false;
+      }
+      if (attacker.tamed) {
+        attacker.lastCombatTime = elapsed;
+        attacker.isRegeneratingHp = false;
+        attacker.regenBoosted = false;
+      }
       this.spawnHitParticles(victim.position, 0xef4444);
       // Âm thanh đớp hàm & trúng đòn giữa quái hoang có giảm âm 3D tự động theo khoảng cách
       soundManager.playDinoVocal(attacker.species, 'bite', {
@@ -5253,6 +5457,11 @@ export class DinoManager {
       if (dino.regenTimer > 0) {
         dino.regenTimer = Math.max(0, dino.regenTimer - dt);
         dino.hp = Math.min(dino.maxHp, dino.hp + 14 * dt);
+      }
+
+      // Tự phục hồi HP ngoài giao tranh cho thú đã thuần (sau 8s rời giao tranh: 1.5%/s, hoặc 3%/s khi có thức ăn trong túi)
+      if (dino.tamed) {
+        this.tickTamedHpRegen(dino, dt, elapsed, playerPos);
       }
 
       // Đang đeo trên vai người chơi
@@ -6791,6 +7000,215 @@ export class DinoManager {
       .map((d) => this.serializeSingleDino(d));
   }
 
+  /** Xuất riêng danh sách thú thuộc quyền sở hữu của người chơi hiện tại (tối đa MAX_TAMED_DINOS = 50, chuẩn hóa ID sạch) */
+  public serializeOwnedTamedDinos(stripPeerPrefix?: string): SerializedTamedDino[] {
+    const prefix = stripPeerPrefix ? `${stripPeerPrefix}_` : null;
+    const owned = this.dinos
+      .filter((d) => this.isOwnedByPlayer(d) && d.aiState !== 'dead')
+      .slice(0, MAX_TAMED_DINOS)
+      .map((d) => {
+        const serialized = this.serializeSingleDino(d);
+        if (prefix && serialized.id.startsWith(prefix)) {
+          serialized.id = serialized.id.slice(prefix.length) || serialized.id;
+        }
+        return serialized;
+      });
+    return owned;
+  }
+
+  /** Xóa toàn bộ thú thuần/vô chủ trong bộ nhớ (dùng cho phiên Co-op Chơi lại từ đầu, KHÔNG xóa file lưu Solo) */
+  public clearAllTamedForFreshSession(): void {
+    for (let i = this.dinos.length - 1; i >= 0; i--) {
+      if (this.dinos[i].tamed || this.dinos[i].isUnclaimed) {
+        this.removeDinoOnly(this.dinos[i]);
+      }
+    }
+  }
+
+  /**
+   * Máy Host triệu hồi an toàn đàn thú do Client mang theo (`PLAYER_ROSTER_TRANSFER`):
+   * - Gắn tiền tố chống trùng ID `${clientPeerId}_${dino.id}`, gán `ownerId = clientPeerId`.
+   * - Đặt chế độ mặc định `tamed_stay` (🛑 Đứng yên) tránh chạy loạn khi vừa vào phòng.
+   * - Xếp đội hình vòng cung bán kính 6–14 đơn vị quanh điểm xuất hiện (nếu ở vùng nước sâu thì dịch về bãi cạn gần nhất).
+   */
+  public spawnTransferredClientRoster(
+    clientPeerId: string,
+    playerName: string,
+    spawnPos: { x: number; y: number; z: number },
+    rawDinos: SerializedTamedDino[]
+  ): SerializedTamedDino[] {
+    if (!clientPeerId || !Array.isArray(rawDinos) || rawDinos.length === 0) return [];
+    const prefix = `${clientPeerId}_`;
+
+    // Xóa các thú cũ cùng tiền tố (tránh nhân bản nếu Client kết nối lại cùng peerId)
+    for (let i = this.dinos.length - 1; i >= 0; i--) {
+      if (this.dinos[i].id.startsWith(prefix)) {
+        this.removeDinoOnly(this.dinos[i]);
+      }
+    }
+
+    // Tìm bãi đất cạn an toàn nếu vị trí xuất hiện của Client đang ở vùng nước sâu
+    let anchorX = Number.isFinite(spawnPos.x) ? spawnPos.x : 0;
+    let anchorZ = Number.isFinite(spawnPos.z) ? spawnPos.z : 250;
+    if (this.world.getTerrainHeight(anchorX, anchorZ) < 0.45) {
+      let foundLand = false;
+      for (let r = 8; r <= 48 && !foundLand; r += 8) {
+        for (let step = 0; step < 12; step++) {
+          const ang = (step / 12) * Math.PI * 2;
+          const tx = anchorX + Math.cos(ang) * r;
+          const tz = anchorZ + Math.sin(ang) * r;
+          if (this.world.getTerrainHeight(tx, tz) >= 0.55) {
+            anchorX = tx;
+            anchorZ = tz;
+            foundLand = true;
+            break;
+          }
+        }
+      }
+      if (!foundLand) {
+        const safe = this.world.getSafeSpawnPoint();
+        anchorX = safe.x;
+        anchorZ = safe.z;
+      }
+    }
+
+    const capped = rawDinos.filter((d) => Boolean(DINO_SPECIES[d.species])).slice(0, MAX_TAMED_DINOS);
+    const summoned: SerializedTamedDino[] = [];
+
+    for (let idx = 0; idx < capped.length; idx++) {
+      const sd = capped[idx];
+      const cfg = DINO_SPECIES[sd.species];
+      const prefixedId = sd.id.startsWith(prefix) ? sd.id : `${prefix}${sd.id || `dino-${idx + 1}`}`;
+
+      // Đội hình vòng cung bán kính 6–14 đơn vị quanh vị trí xuất hiện (tách 2–3 vòng cung nếu nhiều thú)
+      const ring = Math.floor(idx / 10);
+      const slotInRing = idx % 10;
+      const slotsThisRing = Math.min(10, capped.length - ring * 10);
+      const arcSpan = Math.PI * 1.45;
+      const frac = slotsThisRing <= 1 ? 0.5 : slotInRing / (slotsThisRing - 1);
+      const angle = -arcSpan * 0.5 + frac * arcSpan + ring * 0.22;
+      const radius = Math.min(14, 6.5 + ring * 3.4 + (slotInRing % 2) * 1.1);
+
+      let px = anchorX + Math.cos(angle) * radius;
+      let pz = anchorZ + Math.sin(angle) * radius;
+      let groundY = this.world.getTerrainHeight(px, pz);
+
+      if (cfg.habitat !== 'aquatic' && groundY < 0.35) {
+        // Dịch nhẹ hướng về bờ cạn nếu điểm vòng cung rơi vào mép nước sâu
+        for (let tries = 0; tries < 8; tries++) {
+          const tryAng = angle + (tries + 1) * 0.45;
+          const tx = anchorX + Math.cos(tryAng) * Math.max(6, radius - 1.5);
+          const tz = anchorZ + Math.sin(tryAng) * Math.max(6, radius - 1.5);
+          const ty = this.world.getTerrainHeight(tx, tz);
+          if (ty >= 0.4) {
+            px = tx;
+            pz = tz;
+            groundY = ty;
+            break;
+          }
+        }
+      }
+
+      const py =
+        cfg.habitat === 'aquatic'
+          ? Math.min(this.world.waterLevel - 1.0, Math.max(groundY + 0.8, -2.0))
+          : Math.max(groundY, this.world.waterLevel + 0.12);
+
+      const spawned = this.spawnDinoAt(
+        sd.species,
+        px,
+        py,
+        pz,
+        sd.level,
+        sd.variant ?? 'normal'
+      );
+      spawned.id = prefixedId;
+      this.tagDinoMeshes(spawned.group, spawned.id, spawned.blobShadow);
+      spawned.name = sd.name;
+      spawned.displayName = sd.displayName;
+      spawned.level = sd.level;
+      spawned.maxHp = Math.max(1, sd.maxHp);
+      spawned.hp = Math.max(1, Math.min(spawned.maxHp, sd.hp));
+      spawned.maxStamina = Math.max(10, sd.maxStamina);
+      spawned.stamina = Math.max(0, Math.min(spawned.maxStamina, sd.stamina));
+      spawned.maxWeight = Math.max(20, sd.maxWeight);
+      spawned.tamed = true;
+      spawned.isUnclaimed = false;
+      spawned.ownerId = clientPeerId;
+      spawned.ownerName = playerName;
+      spawned.tamingProgress = 100;
+      spawned.hasSaddle = Boolean(sd.hasSaddle);
+      spawned.equippedSaddle = spawned.hasSaddle
+        ? sd.equippedSaddle ?? cfg.saddleItemId ?? null
+        : null;
+      if (spawned.saddleMesh) spawned.saddleMesh.visible = spawned.hasSaddle;
+      // Mặc định Đứng yên để đàn thú không chạy loạn khi vừa vào phòng Co-op
+      spawned.tamedPreference = 'tamed_stay';
+      spawned.aiState = 'tamed_stay';
+      spawned.isAutoForaging = false;
+      spawned.forageAnchor = null;
+      spawned.followDistance = sd.followDistance ?? 'medium';
+      spawned.inventory = Array.isArray(sd.inventory) ? sd.inventory.map((it) => ({ ...it })) : [];
+      spawned.forageBagFull = this.isDinoForageBagFull(spawned);
+      spawned.yaw = Math.atan2(anchorX - px, anchorZ - pz);
+      spawned.group.rotation.y = spawned.yaw;
+      spawned.lastCombatTime = -999;
+
+      summoned.push(this.serializeSingleDino(spawned));
+    }
+
+    return summoned;
+  }
+
+  /** Đồng bộ (thêm mới hoặc cập nhật) đàn thú đã được Host triệu hồi xuống các máy Client */
+  public upsertSyncedTamedDinos(list: SerializedTamedDino[]): void {
+    if (!Array.isArray(list) || list.length === 0) return;
+    for (const sd of list) {
+      if (!DINO_SPECIES[sd.species]) continue;
+      const existing = this.getDinoById(sd.id);
+      if (existing) {
+        this.removeDinoOnly(existing);
+      }
+      const spawned = this.spawnDinoAt(
+        sd.species,
+        sd.position.x,
+        sd.position.y,
+        sd.position.z,
+        sd.level,
+        sd.variant ?? 'normal'
+      );
+      spawned.id = sd.id || spawned.id;
+      this.tagDinoMeshes(spawned.group, spawned.id, spawned.blobShadow);
+      spawned.name = sd.name;
+      spawned.displayName = sd.displayName;
+      spawned.level = sd.level;
+      spawned.maxHp = Math.max(1, sd.maxHp);
+      spawned.hp = Math.max(1, Math.min(spawned.maxHp, sd.hp));
+      spawned.maxStamina = Math.max(10, sd.maxStamina);
+      spawned.stamina = Math.max(0, Math.min(spawned.maxStamina, sd.stamina));
+      spawned.maxWeight = Math.max(20, sd.maxWeight);
+      spawned.tamed = !sd.isUnclaimed;
+      spawned.isUnclaimed = Boolean(sd.isUnclaimed);
+      spawned.ownerId = sd.ownerId ?? null;
+      spawned.ownerName = sd.ownerName ?? null;
+      spawned.tamingProgress = 100;
+      spawned.hasSaddle = Boolean(sd.hasSaddle);
+      spawned.equippedSaddle = spawned.hasSaddle
+        ? sd.equippedSaddle ?? DINO_SPECIES[sd.species].saddleItemId ?? null
+        : null;
+      if (spawned.saddleMesh) spawned.saddleMesh.visible = spawned.hasSaddle;
+      const resolved = this.resolveSerializedBehavior(sd.species, sd);
+      spawned.tamedPreference = resolved.behavior;
+      spawned.aiState = spawned.isUnclaimed ? 'wander' : resolved.behavior;
+      spawned.isAutoForaging = false;
+      spawned.followDistance = sd.followDistance ?? 'medium';
+      spawned.inventory = Array.isArray(sd.inventory) ? sd.inventory.map((it) => ({ ...it })) : [];
+      spawned.forageBagFull = this.isDinoForageBagFull(spawned);
+      spawned.yaw = sd.yaw ?? 0;
+      spawned.group.rotation.y = spawned.yaw;
+    }
+  }
+
   /** Lưu các sinh vật hoang dã đang thuần hóa dở (đặc biệt Titanosaur, Giga bất tỉnh hoặc đang mang buff Thuốc x10) */
   public serializeWildTamingDinos(): SerializedWildTamingDino[] {
     return this.dinos
@@ -6938,6 +7356,8 @@ export class DinoManager {
           Boolean(d.combatTargetId),
         isForageBagFull: d.tamed ? this.isDinoForageBagFull(d) : false,
         isGrazing: d.forageGrazeTimer > 0,
+        isRegeneratingHp: d.tamed ? d.isRegeneratingHp : false,
+        regenBoosted: d.tamed ? d.regenBoosted : false,
         forageAnchor: d.tamed && d.forageAnchor ? { ...d.forageAnchor } : null,
         inventory: d.tamed ? d.inventory.map((it) => ({ ...it })) : undefined,
       });
@@ -6962,9 +7382,31 @@ export class DinoManager {
       dino.level = st.level;
       if (st.hp < dino.hp && dino.hp > 0 && st.hp >= 0) {
         dino.hitTimer = 0.24;
+      } else if (st.tamed && st.isRegeneratingHp && st.hp > dino.hp && dino.hp > 0) {
+        // Trên máy Client: hiển thị số +HP màu xanh lá mỗi 2 giây khi thú đang hồi máu gần người chơi (< 30m)
+        dino.healPopupAccum += st.hp - dino.hp;
+        dino.healPopupTimer += 0.1;
+        if (dino.healPopupTimer >= 2.0 || st.hp >= st.maxHp) {
+          if (dino.healPopupAccum >= 0.5 && dino.aiState !== 'shoulder') {
+            const dx = dino.position.x - this.lastPlayerPos.x;
+            const dz = dino.position.z - this.lastPlayerPos.z;
+            if (dx * dx + dz * dz < 30 * 30) {
+              this.spawnHealPopup(
+                dino.position,
+                dino.actualHeight,
+                Math.max(1, Math.round(dino.healPopupAccum)),
+                Boolean(st.regenBoosted)
+              );
+            }
+          }
+          dino.healPopupTimer = 0;
+          dino.healPopupAccum = 0;
+        }
       }
       dino.hp = st.hp;
       dino.maxHp = st.maxHp;
+      dino.isRegeneratingHp = Boolean(st.tamed && st.isRegeneratingHp);
+      dino.regenBoosted = Boolean(st.tamed && st.regenBoosted);
       dino.torpor = st.torpor;
       dino.maxTorpor = st.maxTorpor;
       dino.tamed = st.tamed;
