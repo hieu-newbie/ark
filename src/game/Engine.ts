@@ -7,6 +7,7 @@ import { getEnvironmentTemperature, WATER_LEVEL } from './BiomeSystem';
 import { BoatManager } from './BoatManager';
 import { BuildingManager } from './BuildingManager';
 import { DinoManager } from './DinoManager';
+import { DungeonManager } from './DungeonManager';
 import { FoliageInteractor } from './FoliageSystem';
 import { InputManager } from './InputManager';
 import { prewarmSharedCreatureMaterials } from './ModelBuilder';
@@ -81,6 +82,7 @@ export class Engine {
   public readonly boats: BoatManager;
   public readonly supplyDrops: SupplyDropManager;
   public readonly bosses: ObeliskBossManager;
+  public readonly dungeons: DungeonManager;
   public readonly multiplayer: MultiplayerManager;
 
   private container: HTMLElement;
@@ -269,6 +271,9 @@ export class Engine {
     this.bosses = new ObeliskBossManager();
     this.scene.add(this.bosses.group);
 
+    this.dungeons = new DungeonManager();
+    this.scene.add(this.dungeons.group);
+
     this.input = new InputManager(this.renderer.domElement);
     this.player = new PlayerController(
       this.world,
@@ -280,15 +285,51 @@ export class Engine {
       this.camera,
       this.projectiles,
       this.supplyDrops,
-      this.bosses
+      this.bosses,
+      this.dungeons
     );
     this.scene.add(this.player.avatar);
     this.scene.add(this.player.dustGroup);
     // Đuốc nhân vật & Thú vai phát sáng dùng chung Fixed 4-PointLight Pool (không add PointLight rời!)
 
-    // Kết nối đòn đánh lan khi cưỡi thú sang hệ thống Boss Obelisk
+    // Kết nối đòn đánh lan khi cưỡi thú sang hệ thống Boss Obelisk & Hầm Ngục Cổ Đại
     this.dinos.onMountCleaveAttack = (pos, yaw, radius, damage) => {
       this.bosses.tryMountCleave(pos, yaw, radius, damage);
+      this.dungeons.tryMountCleave(pos, yaw, radius, damage, this.dinos);
+    };
+
+    // Kết nối dịch chuyển & Sóng Gầm Địa Chấn (Seismic Roar) từ Titan Chúa Tể (Hoang dã & Hầm Ngục)
+    this.dungeons.onTeleportPlayer = (pos, yaw) => {
+      this.player.teleportTo(pos, yaw);
+    };
+    const handleSeismicShockwave = (
+      origin: THREE.Vector3,
+      radius: number,
+      damage: number,
+      stunSec: number,
+      shakeIntensity: number,
+      sourceName: string
+    ) => {
+      this.player.applySeismicShockwave(
+        origin,
+        radius,
+        damage,
+        stunSec,
+        shakeIntensity,
+        sourceName,
+        (dmg, name) => this.applyDamageToLocalPlayer(dmg, name)
+      );
+    };
+    this.dinos.onSeismicShockwave = handleSeismicShockwave;
+    this.dungeons.onSeismicShockwave = handleSeismicShockwave;
+    this.dinos.onSovereignDefeated = (label) => {
+      this.multiplayer.emitSovereignVictory(label);
+    };
+    this.dungeons.onDungeonStateBroadcast = (hud) => {
+      this.multiplayer.emitDungeonSync(hud);
+    };
+    this.dungeons.onDungeonVictoryBroadcast = (label) => {
+      this.multiplayer.emitSovereignVictory(label);
     };
 
     // Kết nối hạt bọt nước khi nhân vật bơi/lội & bụi đất dưới chân khủng long khổng lồ
@@ -337,6 +378,7 @@ export class Engine {
           const appliedSeed = this.world.setWorldSeed(snapshot.worldSeed, this.player.position);
           useGameStore.getState().setWorldSeed(appliedSeed);
           this.bosses.rebuildObelisksForSeed(appliedSeed);
+          this.dungeons.rebuildForWorldSeed(appliedSeed);
           this.supplyDrops.reset();
         }
         this.dayCount = snapshot.dayCount;
@@ -810,6 +852,77 @@ export class Engine {
     this.bosses.retreatBossFight();
   }
 
+  public openNearestDungeonModal(): void {
+    const store = useGameStore.getState();
+    const target =
+      store.interactableDungeon ??
+      this.dungeons.findInteractableDungeon(this.player.position);
+    if (!target) return;
+    const snap = this.dungeons.getDungeonModalSnapshot(
+      target.id,
+      this.dinos,
+      this.player.position
+    );
+    if (!snap) return;
+    this.input.exitPointerLock();
+    this.input.reset();
+    store.openDungeonModal(snap.dungeonId, snap);
+  }
+
+  public enterDungeon(dungeonId: string): { ok: true } | { ok: false; error: string } {
+    return this.dungeons.enterDungeon(
+      dungeonId,
+      this.dinos,
+      this.player.position,
+      this.player.getYaw()
+    );
+  }
+
+  public retreatDungeon(): void {
+    this.dungeons.retreatDungeon(
+      this.dinos,
+      'Đã rút lui khỏi Hầm Ngục Cổ Đại và quay về cổng an toàn!'
+    );
+  }
+
+  private applyDamageToLocalPlayer(damage: number, attackerName: string): void {
+    const cur = useGameStore.getState();
+    soundManager.playHitImpact(damage >= 45);
+    if (cur.ridingDinoId) {
+      const mount = this.dinos.getDinoById(cur.ridingDinoId);
+      if (mount && mount.hp > 0) {
+        this.dinos.markDinoCombat(mount.id);
+        const { finalDamage, blocked } = this.dinos.applySaddleArmorMitigation(mount, damage);
+        mount.hp = Math.max(0, mount.hp - finalDamage);
+        cur.pushNotice(
+          blocked > 0
+            ? `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu • Yên giáp chặn ${blocked})!`
+            : `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu)!`,
+          'warning'
+        );
+        if (mount.hp <= 0) {
+          this.player.dismountCurrentDino();
+          mount.aiState = 'dead';
+          mount.corpseTimer = 20;
+        }
+        return;
+      }
+    }
+    const armorSummary = cur.getArmorSummary();
+    const finalDamage =
+      armorSummary.totalArmor > 0
+        ? Math.max(1, Math.round(damage * (100 / (100 + armorSummary.totalArmor * 1.5))))
+        : damage;
+    const blocked = Math.max(0, damage - finalDamage);
+    cur.updateStats((prev) => ({ ...prev, hp: prev.hp - finalDamage }));
+    cur.pushNotice(
+      blocked > 0
+        ? `${attackerName} tấn công bạn (-${finalDamage} Máu • Giáp chặn ${blocked})!`
+        : `${attackerName} tấn công bạn (-${finalDamage} Máu)!`,
+      'warning'
+    );
+  }
+
   // === HỆ THỐNG MULTIPLAYER CO-OP ===
 
   /** Khởi tạo thế giới mới trong bộ nhớ cho phiên Co-op Chơi lại từ đầu (KHÔNG xóa file lưu Solo!) */
@@ -823,6 +936,7 @@ export class Engine {
     const appliedSeed = this.world.setWorldSeed(freshSeed, spawn);
     store.setWorldSeed(appliedSeed);
     this.bosses.rebuildObelisksForSeed(appliedSeed);
+    this.dungeons.rebuildForWorldSeed(appliedSeed);
     this.supplyDrops.reset();
     this.dayCount = 1;
     this.gameHours = 8.5;
@@ -1144,6 +1258,7 @@ export class Engine {
     );
     store.setWorldSeed(appliedSeed);
     this.bosses.rebuildObelisksForSeed(appliedSeed);
+    this.dungeons.rebuildForWorldSeed(appliedSeed);
     this.supplyDrops.reset();
     this.dayCount = data.dayCount;
     this.gameHours = data.timeOfDay;
@@ -1184,6 +1299,7 @@ export class Engine {
     const appliedSeed = this.world.setWorldSeed(freshSeed, spawn);
     store.setWorldSeed(appliedSeed);
     this.bosses.rebuildObelisksForSeed(appliedSeed);
+    this.dungeons.rebuildForWorldSeed(appliedSeed);
     this.supplyDrops.reset();
     this.dayCount = 1;
     this.gameHours = 8.5;
@@ -1639,41 +1755,7 @@ export class Engine {
       this.updateDayNight(isMpClient ? 0 : dt);
 
       const handleDamageToPlayer = (damage: number, attackerName: string) => {
-        const cur = useGameStore.getState();
-        soundManager.playHitImpact(damage >= 45);
-        if (cur.ridingDinoId) {
-          const mount = this.dinos.getDinoById(cur.ridingDinoId);
-          if (mount && mount.hp > 0) {
-            this.dinos.markDinoCombat(mount.id);
-            const { finalDamage, blocked } = this.dinos.applySaddleArmorMitigation(mount, damage);
-            mount.hp = Math.max(0, mount.hp - finalDamage);
-            cur.pushNotice(
-              blocked > 0
-                ? `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu • Yên giáp chặn ${blocked})!`
-                : `${attackerName} tấn công ${mount.displayName} (-${finalDamage} Máu)!`,
-              'warning'
-            );
-            if (mount.hp <= 0) {
-              this.player.dismountCurrentDino();
-              mount.aiState = 'dead';
-              mount.corpseTimer = 20;
-            }
-            return;
-          }
-        }
-        const armorSummary = cur.getArmorSummary();
-        const finalDamage =
-          armorSummary.totalArmor > 0
-            ? Math.max(1, Math.round(damage * (100 / (100 + armorSummary.totalArmor * 1.5))))
-            : damage;
-        const blocked = Math.max(0, damage - finalDamage);
-        cur.updateStats((prev) => ({ ...prev, hp: prev.hp - finalDamage }));
-        cur.pushNotice(
-          blocked > 0
-            ? `${attackerName} tấn công bạn (-${finalDamage} Máu • Giáp chặn ${blocked})!`
-            : `${attackerName} tấn công bạn (-${finalDamage} Máu)!`,
-          'warning'
-        );
+        this.applyDamageToLocalPlayer(damage, attackerName);
       };
 
       this.dinos.update(
@@ -1707,7 +1789,15 @@ export class Engine {
         this.dinos,
         handleDamageToPlayer
       );
-      this.projectiles.update(dt, this.world, this.dinos, this.bosses);
+      this.dungeons.update(
+        dt,
+        this.elapsed,
+        this.player.position,
+        store.isDead,
+        this.dinos,
+        handleDamageToPlayer
+      );
+      this.projectiles.update(dt, this.world, this.dinos, this.bosses, this.dungeons);
 
       // Tiếng sóng biển rì rào nhẹ khi đứng gần bờ nước hoặc đang lái thuyền trên đại dương
       const playerGroundH = this.world.getTerrainHeight(
@@ -1900,7 +1990,12 @@ export class Engine {
         store.setBoatMarkers(this.boats.getBoatMarkers(store.mountedBoatId));
         store.setSupplyDropMarkers(this.supplyDrops.getMarkers());
         store.setObeliskMarkers(this.bosses.getObeliskMarkers());
+        store.setDungeonPortalMarkers(this.dungeons.getDungeonPortalMarkers());
+        store.setWildSovereignMarkers(this.dinos.getWildSovereignMarkers());
         store.setRemotePlayerMarkers(this.multiplayer.getRemotePlayerMarkers());
+        if (store.sovereignAlertText && now > store.sovereignAlertExpiresAt) {
+          store.clearSovereignAlert();
+        }
       }
 
       if (store.activeSupplyDropId) {
@@ -1911,6 +2006,15 @@ export class Engine {
       if (store.activeObeliskId) {
         const obSnap = this.bosses.getObeliskModalSnapshot(store.activeObeliskId, this.dinos);
         store.setActiveObeliskSnapshot(obSnap);
+      }
+
+      if (store.activeDungeonModalId) {
+        const dSnap = this.dungeons.getDungeonModalSnapshot(
+          store.activeDungeonModalId,
+          this.dinos,
+          this.player.position
+        );
+        store.setActiveDungeonSnapshot(dSnap);
       }
 
       if (store.activeDinoModalId) {
@@ -2042,6 +2146,7 @@ export class Engine {
     this.boats.dispose();
     this.supplyDrops.dispose();
     this.bosses.dispose();
+    this.dungeons.dispose();
     this.projectiles.dispose();
     soundManager.dispose();
     this.world.dispose();

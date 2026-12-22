@@ -44,6 +44,7 @@ interface MobileControlsProps {
   onToggleBoatHeadlight: (boatId: string) => void;
   onOpenSupplyDrop: () => void;
   onOpenObelisk: () => void;
+  onOpenDungeon: () => void;
   onCookCampfire: () => void;
   onCollectPoop: () => void;
   onDismantleTrap: () => void;
@@ -72,6 +73,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onToggleBoatHeadlight,
   onOpenSupplyDrop,
   onOpenObelisk,
+  onOpenDungeon,
   onCookCampfire,
   onCollectPoop,
   onDismantleTrap,
@@ -87,6 +89,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const interactablePoop = useGameStore((s) => s.interactablePoop);
   const interactableSupplyDrop = useGameStore((s) => s.interactableSupplyDrop);
   const interactableObelisk = useGameStore((s) => s.interactableObelisk);
+  const interactableDungeon = useGameStore((s) => s.interactableDungeon);
   const interactableBoat = useGameStore((s) => s.interactableBoat);
   const interactableBuilding = useGameStore((s) => s.interactableBuilding);
   const interactableTrap = useGameStore((s) => s.interactableTrap);
@@ -392,6 +395,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       'border-rose-300 bg-rose-500/75 text-white shadow-rose-900/70 ring-2 ring-rose-300/70';
     interactIcon = <Triangle className="w-4 h-4" />;
     interactAction = onOpenObelisk;
+  } else if (interactableDungeon) {
+    interactActive = true;
+    interactLabel = 'Hầm Ngục';
+    interactClass =
+      'border-amber-300 bg-purple-600/80 text-amber-100 shadow-purple-950/75 ring-2 ring-amber-300/70';
+    interactIcon = <Flame className="w-4 h-4" />;
+    interactAction = onOpenDungeon;
   } else if (interactableBoat) {
     interactActive = true;
     interactLabel = 'Thuyền';

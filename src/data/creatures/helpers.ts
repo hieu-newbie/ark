@@ -64,6 +64,9 @@ export interface CreatureInput {
   supportsTek?: boolean;
   supportsAlpha?: boolean;
   canBeAlpha?: boolean;
+  untameable?: boolean;
+  torporImmune?: boolean;
+  isUltimateBoss?: boolean;
   skill?: CreatureSkillConfig;
   /** Trục chuẩn hóa kích thước: 'height' (trục Y) hoặc 'length' (chiều dài lớn nhất X/Z) */
   scaleAxis?: CreatureScaleAxis;
@@ -348,12 +351,21 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
     runSpeed,
     swimSpeed: isSwim ? Math.max(10.5, Number((c.speed * 1.1).toFixed(1))) : undefined,
     flySpeed: isFlyer ? Math.max(14.5, Number((c.speed * 1.28).toFixed(1))) : undefined,
-    wildDamage: c.behavior === 'passive' ? 0 : Math.round(c.damage * 0.72),
+    wildDamage:
+      c.behavior === 'passive'
+        ? 0
+        : c.isUltimateBoss
+        ? c.damage
+        : Math.round(c.damage * 0.72),
     riddenDamage: c.damage,
-    attackRange: Number(Math.max(2.6, radius * 2.0 + 1.2).toFixed(1)),
+    attackRange: Number(
+      Math.max(2.6, c.isUltimateBoss ? radius * 1.65 + 4.5 : radius * 2.0 + 1.2).toFixed(1)
+    ),
     detectRange:
       c.behavior === 'aggressive'
-        ? c.rarity === 'mythic'
+        ? c.isUltimateBoss
+          ? 52
+          : c.rarity === 'mythic'
           ? 24
           : 16
         : c.behavior === 'territorial'
@@ -367,6 +379,9 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
     supportsTek: c.supportsTek,
     supportsAlpha: c.supportsAlpha ?? resolvedCanBeAlpha,
     canBeAlpha: resolvedCanBeAlpha,
+    untameable: Boolean(c.untameable),
+    torporImmune: Boolean(c.torporImmune || c.untameable),
+    isUltimateBoss: Boolean(c.isUltimateBoss),
     skill: c.skill,
 
     scaleAxis,

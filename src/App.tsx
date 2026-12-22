@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BoatModal } from './components/BoatModal';
 import { ChatBox } from './components/ChatBox';
 import { DinoModal } from './components/DinoModal';
+import { DungeonModal } from './components/DungeonModal';
 import { Hotbar } from './components/Hotbar';
 import { HUD } from './components/HUD';
 import { InventoryModal } from './components/InventoryModal';
@@ -48,6 +49,7 @@ export const App: React.FC = () => {
   const activeBoatSnapshot = useGameStore((s) => s.activeBoatSnapshot);
   const activeSupplyDropSnapshot = useGameStore((s) => s.activeSupplyDropSnapshot);
   const activeObeliskSnapshot = useGameStore((s) => s.activeObeliskSnapshot);
+  const activeDungeonSnapshot = useGameStore((s) => s.activeDungeonSnapshot);
   const startGame = useGameStore((s) => s.startGame);
   const returnToMenu = useGameStore((s) => s.returnToMenu);
   const setInventoryOpen = useGameStore((s) => s.setInventoryOpen);
@@ -61,6 +63,7 @@ export const App: React.FC = () => {
   const closeBoatModal = useGameStore((s) => s.closeBoatModal);
   const closeSupplyDropModal = useGameStore((s) => s.closeSupplyDropModal);
   const closeObeliskModal = useGameStore((s) => s.closeObeliskModal);
+  const closeDungeonModal = useGameStore((s) => s.closeDungeonModal);
 
   useEffect(() => {
     const onResize = () => {
@@ -311,6 +314,23 @@ export const App: React.FC = () => {
     engineRef.current?.retreatBossFight();
   };
 
+  const handleOpenDungeon = () => {
+    engineRef.current?.openNearestDungeonModal();
+  };
+
+  const handleEnterDungeon = (
+    dungeonId: string
+  ): { ok: true } | { ok: false; error: string } => {
+    if (!engineRef.current) {
+      return { ok: false, error: 'Động cơ game chưa sẵn sàng.' };
+    }
+    return engineRef.current.enterDungeon(dungeonId);
+  };
+
+  const handleRetreatDungeon = () => {
+    engineRef.current?.retreatDungeon();
+  };
+
   const handleToggleStationFire = (buildingId: string) => {
     engineRef.current?.buildings.toggleStationFire(buildingId);
   };
@@ -528,6 +548,8 @@ export const App: React.FC = () => {
             onOpenSupplyDrop={handleOpenSupplyDrop}
             onOpenObelisk={handleOpenObelisk}
             onRetreatBoss={handleRetreatBoss}
+            onOpenDungeon={handleOpenDungeon}
+            onRetreatDungeon={handleRetreatDungeon}
             onCookCampfire={handleCookCampfire}
             onCollectPoop={handleCollectPoop}
             onDismantleTrap={handleDismantleTrap}
@@ -562,6 +584,7 @@ export const App: React.FC = () => {
               onToggleBoatHeadlight={handleToggleBoatHeadlight}
               onOpenSupplyDrop={handleOpenSupplyDrop}
               onOpenObelisk={handleOpenObelisk}
+              onOpenDungeon={handleOpenDungeon}
               onCookCampfire={handleCookCampfire}
               onCollectPoop={handleCollectPoop}
               onDismantleTrap={handleDismantleTrap}
@@ -626,6 +649,13 @@ export const App: React.FC = () => {
               obelisk={activeObeliskSnapshot}
               onClose={closeObeliskModal}
               onSummonBoss={handleSummonBoss}
+            />
+          )}
+          {activeDungeonSnapshot && (
+            <DungeonModal
+              dungeon={activeDungeonSnapshot}
+              onClose={closeDungeonModal}
+              onEnterDungeon={handleEnterDungeon}
             />
           )}
           {activeStationSnapshot && (

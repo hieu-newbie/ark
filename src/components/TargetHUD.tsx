@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Axe,
   Cpu,
+  Crown,
   Droplets,
   Flame,
   Heart,
@@ -41,6 +42,7 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
   const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
   const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
   const activeObeliskId = useGameStore((s) => s.activeObeliskId);
+  const activeDungeonModalId = useGameStore((s) => s.activeDungeonModalId);
   const isDead = useGameStore((s) => s.isDead);
 
   const [isShakingWarn, setIsShakingWarn] = useState(false);
@@ -64,6 +66,7 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
     activeBoatModalId ||
     activeSupplyDropId ||
     activeObeliskId ||
+    activeDungeonModalId ||
     isDead
   ) {
     return null;
@@ -195,6 +198,8 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
   const isTamed = targetDino.tamed;
   const isUnclaimed = targetDino.isUnclaimed && !isTamed;
   const isAlpha = targetDino.isAlpha || targetDino.variant === 'alpha';
+  const isUltimateBoss = Boolean(targetDino.isUltimateBoss);
+  const isUntameable = Boolean(targetDino.untameable || targetDino.torporImmune);
   const isTek = targetDino.variant === 'tek';
   const hasBalmX10 = !isTamed && !isUnclaimed && !isDeadDino && targetDino.tamingMultiplier >= 10;
   const isDigestingPassive =
@@ -230,6 +235,8 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
       : 'Đã thuần • 👣 Đi theo'
     : isUnclaimed
     ? 'Vô chủ • Bấm [E] để nhận nuôi'
+    : isUltimateBoss
+    ? '👑 SINH VẬT TỐI THƯỢNG • KHÔNG THỂ THU PHỤC'
     : isAlpha
     ? 'Biến thể Alpha • Không thể thuần hóa'
     : isUnconscious
@@ -259,6 +266,8 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
     ? 'text-emerald-300'
     : isUnclaimed
     ? 'text-amber-300'
+    : isUltimateBoss
+    ? 'text-amber-300 drop-shadow-[0_0_10px_rgba(249,115,22,0.95)]'
     : isAlpha
     ? 'text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.85)]'
     : isTek
@@ -275,6 +284,8 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
     ? 'border-emerald-400/50'
     : isUnclaimed
     ? 'border-amber-400/80 shadow-[0_0_16px_rgba(251,191,36,0.3)]'
+    : isUltimateBoss
+    ? 'border-amber-400/95 shadow-[0_0_28px_rgba(239,68,68,0.65)] ring-1 ring-rose-500/70'
     : isAlpha
     ? 'border-red-500/95 shadow-[0_0_22px_rgba(239,68,68,0.5)]'
     : isTek
@@ -305,7 +316,12 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
           <div className="flex items-center gap-1 min-w-0">
             {isTamed && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
             {isUnclaimed && !isDeadDino && <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-            {isAlpha && !isDeadDino && <Flame className="w-3.5 h-3.5 text-rose-500 shrink-0 animate-pulse" />}
+            {isUltimateBoss && !isDeadDino && (
+              <Crown className="w-4 h-4 text-amber-300 shrink-0 animate-pulse" />
+            )}
+            {isAlpha && !isUltimateBoss && !isDeadDino && (
+              <Flame className="w-3.5 h-3.5 text-rose-500 shrink-0 animate-pulse" />
+            )}
             {isTek && !isTamed && !isDeadDino && <Cpu className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
             {isUnconscious && <Moon className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />}
             {isDeadDino && <Skull className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
@@ -344,6 +360,25 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
             </div>
           )}
         </div>
+
+        {/* Huy hiệu Sinh Vật Tối Thượng • Không thể thu phục & Cuồng Nộ */}
+        {isUltimateBoss && !isDeadDino && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-500/35 via-orange-600/40 to-rose-600/40 border border-amber-300/90 px-2 py-0.5 text-[10px] font-black text-amber-100 shadow-[0_0_12px_rgba(249,115,22,0.5)]">
+              👑 SINH VẬT TỐI THƯỢNG • KHÔNG THỂ THU PHỤC
+            </span>
+            {targetDino.isEnraged && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-600/45 border border-rose-300/90 px-2 py-0.5 text-[10px] font-black text-rose-100 animate-pulse">
+                🔥 CUỒNG NỘ (HP &lt; 50%)
+              </span>
+            )}
+            {targetDino.seismicWarning && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/50 border border-amber-200 px-2 py-0.5 text-[10px] font-black text-white animate-pulse">
+                ⚠️ SẮP GẦM ĐỊA CHẤN! NHẢY/BAY ĐỂ NÉ!
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Cảnh báo Phase 3.6, 3.8, Gia súc, Hồi máu tự động, Hiệu ứng Thuần hóa x10 & Thời gian nghỉ tiêu hóa */}
         {(hasBalmX10 ||
@@ -463,7 +498,12 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
               </div>
             </div>
 
-            {!isTamed && !isUnclaimed && !isAlpha && targetDino.tameType === 'knockout' && (
+            {!isTamed &&
+              !isUnclaimed &&
+              !isAlpha &&
+              !isUntameable &&
+              !isUltimateBoss &&
+              targetDino.tameType === 'knockout' && (
               <div>
                 <div className="flex items-center justify-between text-[11px] leading-tight mb-0.5">
                   <span className="flex items-center gap-1 text-fuchsia-300 font-semibold">

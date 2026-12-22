@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DinoManager } from './DinoManager';
+import { DungeonManager } from './DungeonManager';
 import { ObeliskBossManager } from './ObeliskBossManager';
 import { soundManager } from './SoundManager';
 import {
@@ -233,7 +234,8 @@ export class ProjectileManager {
     dt: number,
     world: World,
     dinos: DinoManager,
-    bosses?: ObeliskBossManager
+    bosses?: ObeliskBossManager,
+    dungeons?: DungeonManager
   ): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i];
@@ -292,7 +294,7 @@ export class ProjectileManager {
           proj.mesh.lookAt(this.lookTarget);
         }
 
-        // 0. Kiểm tra trúng Boss Obelisk & Nhện con (ngoại trừ Bola)
+        // 0. Kiểm tra trúng Boss Obelisk & Hầm Ngục Cổ Đại (ngoại trừ Bola)
         if (bosses && proj.kind !== 'bola') {
           const hitBoss = bosses.tryProjectileHit(
             proj.position,
@@ -300,6 +302,20 @@ export class ProjectileManager {
             proj.splashRadius
           );
           if (hitBoss) {
+            soundManager.playHitImpact(proj.damage >= 50);
+            this.removeAt(i);
+            hitHandled = true;
+            break;
+          }
+        }
+        if (dungeons && proj.kind !== 'bola') {
+          const hitDungeon = dungeons.tryProjectileHit(
+            proj.position,
+            proj.damage,
+            Math.max(0.8, proj.splashRadius),
+            dinos
+          );
+          if (hitDungeon) {
             soundManager.playHitImpact(proj.damage >= 50);
             this.removeAt(i);
             hitHandled = true;
@@ -406,8 +422,10 @@ export class ProjectileManager {
           }
         }
 
-        // 3. Kiểm tra chạm địa hình / nước sâu
-        const terrainY = world.getTerrainHeight(proj.position.x, proj.position.z);
+        // 3. Kiểm tra chạm địa hình / nước sâu (hoặc sàn Đấu trường Hầm Ngục)
+        const terrainY = dungeons?.isInDungeon()
+          ? dungeons.getArenaFloorY()
+          : world.getTerrainHeight(proj.position.x, proj.position.z);
         if (proj.position.y <= terrainY + 0.12) {
           if (proj.kind === 'elemental' || proj.kind === 'plasma') {
             const sRad = proj.splashRadius > 0 ? proj.splashRadius : 3.5;

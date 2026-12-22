@@ -415,6 +415,78 @@ export function createToolMesh(toolId: ToolItemKey): ToolMeshRig {
     ring.position.copy(shell.position);
     ring.rotation.x = Math.PI / 2;
     group.add(shell, core, ring);
+  } else if (toolId === 'sovereign_tek_rifle') {
+    // Súng Trường Tek Thần Thoại (hắc diện thạch + đường ray plasma hoàng kim rực cháy)
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x141118,
+      metalness: 0.72,
+      roughness: 0.3,
+      flatShading: true,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.65,
+      metalness: 0.75,
+      roughness: 0.25,
+      flatShading: true,
+    });
+    const magmaGlowMat = new THREE.MeshBasicMaterial({ color: 0xff5500 });
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, 0.96), obsidianMat);
+    chassis.position.set(0, 0.05, 0.24);
+    const upperRail = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.045, 0.98), goldMat);
+    upperRail.position.set(0, 0.135, 0.32);
+    const plasmaCore = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.72, 8), magmaGlowMat);
+    plasmaCore.rotation.x = Math.PI / 2;
+    plasmaCore.position.set(0, 0.075, 0.42);
+    const sideVeinL = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.028, 0.72), magmaGlowMat);
+    sideVeinL.position.set(-0.062, 0.06, 0.34);
+    const sideVeinR = sideVeinL.clone();
+    sideVeinR.position.x = 0.062;
+    const muzzleCrown = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.015, 6, 8), goldMat);
+    muzzleCrown.position.set(0, 0.075, 0.8);
+    group.add(chassis, upperRail, plasmaCore, sideVeinL, sideVeinR, muzzleCrown);
+  } else if (toolId === 'sovereign_tek_blade') {
+    // Kiếm Năng Lượng Tối Thượng (chuôi hắc diện thạch + lưỡi plasma vàng-đỏ rực sáng)
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x16121c,
+      metalness: 0.75,
+      roughness: 0.28,
+      flatShading: true,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.6,
+      metalness: 0.8,
+      roughness: 0.24,
+      flatShading: true,
+    });
+    const bladeMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b00,
+      emissive: 0xff3b00,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+      metalness: 0.15,
+      flatShading: true,
+    });
+    const coreEdgeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.34, 6), obsidianMat);
+    hilt.position.y = 0.12;
+    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), goldMat);
+    pommel.position.y = -0.06;
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.055, 0.085), goldMat);
+    guard.position.y = 0.31;
+    const bladeBody = new THREE.Mesh(new THREE.BoxGeometry(0.035, 1.12, 0.115), bladeMat);
+    bladeBody.position.y = 0.89;
+    const bladeCore = new THREE.Mesh(new THREE.BoxGeometry(0.044, 1.06, 0.038), coreEdgeMat);
+    bladeCore.position.y = 0.88;
+    const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.26, 4), bladeMat);
+    bladeTip.position.y = 1.57;
+    bladeTip.rotation.y = Math.PI / 4;
+    group.add(hilt, pommel, guard, bladeBody, bladeCore, bladeTip);
   } else if (toolId === 'bola') {
     const bolaMesh = createBolaProjectileMesh();
     bolaMesh.scale.setScalar(0.72);

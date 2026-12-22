@@ -14,6 +14,7 @@ import {
 } from '../data/recipes';
 import {
   ActiveBossHudState,
+  ActiveDungeonHudState,
   ArmorSlot,
   BedMarker,
   BiomeId,
@@ -27,6 +28,9 @@ import {
   CryopodDinoData,
   DinoSnapshot,
   DinoSpecies,
+  DungeonHint,
+  DungeonModalSnapshot,
+  DungeonPortalMarker,
   EquippedArmorState,
   GameMultipliers,
   GameScreen,
@@ -57,6 +61,7 @@ import {
   TargetHint,
   TemperatureStatus,
   TrapHint,
+  WildSovereignMarker,
 } from '../types/game';
 import {
   clampSoundVolume,
@@ -353,6 +358,7 @@ export interface ArmorSummary {
   coldResist: number;
   heatResist: number;
   speedBonus: number;
+  jumpBonus: number;
 }
 
 function computeArmorSummary(equipped: EquippedArmorState): ArmorSummary {
@@ -363,6 +369,7 @@ function computeArmorSummary(equipped: EquippedArmorState): ArmorSummary {
   let coldResist = 0;
   let heatResist = 0;
   let speedBonus = 0;
+  let jumpBonus = 0;
 
   for (const piece of pieces) {
     const def = ITEMS[piece.itemId];
@@ -372,9 +379,10 @@ function computeArmorSummary(equipped: EquippedArmorState): ArmorSummary {
     coldResist += def.coldResist ?? 0;
     heatResist += def.heatResist ?? 0;
     speedBonus += def.speedBonus ?? 0;
+    jumpBonus += def.jumpBonus ?? 0;
   }
 
-  return { totalArmor, coldImmune, heatImmune, coldResist, heatResist, speedBonus };
+  return { totalArmor, coldImmune, heatImmune, coldResist, heatResist, speedBonus, jumpBonus };
 }
 
 interface GameStoreState {
@@ -404,6 +412,7 @@ interface GameStoreState {
   interactableBoat: BoatHint | null;
   interactableSupplyDrop: SupplyDropHint | null;
   interactableObelisk: ObeliskHint | null;
+  interactableDungeon: DungeonHint | null;
   dismantleProgress: number; // 0..1 khi nhấn giữ E thu hồi bẫy / công trình
   activeDinoModalId: string | null;
   activeDinoSnapshot: DinoSnapshot | null;
@@ -415,7 +424,12 @@ interface GameStoreState {
   activeSupplyDropSnapshot: SupplyDropSnapshot | null;
   activeObeliskId: string | null;
   activeObeliskSnapshot: ObeliskModalSnapshot | null;
+  activeDungeonModalId: string | null;
+  activeDungeonSnapshot: DungeonModalSnapshot | null;
   activeBossHud: ActiveBossHudState | null;
+  activeDungeonHud: ActiveDungeonHudState | null;
+  sovereignAlertText: string | null;
+  sovereignAlertExpiresAt: number;
   ridingDinoId: string | null;
   riddenDino: DinoSnapshot | null;
   mountedBoatId: string | null;
@@ -448,6 +462,8 @@ interface GameStoreState {
   boatMarkers: BoatMarker[];
   supplyDropMarkers: SupplyDropMarker[];
   obeliskMarkers: ObeliskMarker[];
+  dungeonPortalMarkers: DungeonPortalMarker[];
+  wildSovereignMarkers: WildSovereignMarker[];
   isWorldMapOpen: boolean;
   isTamedDinosOpen: boolean;
   lastSavedAt: number | null;
@@ -525,6 +541,8 @@ interface GameStoreState {
   setBoatMarkers: (markers: BoatMarker[]) => void;
   setSupplyDropMarkers: (markers: SupplyDropMarker[]) => void;
   setObeliskMarkers: (markers: ObeliskMarker[]) => void;
+  setDungeonPortalMarkers: (markers: DungeonPortalMarker[]) => void;
+  setWildSovereignMarkers: (markers: WildSovereignMarker[]) => void;
   setLastSavedAt: (ts: number | null) => void;
   requestAutoSave: () => void;
   hydrateFromSave: (save: ArkSaveData) => void;
@@ -553,6 +571,7 @@ interface GameStoreState {
   setInteractableBoat: (boat: BoatHint | null) => void;
   setInteractableSupplyDrop: (drop: SupplyDropHint | null) => void;
   setInteractableObelisk: (obelisk: ObeliskHint | null) => void;
+  setInteractableDungeon: (dungeon: DungeonHint | null) => void;
   setDismantleProgress: (progress: number) => void;
   openDinoModal: (dinoId: string, snapshot?: DinoSnapshot | null) => void;
   closeDinoModal: () => void;
@@ -569,7 +588,14 @@ interface GameStoreState {
   openObeliskModal: (obeliskId: string, snapshot?: ObeliskModalSnapshot | null) => void;
   closeObeliskModal: () => void;
   setActiveObeliskSnapshot: (snapshot: ObeliskModalSnapshot | null) => void;
+  openDungeonModal: (dungeonId: string, snapshot?: DungeonModalSnapshot | null) => void;
+  closeDungeonModal: () => void;
+  setActiveDungeonSnapshot: (snapshot: DungeonModalSnapshot | null) => void;
   setActiveBossHud: (hud: ActiveBossHudState | null) => void;
+  setActiveDungeonHud: (hud: ActiveDungeonHudState | null) => void;
+  triggerSovereignAlert: (text: string, durationMs?: number) => void;
+  clearSovereignAlert: () => void;
+  grantSovereignVictoryRewards: (sourceLabel?: string) => void;
   setRidingDino: (dinoId: string | null, snapshot?: DinoSnapshot | null) => void;
   setRiddenDinoSnapshot: (snapshot: DinoSnapshot | null) => void;
   setMountedBoat: (boatId: string | null, snapshot?: BoatSnapshot | null) => void;
@@ -668,6 +694,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   interactableBoat: null,
   interactableSupplyDrop: null,
   interactableObelisk: null,
+  interactableDungeon: null,
   dismantleProgress: 0,
   activeDinoModalId: null,
   activeDinoSnapshot: null,
@@ -679,7 +706,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeSupplyDropSnapshot: null,
   activeObeliskId: null,
   activeObeliskSnapshot: null,
+  activeDungeonModalId: null,
+  activeDungeonSnapshot: null,
   activeBossHud: null,
+  activeDungeonHud: null,
+  sovereignAlertText: null,
+  sovereignAlertExpiresAt: 0,
   ridingDinoId: null,
   riddenDino: null,
   mountedBoatId: null,
@@ -709,6 +741,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   boatMarkers: [],
   supplyDropMarkers: [],
   obeliskMarkers: [],
+  dungeonPortalMarkers: [],
+  wildSovereignMarkers: [],
   isWorldMapOpen: false,
   isTamedDinosOpen: false,
   lastSavedAt: null,
@@ -762,6 +796,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeSupplyDropSnapshot: null,
       activeObeliskId: null,
       activeObeliskSnapshot: null,
+      activeDungeonModalId: null,
+      activeDungeonSnapshot: null,
     }),
 
   returnToMenu: () =>
@@ -784,7 +820,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeSupplyDropSnapshot: null,
       activeObeliskId: null,
       activeObeliskSnapshot: null,
+      activeDungeonModalId: null,
+      activeDungeonSnapshot: null,
       activeBossHud: null,
+      activeDungeonHud: null,
+      sovereignAlertText: null,
+      sovereignAlertExpiresAt: 0,
       mountedBoatId: null,
       mountedBoatSnapshot: null,
       targetHint: null,
@@ -794,6 +835,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       interactableBoat: null,
       interactableSupplyDrop: null,
       interactableObelisk: null,
+      interactableDungeon: null,
     }),
 
   setLobbyOpen: (open) =>
@@ -1213,6 +1255,39 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     set({ obeliskMarkers: markers });
+  },
+
+  setDungeonPortalMarkers: (markers) => {
+    const prev = get().dungeonPortalMarkers;
+    if (
+      prev.length === markers.length &&
+      prev.every(
+        (p, i) =>
+          p.id === markers[i].id &&
+          Math.abs(p.x - markers[i].x) < 0.2 &&
+          Math.abs(p.z - markers[i].z) < 0.2
+      )
+    ) {
+      return;
+    }
+    set({ dungeonPortalMarkers: markers });
+  },
+
+  setWildSovereignMarkers: (markers) => {
+    const prev = get().wildSovereignMarkers;
+    if (
+      prev.length === markers.length &&
+      prev.every(
+        (p, i) =>
+          p.id === markers[i].id &&
+          Math.abs(p.x - markers[i].x) < 1.5 &&
+          Math.abs(p.z - markers[i].z) < 1.5 &&
+          Math.abs(p.hp - markers[i].hp) < 10
+      )
+    ) {
+      return;
+    }
+    set({ wildSovereignMarkers: markers });
   },
 
   setLastSavedAt: (ts) => set({ lastSavedAt: ts }),
@@ -1773,6 +1848,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         activeBoatSnapshot: null,
         activeSupplyDropId: null,
         activeSupplyDropSnapshot: null,
+        activeDungeonModalId: null,
+        activeDungeonSnapshot: null,
         activeObeliskId: obeliskId,
         activeObeliskSnapshot: snapshot ?? state.activeObeliskSnapshot,
       };
@@ -1792,7 +1869,93 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return { activeObeliskSnapshot: snapshot };
     }),
 
+  setInteractableDungeon: (dungeon) => {
+    const prev = get().interactableDungeon;
+    if (!prev && !dungeon) return;
+    if (
+      prev &&
+      dungeon &&
+      prev.id === dungeon.id &&
+      Math.abs(prev.distance - dungeon.distance) < 0.2
+    ) {
+      return;
+    }
+    set({ interactableDungeon: dungeon });
+  },
+
+  openDungeonModal: (dungeonId, snapshot = null) =>
+    set((state) => {
+      if (state.isDead) return state;
+      return {
+        isInventoryOpen: false,
+        isSettingsOpen: false,
+        isWorldMapOpen: false,
+        isTamedDinosOpen: false,
+        isSpyglassZoomed: false,
+        activeDinoModalId: null,
+        activeDinoSnapshot: null,
+        activeStationId: null,
+        activeStationSnapshot: null,
+        activeBoatModalId: null,
+        activeBoatSnapshot: null,
+        activeSupplyDropId: null,
+        activeSupplyDropSnapshot: null,
+        activeObeliskId: null,
+        activeObeliskSnapshot: null,
+        activeDungeonModalId: dungeonId,
+        activeDungeonSnapshot: snapshot ?? state.activeDungeonSnapshot,
+      };
+    }),
+
+  closeDungeonModal: () =>
+    set({
+      activeDungeonModalId: null,
+      activeDungeonSnapshot: null,
+    }),
+
+  setActiveDungeonSnapshot: (snapshot) =>
+    set((state) => {
+      if (!snapshot && state.activeDungeonModalId) {
+        return { activeDungeonModalId: null, activeDungeonSnapshot: null };
+      }
+      return { activeDungeonSnapshot: snapshot };
+    }),
+
   setActiveBossHud: (hud) => set({ activeBossHud: hud }),
+
+  setActiveDungeonHud: (hud) => set({ activeDungeonHud: hud }),
+
+  triggerSovereignAlert: (text, durationMs = 7500) =>
+    set({
+      sovereignAlertText: text,
+      sovereignAlertExpiresAt: performance.now() + durationMs,
+    }),
+
+  clearSovereignAlert: () =>
+    set({
+      sovereignAlertText: null,
+      sovereignAlertExpiresAt: 0,
+    }),
+
+  grantSovereignVictoryRewards: (sourceLabel = 'Titan Chúa Tể') => {
+    const st = get();
+    st.addResources(
+      {
+        sovereign_tek_rifle: 1,
+        sovereign_tek_blade: 1,
+        sovereign_tek_armor: 1,
+        mythic_apex_saddle: 1,
+        soothing_balm_x10: 5,
+        sovereign_trophy: 1,
+      },
+      50000
+    );
+    st.pushNotice(
+      `👑 HẠ GỤC ${sourceLabel.toUpperCase()}! +50.000 XP & trọn bộ Thần Thoại Chúa Tể!`,
+      'levelup'
+    );
+    st.requestAutoSave();
+  },
 
   setRidingDino: (dinoId, snapshot = null) =>
     set({
@@ -3032,6 +3195,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeSupplyDropSnapshot: null,
       activeObeliskId: null,
       activeObeliskSnapshot: null,
+      activeDungeonModalId: null,
+      activeDungeonSnapshot: null,
       ridingDinoId: null,
       riddenDino: null,
       mountedBoatId: null,
@@ -3043,6 +3208,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       interactableBoat: null,
       interactableSupplyDrop: null,
       interactableObelisk: null,
+      interactableDungeon: null,
       respawnMode: mode,
       respawnNonce: state.respawnNonce + 1,
     })),

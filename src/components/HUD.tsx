@@ -80,6 +80,8 @@ interface HUDProps {
   onOpenSupplyDrop: () => void;
   onOpenObelisk: () => void;
   onRetreatBoss: () => void;
+  onOpenDungeon: () => void;
+  onRetreatDungeon: () => void;
   onCookCampfire: () => void;
   onCollectPoop: () => void;
   onDismantleTrap: () => void;
@@ -123,6 +125,8 @@ export const HUD: React.FC<HUDProps> = ({
   onOpenSupplyDrop,
   onOpenObelisk,
   onRetreatBoss,
+  onOpenDungeon,
+  onRetreatDungeon,
   onCookCampfire,
   onCollectPoop,
   onDismantleTrap,
@@ -160,7 +164,10 @@ export const HUD: React.FC<HUDProps> = ({
   const activeBoatModalId = useGameStore((s) => s.activeBoatModalId);
   const activeSupplyDropId = useGameStore((s) => s.activeSupplyDropId);
   const activeObeliskId = useGameStore((s) => s.activeObeliskId);
+  const activeDungeonModalId = useGameStore((s) => s.activeDungeonModalId);
   const activeBossHud = useGameStore((s) => s.activeBossHud);
+  const activeDungeonHud = useGameStore((s) => s.activeDungeonHud);
+  const sovereignAlertText = useGameStore((s) => s.sovereignAlertText);
   const mpRole = useGameStore((s) => s.mpRole);
   const mpRoomCode = useGameStore((s) => s.mpRoomCode);
   const mpMembers = useGameStore((s) => s.mpMembers);
@@ -169,6 +176,7 @@ export const HUD: React.FC<HUDProps> = ({
   const interactablePoop = useGameStore((s) => s.interactablePoop);
   const interactableSupplyDrop = useGameStore((s) => s.interactableSupplyDrop);
   const interactableObelisk = useGameStore((s) => s.interactableObelisk);
+  const interactableDungeon = useGameStore((s) => s.interactableDungeon);
   const interactableBoat = useGameStore((s) => s.interactableBoat);
   const interactableBuilding = useGameStore((s) => s.interactableBuilding);
   const interactableTrap = useGameStore((s) => s.interactableTrap);
@@ -266,7 +274,8 @@ export const HUD: React.FC<HUDProps> = ({
     Boolean(activeStationId) ||
     Boolean(activeBoatModalId) ||
     Boolean(activeSupplyDropId) ||
-    Boolean(activeObeliskId);
+    Boolean(activeObeliskId) ||
+    Boolean(activeDungeonModalId);
   const hasCustomMult =
     multipliers.harvestRate !== 1 ||
     multipliers.tamingSpeed !== 1 ||
@@ -1085,6 +1094,62 @@ export const HUD: React.FC<HUDProps> = ({
             )}
           </div>
 
+          {/* Thanh Máu Hầm Ngục Cổ Đại trên Mobile */}
+          {activeDungeonHud && !activeBossHud && (
+            <div
+              style={{ top: 'calc(44px + env(safe-area-inset-top, 0px))' }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-20 w-[262px] rounded-2xl border-2 border-amber-400/85 bg-slate-950/92 px-2.5 py-1.5 shadow-2xl backdrop-blur-md space-y-1"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-black text-amber-300 truncate">
+                    {activeDungeonHud.stageTitle}
+                  </div>
+                  <div className="text-[9px] text-slate-200 font-semibold truncate">
+                    Còn {activeDungeonHud.enemiesRemaining} kẻ địch • {activeDungeonHud.alliedDinoCount} thú đồng minh
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="rounded bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 text-[10px] font-mono font-extrabold text-amber-200 tabular-nums">
+                    {Math.floor(activeDungeonHud.timeRemainingSec / 60)}:
+                    {String(activeDungeonHud.timeRemainingSec % 60).padStart(2, '0')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onRetreatDungeon}
+                    className="rounded bg-white/10 border border-white/20 px-1.5 py-0.5 text-[9px] font-bold text-slate-200 cursor-pointer"
+                  >
+                    Rút
+                  </button>
+                </div>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800 border border-amber-400/50">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-red-600 via-orange-500 to-amber-300 transition-all duration-150"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, (activeDungeonHud.bossHp / Math.max(1, activeDungeonHud.bossMaxHp)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[9px] font-bold tabular-nums text-amber-200">
+                <span>
+                  {activeDungeonHud.bossHp.toLocaleString('vi-VN')}/{activeDungeonHud.bossMaxHp.toLocaleString('vi-VN')} HP
+                </span>
+                <span>{Math.ceil((activeDungeonHud.bossHp / Math.max(1, activeDungeonHud.bossMaxHp)) * 100)}%</span>
+              </div>
+              {activeDungeonHud.seismicWarning && (
+                <div className="rounded-lg bg-orange-600/45 border border-amber-300 px-1.5 py-0.5 text-[9px] font-black text-white text-center animate-pulse">
+                  {activeDungeonHud.seismicWarning}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Thanh Máu Boss trên Mobile (đặt gọn top-11 giữa màn hình) */}
           {activeBossHud && (
             <div
@@ -1227,7 +1292,74 @@ export const HUD: React.FC<HUDProps> = ({
               </div>
             )}
 
-            {!activeBossHud && !isMobileMode && !isPointerLocked && lockHintVisible && !targetDino && (
+            {activeDungeonHud && !activeBossHud && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-lg rounded-2xl border-2 border-amber-400/85 bg-slate-950/90 px-3.5 py-2 shadow-2xl shadow-orange-950/75 backdrop-blur-md space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Flame className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-black text-amber-200 truncate">
+                        {activeDungeonHud.stageTitle}
+                      </div>
+                      <div className="text-[10px] text-slate-200 font-semibold truncate">
+                        {activeDungeonHud.dungeonName} • Kẻ địch còn: {activeDungeonHud.enemiesRemaining} • Đồng minh: {activeDungeonHud.alliedDinoCount} thú
+                        {activeDungeonHud.isBossEnraged ? ' • 🔥 CUỒNG NỘ!' : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[11px] font-mono font-extrabold text-amber-200 tabular-nums">
+                      {Math.floor(activeDungeonHud.timeRemainingSec / 60)}:
+                      {String(activeDungeonHud.timeRemainingSec % 60).padStart(2, '0')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRetreatDungeon}
+                      title="Rút lui khỏi Hầm Ngục"
+                      className="min-h-[30px] rounded-lg border border-white/20 bg-white/10 hover:bg-rose-500/30 px-2 py-0.5 text-[10px] font-bold text-slate-200 active:scale-95 transition cursor-pointer"
+                    >
+                      Rút lui
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-0.5">
+                  <div className="h-3 w-full overflow-hidden rounded-full bg-slate-800/90 border border-amber-400/50">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-red-600 via-orange-500 to-amber-300 transition-all duration-150"
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, (activeDungeonHud.bossHp / Math.max(1, activeDungeonHud.bossMaxHp)) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-bold tabular-nums">
+                    <span className="text-amber-200">
+                      {activeDungeonHud.stage === 3 ? '👑 TITAN CHÚA TỂ (KHÔNG THỂ THU PHỤC)' : 'HP Tầng Hầm Ngục'}:{' '}
+                      {activeDungeonHud.bossHp.toLocaleString('vi-VN')} /{' '}
+                      {activeDungeonHud.bossMaxHp.toLocaleString('vi-VN')}
+                    </span>
+                    <span className="text-amber-300">
+                      {Math.ceil((activeDungeonHud.bossHp / Math.max(1, activeDungeonHud.bossMaxHp)) * 100)}%
+                    </span>
+                  </div>
+                </div>
+
+                {activeDungeonHud.seismicWarning && (
+                  <div className="rounded-xl border border-amber-300 bg-orange-600/40 px-2.5 py-1 text-[11px] font-black text-white text-center animate-pulse">
+                    {activeDungeonHud.seismicWarning}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!activeBossHud && !activeDungeonHud && !isMobileMode && !isPointerLocked && lockHintVisible && !targetDino && (
               <button
                 type="button"
                 onClick={onRequestLock}
@@ -1572,6 +1704,57 @@ export const HUD: React.FC<HUDProps> = ({
                 {isMobileMode
                   ? `Mở ${interactableObelisk.name} • ${interactableObelisk.nearbyTamedCount} thú sẵn sàng`
                   : `[E] Mở Bệ ${interactableObelisk.name} • Triệu hồi Boss (${interactableObelisk.nearbyTamedCount}/10 thú sẵn sàng)`}
+              </span>
+            </button>
+          </div>
+        )}
+
+      {/* Banner cảnh báo toàn màn hình khi Sinh Vật Tối Thượng xuất hiện / Cuồng Nộ / Vào Hầm Ngục */}
+      {sovereignAlertText && !isDead && (
+        <div
+          style={{
+            top: compact
+              ? 'calc(96px + env(safe-area-inset-top, 0px))'
+              : 'calc(118px + env(safe-area-inset-top, 0px))',
+          }}
+          className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-40 w-[92vw] max-w-xl"
+        >
+          <div className="rounded-2xl border-2 border-amber-300/90 bg-gradient-to-r from-red-950/92 via-orange-950/92 to-amber-950/92 px-4 py-2.5 text-center text-xs sm:text-sm font-black text-amber-100 shadow-[0_0_32px_rgba(249,115,22,0.75)] backdrop-blur-md animate-pulse">
+            {sovereignAlertText}
+          </div>
+        </div>
+      )}
+
+      {/* Nút tương tác Cổng Hầm Ngục Cổ Đại (Ancient Dungeon) */}
+      {!isDead &&
+        !anyModalOpen &&
+        !riddenDino &&
+        !mountedBoatSnapshot &&
+        !interactableDino &&
+        !interactablePoop &&
+        !interactableSupplyDrop &&
+        !interactableObelisk &&
+        interactableDungeon && (
+          <div
+            style={{
+              bottom: isMobileMode
+                ? 'calc(146px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(112px + env(safe-area-inset-bottom, 0px))',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30"
+          >
+            <button
+              type="button"
+              onClick={onOpenDungeon}
+              className="flex min-h-[46px] items-center gap-2 rounded-2xl border-2 border-amber-400 bg-gradient-to-r from-purple-950/95 via-slate-950/95 to-amber-950/95 px-4 py-2 text-xs sm:text-sm font-extrabold text-amber-100 shadow-xl shadow-purple-950/70 backdrop-blur-md active:scale-95 transition cursor-pointer whitespace-nowrap"
+            >
+              <Flame className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>
+                {isMobileMode
+                  ? `Vào ${interactableDungeon.name}`
+                  : `[E] Mở ${interactableDungeon.name} • Khiêu chiến Titan Chúa Tể (150.000 HP)`}
               </span>
             </button>
           </div>

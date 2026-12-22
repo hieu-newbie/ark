@@ -1377,6 +1377,38 @@ class SoundManager {
     this.playDinoVocal('raptor', 'roar', { pos: sourcePos });
   }
 
+  /** Gầm Địa Chấn (Seismic Roar) siêu trầm của Titan Chúa Tể khi tụ lực cảnh báo 1.5s */
+  public playSeismicRoar(sourcePos?: SoundPosition): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('seismic_roar', 700)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 140);
+    if (distGain <= 0.02) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 1.35)) return;
+
+    const t = ctx.currentTime;
+    // Lớp sub-bass địa chấn rung sâu 58Hz -> 22Hz
+    this.spawnTone(ctx, t, 1.35, 'sawtooth', 58, 22, 0.34 * distGain, 0.08, 190);
+    this.spawnTone(ctx, t + 0.04, 1.25, 'triangle', 112, 42, 0.24 * distGain, 0.06, 360);
+    // Lớp gầm rền gắt tạo cảm giác cổ thần khổng lồ
+    this.spawnNoise(ctx, 'brown', t, 1.3, 'lowpass', 280, 95, 0.36 * distGain, 2.2, 0.1);
+    this.spawnNoise(ctx, 'pink', t + 0.12, 1.05, 'bandpass', 520, 180, 0.18 * distGain, 2.5, 0.08);
+  }
+
+  /** Vụ nổ sóng xung kích Gầm Địa Chấn khi lan tỏa bán kính 35m */
+  public playSeismicShockwave(sourcePos?: SoundPosition): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('seismic_blast', 400)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 150);
+    if (distGain <= 0.02) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.85)) return;
+
+    const t = ctx.currentTime;
+    this.spawnTone(ctx, t, 0.72, 'sine', 92, 24, 0.44 * distGain, 0.008, 220);
+    this.spawnTone(ctx, t, 0.48, 'sawtooth', 145, 34, 0.24 * distGain, 0.006, 420);
+    this.spawnNoise(ctx, 'brown', t, 0.82, 'lowpass', 420, 90, 0.42 * distGain, 1.4, 0.01);
+    this.spawnNoise(ctx, 'white', t, 0.28, 'bandpass', 1400, 420, 0.16 * distGain, 1.8, 0.005);
+  }
+
   public playBossAttack(kind: BossAttackSoundKind, sourcePos?: SoundPosition): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger(`boss-atk-${kind}`, 220)) return;

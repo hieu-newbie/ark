@@ -15,6 +15,7 @@ import { BOAT_SPECS, BoatManager, PlacedBoat } from './BoatManager';
 import { BuildingManager } from './BuildingManager';
 import { DinoEntity, DinoManager } from './DinoManager';
 import { buildDinoMesh, buildGlbDinoModel } from './DinoMeshFactory';
+import { DungeonManager } from './DungeonManager';
 import { glbModelCache } from './GLBModelCache';
 import { InputManager } from './InputManager';
 import { ObeliskBossManager } from './ObeliskBossManager';
@@ -135,6 +136,14 @@ export class PlayerController {
   private readonly projectiles: ProjectileManager;
   private readonly supplyDrops: SupplyDropManager;
   private readonly bosses: ObeliskBossManager;
+  private readonly dungeons: DungeonManager;
+
+  // Rung lắc camera, làm chậm & đẩy lùi khi trúng Gầm Địa Chấn (Seismic Roar)
+  private cameraShakeTimer = 0;
+  private cameraShakeIntensity = 0;
+  private seismicSlowTimer = 0;
+  private seismicKnockX = 0;
+  private seismicKnockZ = 0;
 
   private readonly forwardVec = new THREE.Vector3();
   private readonly rightVec = new THREE.Vector3();
@@ -156,7 +165,8 @@ export class PlayerController {
     camera: THREE.PerspectiveCamera,
     projectiles: ProjectileManager,
     supplyDrops: SupplyDropManager,
-    bosses: ObeliskBossManager
+    bosses: ObeliskBossManager,
+    dungeons: DungeonManager
   ) {
     this.world = world;
     this.dinos = dinos;
@@ -168,6 +178,7 @@ export class PlayerController {
     this.projectiles = projectiles;
     this.supplyDrops = supplyDrops;
     this.bosses = bosses;
+    this.dungeons = dungeons;
 
     const rig = buildPlayerAvatar();
     this.playerRig = rig;
@@ -260,7 +271,8 @@ export class PlayerController {
           nextToolId === 'longneck_rifle' ||
           nextToolId === 'shotgun' ||
           nextToolId === 'assault_rifle' ||
-          nextToolId === 'tek_rifle'
+          nextToolId === 'tek_rifle' ||
+          nextToolId === 'sovereign_tek_rifle'
         ) {
           this.tpsToolMount.rotation.set(0, 0, 0);
           this.tpsToolMount.position.set(-0.02, -0.24, 0.16);
@@ -636,10 +648,18 @@ export class PlayerController {
     this.yaw += (this.targetYaw - this.yaw) * camDamp;
     this.pitch += (this.targetPitch - this.pitch) * camDamp;
 
-    // 2. Di chuyển đi bộ (áp dụng tốc độ Giáp Tek +30% & giảm mạnh nếu quá tải!)
+    // 2. Di chuyển đi bộ (áp dụng tốc độ Giáp Tek +30% / Giáp Chúa Tể +25%, làm chậm Địa Chấn & quá tải!)
+    if (this.cameraShakeTimer > 0) {
+      this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dt);
+    }
+    if (this.seismicSlowTimer > 0) {
+      this.seismicSlowTimer = Math.max(0, this.seismicSlowTimer - dt);
+    }
+
     const currentWeight = store.getPlayerWeight();
     const isEncumbered = currentWeight > store.stats.maxWeight;
-    const armorSpeedMult = 1 + store.getArmorSummary().speedBonus;
+    const armorSummary = store.getArmorSummary();
+    const armorSpeedMult = 1 + armorSummary.speedBonus;
 
     const moveInput = this.input.getMoveVector();
     const isMoving = Math.hypot(moveInput.x, moveInput.y) > 0.06;
@@ -651,11 +671,12 @@ export class PlayerController {
       this.input.setMobileSprint(false);
     }
 
-    const inShallowWater = this.position.y < this.world.waterLevel - 0.15;
+    const inShallowWater = !this.dungeons.isInDungeon() && this.position.y < this.world.waterLevel - 0.15;
     let speed =
       (wantsSprint ? SPRINT_SPEED : WALK_SPEED) *
       armorSpeedMult *
-      this.bosses.getPlayerSpeedMultiplier();
+      this.bosses.getPlayerSpeedMultiplier() *
+      (this.seismicSlowTimer > 0 ? 0.45 : 1.0);
     if (inShallowWater) speed *= 0.72;
     if (isEncumbered) speed *= 0.28;
 
@@ -671,10 +692,18 @@ export class PlayerController {
       this.moveVec.normalize();
     }
 
-    this.position.x += this.moveVec.x * speed * dt;
-    this.position.z += this.moveVec.z * speed * dt;
+    this.position.x += (this.moveVec.x * speed + this.seismicKnockX) * dt;
+    this.position.z += (this.moveVec.z * speed + this.seismicKnockZ) * dt;
+    if (Math.hypot(this.seismicKnockX, this.seismicKnockZ) > 0.1) {
+      const kDamp = Math.exp(-7.5 * dt);
+      this.seismicKnockX *= kDamp;
+      this.seismicKnockZ *= kDamp;
+    } else {
+      this.seismicKnockX = 0;
+      this.seismicKnockZ = 0;
+    }
 
-    // 3. Nhảy & trọng lực
+    // 3. Nhảy & trọng lực (Bộ Giáp Tek Chúa Tể tăng +35% lực nhảy giúp nhảy né Gầm Địa Chấn dễ dàng!)
     let jumpStaminaCost = 0;
     if (
       !isEncumbered &&
@@ -682,7 +711,7 @@ export class PlayerController {
       this.isGrounded &&
       store.stats.stamina >= 12
     ) {
-      this.velocity.y = JUMP_SPEED;
+      this.velocity.y = JUMP_SPEED * (1 + armorSummary.jumpBonus);
       this.isGrounded = false;
       jumpStaminaCost = 14;
     } else {
@@ -701,23 +730,31 @@ export class PlayerController {
     }
     this.position.y += this.velocity.y * dt;
 
-    this.world.resolveCollisions(this.position, PLAYER_RADIUS);
-    this.traps.resolvePlayerCollisions(this.position, 0.42);
-    this.buildings.resolveEntityCollisions(this.position, PLAYER_RADIUS, 'small');
-
-    const terrainY = this.world.getTerrainHeight(this.position.x, this.position.z);
-    const supportY = this.buildings.getSupportFloorY(
-      this.position.x,
-      this.position.z,
-      this.position.y
-    );
-    const boatDeckY = this.boats.getSupportDeckY(this.position.x, this.position.z);
-    const floorY = Math.max(
-      terrainY,
-      supportY ?? -999,
-      boatDeckY ?? -999,
-      this.world.waterLevel - 0.65
-    );
+    let terrainY = this.world.getTerrainHeight(this.position.x, this.position.z);
+    let supportY: number | null = null;
+    let boatDeckY: number | null = null;
+    let floorY: number;
+    if (this.dungeons.isInDungeon()) {
+      this.dungeons.clampToArena(this.position, 2.0);
+      terrainY = this.dungeons.getArenaFloorY();
+      floorY = terrainY;
+    } else {
+      this.world.resolveCollisions(this.position, PLAYER_RADIUS);
+      this.traps.resolvePlayerCollisions(this.position, 0.42);
+      this.buildings.resolveEntityCollisions(this.position, PLAYER_RADIUS, 'small');
+      supportY = this.buildings.getSupportFloorY(
+        this.position.x,
+        this.position.z,
+        this.position.y
+      );
+      boatDeckY = this.boats.getSupportDeckY(this.position.x, this.position.z);
+      floorY = Math.max(
+        terrainY,
+        supportY ?? -999,
+        boatDeckY ?? -999,
+        this.world.waterLevel - 0.65
+      );
+    }
 
     if (this.position.y <= floorY) {
       this.position.y = floorY;
@@ -814,6 +851,7 @@ export class PlayerController {
     const nearestPoop = this.dinos.findNearestPoop(this.position, 3.5);
     const nearestSupplyDrop = this.supplyDrops.findNearestDrop(this.position, 5.8);
     const nearestObelisk = this.bosses.findNearestObelisk(this.position, this.dinos);
+    const nearestDungeon = this.dungeons.findInteractableDungeon(this.position);
     const nearestBoat = this.boats.findNearestBoat(this.position, 5.5);
     const nearestBuilding = this.buildings.findNearestBuilding(this.position, 4.8);
     const nearestTrap = this.traps.findNearestTrap(this.position, 4.6);
@@ -826,11 +864,14 @@ export class PlayerController {
     const nextDropId = nearestSupplyDrop?.id ?? null;
     const prevObeliskId = store.interactableObelisk?.id ?? null;
     const nextObeliskId = nearestObelisk?.id ?? null;
+    const prevDungeonId = store.interactableDungeon?.id ?? null;
+    const nextDungeonId = nearestDungeon?.id ?? null;
     if (
       prevInteractId !== nextInteractId ||
       prevBoatId !== nextBoatId ||
       prevDropId !== nextDropId ||
       prevObeliskId !== nextObeliskId ||
+      prevDungeonId !== nextDungeonId ||
       this.elapsed - this.lastDinoHudSync >= 0.1
     ) {
       this.lastDinoHudSync = this.elapsed;
@@ -843,6 +884,7 @@ export class PlayerController {
       store.setInteractablePoop(nearestPoop);
       store.setInteractableSupplyDrop(nearestSupplyDrop);
       store.setInteractableObelisk(nearestObelisk);
+      store.setInteractableDungeon(nearestDungeon);
       store.setInteractableBoat(nearestBoat);
       store.setInteractableBuilding(nearestBuilding);
       store.setInteractableTrap(nearestTrap);
@@ -956,6 +998,18 @@ export class PlayerController {
           this.input.exitPointerLock();
           this.input.reset();
           store.openObeliskModal(snap.obeliskId, snap);
+          return;
+        }
+      } else if (nearestDungeon) {
+        const snap = this.dungeons.getDungeonModalSnapshot(
+          nearestDungeon.id,
+          this.dinos,
+          this.position
+        );
+        if (snap) {
+          this.input.exitPointerLock();
+          this.input.reset();
+          store.openDungeonModal(snap.dungeonId, snap);
           return;
         }
       } else if (nearestBoat) {
@@ -1108,6 +1162,10 @@ export class PlayerController {
         this.attackCooldown =
           this.equippedToolId === 'assault_rifle'
             ? 0.17
+            : this.equippedToolId === 'sovereign_tek_rifle'
+            ? 0.25
+            : this.equippedToolId === 'sovereign_tek_blade'
+            ? 0.28
             : this.equippedToolId === 'tek_rifle'
             ? 0.28
             : this.equippedToolId === 'shotgun'
@@ -1254,30 +1312,44 @@ export class PlayerController {
           } else {
             store.pushNotice('Hết Đạn súng trường cho Súng trường tấn công!', 'warning');
           }
-        } else if (this.equippedToolId === 'tek_rifle') {
-          attackStaminaCost = 3;
+        } else if (this.equippedToolId === 'tek_rifle' || this.equippedToolId === 'sovereign_tek_rifle') {
+          const isSovereign = this.equippedToolId === 'sovereign_tek_rifle';
+          attackStaminaCost = isSovereign ? 2 : 3;
           computeMuzzleOrigin(1.25);
-          const plasmaDmg = Math.round((ITEMS.tek_rifle.damage ?? 140) * store.stats.meleeMultiplier);
+          const baseDmg = isSovereign
+            ? ITEMS.sovereign_tek_rifle.damage ?? 450
+            : ITEMS.tek_rifle.damage ?? 140;
+          const plasmaDmg = Math.round(baseDmg * store.stats.meleeMultiplier);
           this.projectiles.fireRifleShot(
             this.arrowOrigin,
             this.camLookDir,
-            108,
+            isSovereign ? 128 : 108,
             plasmaDmg,
             0,
             0,
             0,
             'plasma',
-            'tek_rifle',
-            2.8
+            this.equippedToolId,
+            isSovereign ? 4.2 : 2.8
           );
           soundManager.playGunShoot('tek');
-          store.damageEquippedTool(1);
+          if (!isSovereign) {
+            store.damageEquippedTool(1);
+          }
         } else {
           attackStaminaCost = 4;
+          // Kiếm Năng Lượng Tối Thượng tự lao lướt áp sát (Dash-Slash) về hướng tâm ngắm!
+          if (this.equippedToolId === 'sovereign_tek_blade' && !isEncumbered) {
+            this.position.x -= Math.sin(this.yaw) * 2.6;
+            this.position.z -= Math.cos(this.yaw) * 2.6;
+            if (this.dungeons.isInDungeon()) {
+              this.dungeons.clampToArena(this.position, 2.0);
+            }
+          }
           // Phát tiếng gió vung tay/vũ khí ngay lúc bắt đầu vung, còn tiếng va chạm thật sẽ kích hoạt đúng đỉnh cú vung (~170ms)
           soundManager.playSwing(Boolean(this.equippedToolId && (toolDef?.damage ?? 0) >= 35));
           this.pendingMeleeHit = {
-            timer: 0.165,
+            timer: this.equippedToolId === 'sovereign_tek_blade' ? 0.11 : 0.165,
             toolId: this.equippedToolId,
             reach,
           };
@@ -1522,10 +1594,16 @@ export class PlayerController {
       mount.velocityY -= GRAVITY * dt;
       mount.position.y += mount.velocityY * dt;
 
-      const groundY = this.world.getTerrainHeight(mount.position.x, mount.position.z);
-      const floatFloor = cfg.canSwim
-        ? Math.max(groundY, this.world.waterLevel - 0.75)
-        : groundY;
+      const groundY = this.dungeons.isInDungeon()
+        ? this.dungeons.getArenaFloorY()
+        : this.world.getTerrainHeight(mount.position.x, mount.position.z);
+      if (this.dungeons.isInDungeon()) {
+        this.dungeons.clampToArena(mount.position, Math.max(2.5, mount.colliderRadius));
+      }
+      const floatFloor =
+        cfg.canSwim && !this.dungeons.isInDungeon()
+          ? Math.max(groundY, this.world.waterLevel - 0.75)
+          : groundY;
 
       if (mount.position.y <= floatFloor) {
         mount.position.y = floatFloor;
@@ -1641,18 +1719,30 @@ export class PlayerController {
       Math.max(mount.riderSeatLocal.y * alphaScale + 1.05, dinoHeight * 0.72);
     const camX = mount.position.x + Math.sin(this.yaw) * horiz;
     const camZ = mount.position.z + Math.cos(this.yaw) * horiz;
-    const groundAtCam = this.world.getTerrainHeight(camX, camZ);
+    const groundAtCam = this.dungeons.isInDungeon()
+      ? this.dungeons.getArenaFloorY()
+      : this.world.getTerrainHeight(camX, camZ);
     const midCamX = (mount.position.x + camX) * 0.5;
     const midCamZ = (mount.position.z + camZ) * 0.5;
-    const groundAtMid = this.world.getTerrainHeight(midCamX, midCamZ);
+    const groundAtMid = this.dungeons.isInDungeon()
+      ? this.dungeons.getArenaFloorY()
+      : this.world.getTerrainHeight(midCamX, midCamZ);
     const minSafeCamY = Math.max(groundAtCam + 0.65, groundAtMid + 0.45);
     const camY = Math.max(
       minSafeCamY,
       anchorY + (cfg.habitat === 'aquatic' ? 0.9 : 1.1) + vert
     );
 
-    this.camera.position.set(camX, camY, camZ);
-    this.camera.position.y = Math.max(this.camera.position.y, groundAtCam + 0.65);
+    if (this.cameraShakeTimer > 0) {
+      this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dt);
+    }
+    const shakeMagRide =
+      this.cameraShakeTimer > 0 ? this.cameraShakeIntensity * Math.min(1, this.cameraShakeTimer * 1.8) : 0;
+    this.camera.position.set(
+      camX + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide : 0),
+      Math.max(camY, groundAtCam + 0.65) + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide * 0.7 : 0),
+      camZ + (shakeMagRide > 0 ? (Math.random() - 0.5) * shakeMagRide : 0)
+    );
     const lookAhead = 22 + dinoHeight * 1.4;
     const lookX = mount.position.x - Math.sin(this.yaw) * lookAhead * Math.cos(this.pitch);
     const lookY = anchorY + Math.sin(this.pitch) * (16 + dinoHeight * 0.8);
@@ -1691,6 +1781,7 @@ export class PlayerController {
       if (store.interactablePoop) store.setInteractablePoop(null);
       if (store.interactableSupplyDrop) store.setInteractableSupplyDrop(null);
       if (store.interactableObelisk) store.setInteractableObelisk(null);
+      if (store.interactableDungeon) store.setInteractableDungeon(null);
       if (store.interactableBoat) store.setInteractableBoat(null);
       if (store.interactableBuilding) store.setInteractableBuilding(null);
       if (store.interactableTrap) store.setInteractableTrap(null);
@@ -1819,6 +1910,7 @@ export class PlayerController {
       if (store.interactablePoop) store.setInteractablePoop(null);
       if (store.interactableSupplyDrop) store.setInteractableSupplyDrop(null);
       if (store.interactableObelisk) store.setInteractableObelisk(null);
+      if (store.interactableDungeon) store.setInteractableDungeon(null);
       if (store.interactableBoat) store.setInteractableBoat(null);
       if (store.interactableBuilding) store.setInteractableBuilding(null);
       if (store.interactableTrap) store.setInteractableTrap(null);
@@ -2019,7 +2111,8 @@ export class PlayerController {
       this.equippedToolId === 'longneck_rifle' ||
       this.equippedToolId === 'shotgun' ||
       this.equippedToolId === 'assault_rifle' ||
-      this.equippedToolId === 'tek_rifle';
+      this.equippedToolId === 'tek_rifle' ||
+      this.equippedToolId === 'sovereign_tek_rifle';
     const isBow = this.equippedToolId === 'bow';
     const isSpear = this.equippedToolId === 'spear' || this.equippedToolId === 'pike';
     const isRangedHold =
@@ -2198,16 +2291,24 @@ export class PlayerController {
 
       const camX = headX + Math.sin(this.yaw) * horiz + Math.cos(this.yaw) * 0.55;
       const camZ = headZ + Math.cos(this.yaw) * horiz - Math.sin(this.yaw) * 0.55;
-      const groundAtCam = this.world.getTerrainHeight(camX, camZ);
-      const groundAtMid = this.world.getTerrainHeight(
-        (headX + camX) * 0.5,
-        (headZ + camZ) * 0.5
-      );
+      const groundAtCam = this.dungeons.isInDungeon()
+        ? this.dungeons.getArenaFloorY()
+        : this.world.getTerrainHeight(camX, camZ);
+      const groundAtMid = this.dungeons.isInDungeon()
+        ? this.dungeons.getArenaFloorY()
+        : this.world.getTerrainHeight((headX + camX) * 0.5, (headZ + camZ) * 0.5);
       const minSafeY = Math.max(groundAtCam + 0.65, groundAtMid + 0.45);
       const camY = Math.max(minSafeY, headY + 0.45 + vert);
 
-      this.camera.position.set(camX, camY, camZ);
-      this.camera.position.y = Math.max(this.camera.position.y, groundAtCam + 0.65);
+      const shakeMag =
+        this.cameraShakeTimer > 0
+          ? this.cameraShakeIntensity * Math.min(1, this.cameraShakeTimer * 1.8)
+          : 0;
+      this.camera.position.set(
+        camX + (shakeMag > 0 ? (Math.random() - 0.5) * shakeMag : 0),
+        Math.max(camY, groundAtCam + 0.65) + (shakeMag > 0 ? (Math.random() - 0.5) * shakeMag * 0.7 : 0),
+        camZ + (shakeMag > 0 ? (Math.random() - 0.5) * shakeMag : 0)
+      );
 
       this._tempVec2.set(
         headX - Math.sin(this.yaw) * 14 * Math.cos(this.pitch),
@@ -2216,6 +2317,74 @@ export class PlayerController {
       );
       this.camera.lookAt(this._tempVec2);
     }
+  }
+
+  public triggerCameraShake(intensity: number, duration = 0.75): void {
+    this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, intensity);
+    this.cameraShakeTimer = Math.max(this.cameraShakeTimer, duration);
+  }
+
+  public teleportTo(pos: THREE.Vector3, yaw?: number): void {
+    const store = useGameStore.getState();
+    this.position.copy(pos);
+    this.velocity.set(0, 0, 0);
+    if (typeof yaw === 'number') {
+      this.yaw = yaw;
+      this.targetYaw = yaw;
+    }
+    if (store.ridingDinoId) {
+      const mount = this.dinos.getDinoById(store.ridingDinoId);
+      if (mount) {
+        mount.position.copy(pos);
+        mount.group.position.copy(pos);
+        if (typeof yaw === 'number') {
+          mount.yaw = yaw;
+          mount.group.rotation.y = yaw;
+        }
+      }
+    }
+  }
+
+  /**
+   * Xử lý sóng địa chấn từ Gầm Địa Chấn (Titan Chúa Tể hoang dã & Hầm Ngục):
+   * - Luôn rung camera trong bán kính rộng để tăng cảm giác uy lực.
+   * - Nếu người chơi đang NHẢY trên không hoặc CƯỠI THÚ ĐANG BAY -> né hoàn toàn sát thương & làm chậm!
+   */
+  public applySeismicShockwave(
+    origin: THREE.Vector3,
+    radius: number,
+    damage: number,
+    stunSec: number,
+    shakeIntensity: number,
+    sourceName: string,
+    onDamagePlayer: (amount: number, attackerName: string) => void
+  ): void {
+    const store = useGameStore.getState();
+    const dist = Math.hypot(this.position.x - origin.x, this.position.z - origin.z);
+    if (dist <= radius + 30) {
+      const falloff = Math.max(0.25, 1 - dist / (radius + 35));
+      this.triggerCameraShake(shakeIntensity * falloff, 0.85);
+    }
+    if (dist > radius) return;
+
+    // Kiểm tra né đòn trên không: đang nhảy trên không hoặc đang cưỡi thú bay!
+    const riddenMount = store.ridingDinoId ? this.dinos.getDinoById(store.ridingDinoId) : null;
+    const isDodgingAirborne = riddenMount
+      ? Boolean(riddenMount.isFlying) || !riddenMount.isGrounded
+      : !this.isGrounded;
+
+    if (isDodgingAirborne) {
+      store.pushNotice('💨 Bạn đã NHẢY / BAY né hoàn toàn Sóng Gầm Địa Chấn!', 'levelup');
+      return;
+    }
+
+    const dx = this.position.x - origin.x;
+    const dz = this.position.z - origin.z;
+    const len = Math.max(0.01, Math.hypot(dx, dz));
+    this.seismicKnockX = (dx / len) * 24;
+    this.seismicKnockZ = (dz / len) * 24;
+    this.seismicSlowTimer = Math.max(this.seismicSlowTimer, stunSec);
+    onDamagePlayer(damage, sourceName);
   }
 
   private updateSprintDust(dt: number, isSprintingOnGround: boolean): void {
@@ -2348,6 +2517,20 @@ export class PlayerController {
     );
     if (hitBoss) {
       if (toolId) {
+        store.damageEquippedTool(1);
+      }
+      return;
+    }
+
+    const hitDungeon = this.dungeons.tryMeleeHit(
+      this.position,
+      this.camLookDir,
+      reach + 2.8,
+      bossMeleeDmg,
+      this.dinos
+    );
+    if (hitDungeon) {
+      if (toolId && toolId !== 'sovereign_tek_blade') {
         store.damageEquippedTool(1);
       }
       return;

@@ -28,6 +28,7 @@ import {
   TamedDinoMarker,
   TamedDinoSummary,
   ToolItemKey,
+  WildSovereignMarker,
 } from '../types/game';
 import { getBiomeAt, getTerrainSlopeAngles, pickSpeciesForBiome } from './BiomeSystem';
 import { BuildingManager } from './BuildingManager';
@@ -118,6 +119,10 @@ export interface DinoEntity {
   rallyBuffTimer: number;
   skillCooldown: number;
   rage: number;
+  seismicCooldown: number;
+  seismicTelegraphTimer: number;
+  isEnraged: boolean;
+  enrageSummoned: boolean;
   poisonTorporRemaining: number;
   poisonTimer: number;
   poisonRate: number;
@@ -224,6 +229,7 @@ const ACTIVE_SPAWN_RADIUS = 180;
 const DESPAWN_RADIUS = 260;
 
 const GIANT_FOOTSTEP_SPECIES = new Set<DinoSpecies>([
+  'apex_sovereign',
   'rex',
   'spinosaurus',
   'giganotosaurus',
@@ -277,6 +283,30 @@ export class DinoManager {
     scale: number,
     biome: BiomeId
   ) => void;
+  public onSeismicShockwave?: (
+    origin: THREE.Vector3,
+    radius: number,
+    damage: number,
+    stunSec: number,
+    shakeIntensity: number,
+    sourceName: string
+  ) => void;
+  public onSovereignDefeated?: (sourceLabel: string) => void;
+
+  private dungeonArenaBounds: {
+    centerX: number;
+    centerZ: number;
+    floorY: number;
+    radius: number;
+    alliedIds: Set<string>;
+  } | null = null;
+
+  // Vòng cảnh báo & sóng xung kích dùng chung (Object Pool — 0 cấp phát, 0 PointLight!)
+  private seismicWarnRing: THREE.Mesh;
+  private seismicWaveRing: THREE.Mesh;
+  private seismicWaveAge = 99;
+  private seismicWaveMaxRadius = 35;
+  private readonly seismicWaveOrigin = new THREE.Vector3();
 
   private localOwnerId = 'local-player';
   private localOwnerName = 'Người sống sót';
@@ -332,6 +362,36 @@ export class DinoManager {
   constructor(world: World, quality: GraphicsQuality) {
     this.world = world;
     this.quality = quality;
+
+    // Khởi tạo sẵn Object Pool cho vòng cảnh báo & sóng xung kích Gầm Địa Chấn (0 PointLight, 0 cấp phát runtime!)
+    const warnGeom = new THREE.RingGeometry(33.2, 35.0, 48);
+    warnGeom.rotateX(-Math.PI / 2);
+    const warnMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a1f,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.seismicWarnRing = new THREE.Mesh(warnGeom, warnMat);
+    this.seismicWarnRing.visible = false;
+    this.group.add(this.seismicWarnRing);
+
+    const waveGeom = new THREE.RingGeometry(0.72, 1.0, 48);
+    waveGeom.rotateX(-Math.PI / 2);
+    const waveMat = new THREE.MeshBasicMaterial({
+      color: 0xff8c1a,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.seismicWaveRing = new THREE.Mesh(waveGeom, waveMat);
+    this.seismicWaveRing.visible = false;
+    this.group.add(this.seismicWaveRing);
+
     this.spawnInitialBeachPopulation();
 
     // Tải manifest `/models/manifest.json` 1 lần và tự nâng cấp các sinh vật đã có file `.glb`
@@ -341,6 +401,173 @@ export class DinoManager {
         this.requestGlbUpgradeForDino(dino);
       }
     });
+  }
+
+  public setDungeonArenaBounds(
+    bounds: {
+      centerX: number;
+      centerZ: number;
+      floorY: number;
+      radius: number;
+      alliedIds: string[];
+    } | null
+  ): void {
+    this.dungeonArenaBounds = bounds
+      ? {
+          centerX: bounds.centerX,
+          centerZ: bounds.centerZ,
+          floorY: bounds.floorY,
+          radius: bounds.radius,
+          alliedIds: new Set(bounds.alliedIds),
+        }
+      : null;
+  }
+
+  public getAlliedDinosNear(
+    pos: THREE.Vector3,
+    radius: number,
+    maxCount = 10
+  ): DinoEntity[] {
+    const candidates: Array<{ dino: DinoEntity; dist: number }> = [];
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (
+        !d.tamed ||
+        d.isUnclaimed ||
+        d.aiState === 'dead' ||
+        d.aiState === 'shoulder' ||
+        d.aiState === 'carried' ||
+        d.aiState === 'ridden' ||
+        !this.isOwnedByPlayer(d)
+      ) {
+        continue;
+      }
+      const cfg = DINO_SPECIES[d.species];
+      if (cfg.habitat === 'aquatic') continue;
+      const dist = Math.hypot(d.position.x - pos.x, d.position.z - pos.z);
+      if (dist <= radius) {
+        candidates.push({ dino: d, dist });
+      }
+    }
+    candidates.sort((a, b) => a.dist - b.dist);
+    return candidates.slice(0, maxCount).map((c) => c.dino);
+  }
+
+  public grantXpToAlliedDinos(dinoIds: string[], amount: number): void {
+    if (amount <= 0) return;
+    const set = new Set(dinoIds);
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (set.has(d.id) && d.tamed && d.aiState !== 'dead') {
+        this.grantDinoXp(d, amount);
+      }
+    }
+  }
+
+  public getWildSovereignMarkers(): WildSovereignMarker[] {
+    const out: WildSovereignMarker[] = [];
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (d.species === 'apex_sovereign' && !d.tamed && d.aiState !== 'dead' && d.hp > 0) {
+        out.push({
+          id: d.id,
+          name: d.displayName,
+          x: d.position.x,
+          z: d.position.z,
+          hp: Math.ceil(d.hp),
+          maxHp: d.maxHp,
+        });
+      }
+    }
+    return out;
+  }
+
+  private setApexSovereignEnrageVisuals(dino: DinoEntity): void {
+    dino.bodyPivot.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.userData?.isMagmaVein) {
+        const mat = obj.material;
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.color.setHex(0xff2a1f);
+          mat.emissive.setHex(0xff1100);
+          mat.emissiveIntensity = 2.05;
+        } else if (mat instanceof THREE.MeshBasicMaterial) {
+          mat.color.setHex(0xff1a1a);
+          mat.opacity = 0.22;
+        }
+      }
+    });
+  }
+
+  private triggerSeismicRoarBlast(
+    sovereign: DinoEntity,
+    playerPos: THREE.Vector3,
+    playerDead: boolean,
+    elapsed: number
+  ): void {
+    const radius = 35;
+    this.seismicWaveOrigin.copy(sovereign.position);
+    this.seismicWaveMaxRadius = radius;
+    this.seismicWaveAge = 0;
+    this.seismicWaveRing.visible = true;
+    this.seismicWaveRing.position.set(
+      sovereign.position.x,
+      sovereign.position.y + 0.35,
+      sovereign.position.z
+    );
+    this.seismicWaveRing.scale.setScalar(1.2);
+
+    soundManager.playSeismicShockwave(sovereign.position);
+    this.spawnHitParticles(sovereign.position, 0xff4500);
+
+    // Gửi sự kiện Sóng Địa Chấn sang PlayerController (rung camera, né được khi đang nhảy / bay!)
+    if (!playerDead) {
+      this.onSeismicShockwave?.(
+        sovereign.position,
+        radius,
+        420,
+        2.0,
+        1.15,
+        `${sovereign.displayName} (Gầm Địa Chấn)`
+      );
+      if (sovereign.position.distanceTo(playerPos) <= radius) {
+        this.recordPlayerAttacker(sovereign, elapsed);
+      }
+    }
+
+    // Sát thương diện rộng 420 lên thú thuần đứng dưới đất trong bán kính 35m (thú đang bay né hoàn toàn!)
+    for (let i = 0; i < this.dinos.length; i++) {
+      const other = this.dinos[i];
+      if (
+        other.id === sovereign.id ||
+        !other.tamed ||
+        other.aiState === 'dead' ||
+        other.aiState === 'shoulder' ||
+        other.isFlying
+      ) {
+        continue;
+      }
+      const dist = Math.hypot(
+        other.position.x - sovereign.position.x,
+        other.position.z - sovereign.position.z
+      );
+      if (dist > radius) continue;
+      const dmg = other.hasSaddle
+        ? this.applySaddleArmorMitigation(other, 420).finalDamage
+        : 420;
+      other.hp = Math.max(0, other.hp - dmg);
+      other.hitTimer = 0.35;
+      other.lastCombatTime = elapsed;
+      other.isRegeneratingHp = false;
+      this.applyKnockback(other, sovereign.position, 22);
+      this.spawnDamagePopup(other.position, other.actualHeight, dmg, true);
+      if (other.hp <= 0) {
+        other.aiState = 'dead';
+        other.corpseTimer = CORPSE_DURATION;
+        useGameStore
+          .getState()
+          .pushNotice(`${other.displayName} đã gục ngã trước Gầm Địa Chấn!`, 'warning');
+      }
+    }
   }
 
   private spawnInitialBeachPopulation(): void {
@@ -416,6 +643,37 @@ export class DinoManager {
     maxDist = ACTIVE_SPAWN_RADIUS
   ): boolean {
     const safeSpawn = this.world.getSafeSpawnPoint();
+
+    // Cơ hội cực hiếm (~0.8%) sinh Sinh Vật Tối Thượng (Titan Chúa Tể 150.000 HP) ngoài xa > 650m ở Tuyết / Sa mạc-Núi lửa (tối đa 1 con)
+    const distOrigin = Math.hypot(playerPos.x, playerPos.z);
+    if (distOrigin > 650 && Math.random() < 0.008) {
+      const hasSovereign = this.dinos.some(
+        (d) => d.species === 'apex_sovereign' && d.aiState !== 'dead'
+      );
+      if (!hasSovereign) {
+        for (let t = 0; t < 8; t++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dSpawn = 75 + Math.random() * 55;
+          const sx = playerPos.x + Math.cos(ang) * dSpawn;
+          const sz = playerPos.z + Math.sin(ang) * dSpawn;
+          if (Math.hypot(sx, sz) <= 650) continue;
+          const sBiome = getBiomeAt(sx, sz);
+          if (sBiome !== 'desert' && sBiome !== 'snow') continue;
+          const sy = this.world.getTerrainHeight(sx, sz);
+          if (sy < 1.8) continue;
+          const sov = this.spawnDinoAt('apex_sovereign', sx, sy, sz, 150, 'normal');
+          soundManager.playSeismicRoar(sov.position);
+          useGameStore
+            .getState()
+            .triggerSovereignAlert(
+              '⚠️ Địa chấn rung chuyển! Sinh Vật Tối Thượng (150.000 HP) đã xuất hiện ở vùng đất này!',
+              8500
+            );
+          return true;
+        }
+      }
+    }
+
     // Giới hạn nghiêm ngặt tối đa 12 lần thử/khung hình để không bao giờ treo CPU giữa đại dương
     const MAX_ATTEMPTS = 12;
 
@@ -474,7 +732,8 @@ export class DinoManager {
   }
 
   private runDynamicBiomeSpawner(playerPos: THREE.Vector3): void {
-    // 1. Giải phóng (despawn) sinh vật hoang dã ở xa > 205 đơn vị
+    if (this.dungeonArenaBounds) return;
+    // 1. Giải phóng (despawn) sinh vật hoang dã ở xa > 260 đơn vị (Titan Chúa Tể giữ tới 460m)
     // KHÔNG BAO GIỜ despawn thú đã thuần, đang bất tỉnh, đang bị trói, đang cắp, hay đang thuần thụ động!
     for (let i = this.dinos.length - 1; i >= 0; i--) {
       const d = this.dinos[i];
@@ -493,7 +752,8 @@ export class DinoManager {
       }
 
       const dist = Math.hypot(d.position.x - playerPos.x, d.position.z - playerPos.z);
-      if (dist > DESPAWN_RADIUS) {
+      const despawnLimit = d.species === 'apex_sovereign' ? 460 : DESPAWN_RADIUS;
+      if (dist > despawnLimit) {
         this.removeDinoOnly(d);
       }
     }
@@ -919,13 +1179,19 @@ export class DinoManager {
         : baseLevel;
 
     const hpMult = variant === 'alpha' ? 2.0 : variant === 'tek' ? 1.18 : 1.0;
-    const maxHp = Math.round(cfg.baseHp * (1 + (level - 1) * 0.03) * hpMult);
-    const maxTorpor = Math.round(cfg.baseTorpor * (1 + (level - 1) * 0.02));
+    const maxHp = cfg.isUltimateBoss
+      ? cfg.baseHp
+      : Math.round(cfg.baseHp * (1 + (level - 1) * 0.03) * hpMult);
+    const maxTorpor = cfg.torporImmune
+      ? 999999
+      : Math.round(cfg.baseTorpor * (1 + (level - 1) * 0.02));
     const maxStamina = Math.round(cfg.baseStamina * (1 + (level - 1) * 0.02));
     const maxWeight = Math.round(cfg.baseWeight * (1 + (level - 1) * 0.025));
 
     const displayName =
-      variant === 'tek'
+      cfg.isUltimateBoss
+        ? `👑 ${cfg.name}`
+        : variant === 'tek'
         ? `Tek ${cfg.name}`
         : variant === 'alpha'
         ? `[ALPHA] ${cfg.name}`
@@ -1011,6 +1277,10 @@ export class DinoManager {
       rallyBuffTimer: 0,
       skillCooldown: 0,
       rage: 0,
+      seismicCooldown: cfg.isUltimateBoss ? 6.0 : 0,
+      seismicTelegraphTimer: 0,
+      isEnraged: false,
+      enrageSummoned: false,
       poisonTorporRemaining: 0,
       poisonTimer: 0,
       poisonRate: 0,
@@ -1415,6 +1685,11 @@ export class DinoManager {
       species: dino.species,
       variant: dino.variant,
       isAlpha: dino.variant === 'alpha',
+      untameable: Boolean(cfg.untameable),
+      torporImmune: Boolean(cfg.torporImmune),
+      isUltimateBoss: Boolean(cfg.isUltimateBoss),
+      isEnraged: dino.isEnraged,
+      seismicWarning: dino.seismicTelegraphTimer > 0,
       sizeClass: cfg.sizeClass,
       name: dino.name,
       displayName: dino.displayName,
@@ -1635,6 +1910,7 @@ export class DinoManager {
         return false;
       }
       const cfg = DINO_SPECIES[d.species];
+      if (cfg.untameable) return false;
       if (d.tamed || d.isUnclaimed) return true;
       if (d.aiState === 'unconscious' && d.variant !== 'alpha') return true;
       if (cfg.tameType === 'passive' && d.variant !== 'alpha') return true;
@@ -1913,10 +2189,15 @@ export class DinoManager {
       store.pushNotice('Doedicurus đã cuộn tròn phòng thủ (+70% kháng sát thương)!', 'warning');
     }
 
-    // Alpha KHÔNG THỂ bị đánh ngất hoặc thuần hóa
-    if (dino.variant === 'alpha') {
+    // Alpha & Sinh Vật Tối Thượng (torporImmune / untameable) KHÔNG THỂ bị đánh ngất hoặc thuần hóa
+    if (dino.variant === 'alpha' || cfg.torporImmune || cfg.untameable) {
       if (torporDamage > 0 || torporDot > 0) {
-        store.pushNotice(`${dino.displayName} miễn nhiễm gây mê — không thể thuần hóa!`, 'warning');
+        store.pushNotice(
+          cfg.isUltimateBoss
+            ? `👑 ${dino.displayName} miễn nhiễm hoàn toàn gây mê & không thể thu phục!`
+            : `${dino.displayName} miễn nhiễm gây mê — không thể thuần hóa!`,
+          'warning'
+        );
       }
     } else if ((torporDamage > 0 || torporDot > 0) && cfg.tameType === 'knockout') {
       const effectiveTorpor = dino.isCurled ? Math.round(torporDamage * 0.4) : torporDamage;
@@ -1994,7 +2275,20 @@ export class DinoManager {
           : 22;
       const xpVal = dino.variant === 'alpha' ? baseXp * 3 : baseXp;
 
-      if (dino.variant === 'alpha') {
+      if (cfg.isUltimateBoss) {
+        store.grantSovereignVictoryRewards('Titan Chúa Tể (Hoang dã)');
+        // Thưởng +25.000 XP cho toàn bộ thú thuần đồng hành trong bán kính 120m
+        for (const ally of this.dinos) {
+          if (
+            ally.tamed &&
+            ally.aiState !== 'dead' &&
+            ally.position.distanceTo(dino.position) <= 120
+          ) {
+            this.grantDinoXp(ally, 25000);
+          }
+        }
+        this.onSovereignDefeated?.('Titan Chúa Tể (Hoang dã)');
+      } else if (dino.variant === 'alpha') {
         const droppedBalm = Math.random() < 0.6;
         const meatKey: ResourceItemKey = cfg.habitat === 'aquatic' ? 'raw_fish' : 'raw_meat';
         const alphaLoot: Partial<Record<ResourceItemKey, number>> = {
@@ -2041,6 +2335,8 @@ export class DinoManager {
     // Kiểm tra bất tỉnh (Torpor đầy)
     if (
       dino.variant !== 'alpha' &&
+      !cfg.torporImmune &&
+      !cfg.untameable &&
       cfg.tameType === 'knockout' &&
       dino.aiState !== 'unconscious' &&
       dino.torpor >= dino.maxTorpor
@@ -2203,8 +2499,13 @@ export class DinoManager {
     const cfg = DINO_SPECIES[dino.species];
     const store = useGameStore.getState();
 
-    if (dino.variant === 'alpha') {
-      store.pushNotice(`${dino.displayName} là biến thể Alpha — không thể thuần hóa!`, 'warning');
+    if (dino.variant === 'alpha' || cfg.untameable) {
+      store.pushNotice(
+        cfg.isUltimateBoss
+          ? `👑 ${dino.displayName} là Sinh Vật Tối Thượng — KHÔNG THỂ thuần hóa!`
+          : `${dino.displayName} là biến thể Alpha — không thể thuần hóa!`,
+        'warning'
+      );
       return false;
     }
 
@@ -2250,7 +2551,7 @@ export class DinoManager {
     const dino = this.getDinoById(dinoId);
     if (!dino || dino.tamed || dino.isUnclaimed || dino.aiState === 'dead') return false;
     const cfg = DINO_SPECIES[dino.species];
-    if (cfg.tameType !== 'passive') return false;
+    if (cfg.tameType !== 'passive' || cfg.untameable) return false;
 
     const store = useGameStore.getState();
     // Chặn thuần hóa thụ động nếu đã đạt giới hạn 50/50 (không trừ quả/thịt)
@@ -3970,9 +4271,13 @@ export class DinoManager {
     const waterMult = dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
     const rallyMult = dino.rallyBuffTimer > 0 ? 1.25 : 1.0;
     const rageMult = cfg.hasRage ? 1 + (dino.rage / 100) * 0.45 : 1.0;
+    const saddleDmgBonus =
+      dino.hasSaddle && dino.equippedSaddle ? ITEMS[dino.equippedSaddle]?.mountDamageBonus ?? 0 : 0;
     const finalDamage = Math.max(
       8,
-      Math.round(cfg.riddenDamage * levelMult * waterMult * rallyMult * rageMult)
+      Math.round(
+        cfg.riddenDamage * levelMult * waterMult * rallyMult * rageMult * (1 + saddleDmgBonus)
+      )
     );
 
     const mountAlpha = dino.variant === 'alpha' ? 1.15 : 1;
@@ -5118,6 +5423,25 @@ export class DinoManager {
       return;
     }
 
+    // Cập nhật hoạt ảnh sóng xung kích Gầm Địa Chấn (Object Pool)
+    if (this.seismicWaveAge < 0.72) {
+      this.seismicWaveAge += dt;
+      const t = Math.min(1, this.seismicWaveAge / 0.72);
+      const r = 1.5 + t * (this.seismicWaveMaxRadius - 1.5);
+      this.seismicWaveRing.visible = true;
+      this.seismicWaveRing.position.set(
+        this.seismicWaveOrigin.x,
+        this.seismicWaveOrigin.y + 0.35,
+        this.seismicWaveOrigin.z
+      );
+      this.seismicWaveRing.scale.setScalar(r);
+      (this.seismicWaveRing.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      if (t >= 1) {
+        this.seismicWaveRing.visible = false;
+      }
+    }
+    this.seismicWarnRing.visible = false;
+
     // 1. Chạy Dynamic Biome Spawner định kỳ mỗi 1.2 giây để sinh/despawn theo quần xã quanh người chơi
     this.spawnerTimer += dt;
     if (this.spawnerTimer >= 1.2) {
@@ -5887,7 +6211,65 @@ export class DinoManager {
           }
         } else {
           // Nhánh B: Quái hoang truy đuổi & tấn công người chơi
-          const maxAggroDist = Math.max(30, cfg.attackRange + 16);
+          // Nếu là Titan Chúa Tể (150.000 HP): kích hoạt Phase 2 Cuồng Nộ (< 50% HP) & Tuyệt kỹ Gầm Địa Chấn!
+          if (cfg.isUltimateBoss && !playerDead) {
+            if (!dino.isEnraged && dino.hp < dino.maxHp * 0.5) {
+              dino.isEnraged = true;
+              this.setApexSovereignEnrageVisuals(dino);
+              soundManager.playSeismicRoar(dino.position);
+              useGameStore
+                .getState()
+                .triggerSovereignAlert(
+                  '🔥 TITAN CHÚA TỂ CUỒNG NỘ (HP < 50%)! Gầm Địa Chấn hồi chiêu 10s & triệu hồi 2 Quái Alpha!',
+                  7000
+                );
+              if (!dino.enrageSummoned) {
+                dino.enrageSummoned = true;
+                const summons: DinoSpecies[] = ['rex', 'carnotaurus'];
+                for (let s = 0; s < summons.length; s++) {
+                  const ang = dino.yaw + (s === 0 ? 1.15 : -1.15);
+                  const sx = dino.position.x + Math.sin(ang) * 18;
+                  const sz = dino.position.z + Math.cos(ang) * 18;
+                  const sy = this.world.getTerrainHeight(sx, sz);
+                  const add = this.spawnDinoAt(summons[s], sx, sy, sz, 60, 'alpha');
+                  add.aiState = 'chase';
+                  add.aggroTargetType = 'player';
+                }
+              }
+            }
+
+            dino.seismicCooldown = Math.max(0, dino.seismicCooldown - dt);
+            if (dino.seismicTelegraphTimer > 0) {
+              dino.seismicTelegraphTimer -= dt;
+              dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 4);
+              this.seismicWarnRing.visible = true;
+              this.seismicWarnRing.position.set(dino.position.x, dino.position.y + 0.28, dino.position.z);
+              const pulse = 0.94 + Math.sin(elapsed * 22) * 0.06;
+              this.seismicWarnRing.scale.setScalar(pulse);
+              if (dino.headPivot) {
+                dino.headPivot.rotation.x = -0.42;
+              }
+              if (dino.jawPivot) {
+                dino.jawPivot.rotation.x = 0.52;
+              }
+              if (dino.seismicTelegraphTimer <= 0) {
+                dino.seismicTelegraphTimer = 0;
+                dino.seismicCooldown = dino.isEnraged ? 10.0 : 14.0;
+                this.triggerSeismicRoarBlast(dino, playerPos, playerDead, elapsed);
+              }
+            } else if (dino.seismicCooldown <= 0 && distToPlayer <= 44) {
+              dino.seismicTelegraphTimer = 1.5;
+              soundManager.playSeismicRoar(dino.position);
+              useGameStore
+                .getState()
+                .pushNotice(
+                  '⚠️ TITAN CHÚA TỂ SẮP GẦM ĐỊA CHẤN (1.5s)! Hãy NHẢY LÊN hoặc BAY để né sóng xung kích!',
+                  'warning'
+                );
+            }
+          }
+
+          const maxAggroDist = cfg.isUltimateBoss ? 85 : Math.max(30, cfg.attackRange + 16);
           const lostAggro =
             playerDead ||
             distToPlayer > maxAggroDist ||
@@ -5896,6 +6278,10 @@ export class DinoManager {
           if (lostAggro) {
             dino.aiState = 'wander';
             dino.aggroTargetType = 'none';
+            dino.seismicTelegraphTimer = 0;
+          } else if (dino.seismicTelegraphTimer > 0) {
+            dino.aiState = 'attack';
+            moveSpeed = 0;
           } else if (distToPlayer <= cfg.attackRange) {
             dino.aiState = 'attack';
             dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 8);
@@ -6329,21 +6715,41 @@ export class DinoManager {
         dino.knockbackVelZ = 0;
       }
 
-      // Tính độ cao Y theo tầng sinh thái
-      const groundY = this.world.getTerrainHeight(dino.position.x, dino.position.z);
-      if (cfg.habitat === 'aquatic') {
-        const targetY = Math.min(this.world.waterLevel - 0.85, Math.max(groundY + 1.0, -2.2));
-        dino.position.y += (targetY - dino.position.y) * Math.min(1, dt * 3);
-      } else if (cfg.habitat === 'air' && dino.isFlying) {
-        const desiredY =
-          dino.aiState === 'chase' || dino.aiState === 'attack'
-            ? Math.max(groundY + 1.6, playerPos.y + 1.2)
-            : Math.max(groundY + 5.5, dino.targetAltitude);
-        dino.position.y += (desiredY - dino.position.y) * Math.min(1, dt * 2.4);
-      } else if (cfg.habitat === 'semi_aquatic') {
-        dino.position.y = Math.max(groundY, this.world.waterLevel - 0.55);
+      // Tính độ cao Y theo tầng sinh thái (hoặc mặt sàn Đấu trường Hầm Ngục nếu thú đang tham chiến trong Hầm Ngục!)
+      const inDungeonArena =
+        this.dungeonArenaBounds !== null &&
+        this.dungeonArenaBounds.alliedIds.has(dino.id);
+      if (inDungeonArena && this.dungeonArenaBounds) {
+        const ab = this.dungeonArenaBounds;
+        const adx = dino.position.x - ab.centerX;
+        const adz = dino.position.z - ab.centerZ;
+        const aDist = Math.hypot(adx, adz);
+        const maxR = Math.max(6, ab.radius - Math.min(6, dino.colliderRadius));
+        if (aDist > maxR && aDist > 0.001) {
+          dino.position.x = ab.centerX + (adx / aDist) * maxR;
+          dino.position.z = ab.centerZ + (adz / aDist) * maxR;
+        }
+        if (cfg.habitat === 'air' && dino.isFlying) {
+          dino.position.y = Math.max(ab.floorY + 3.5, dino.position.y);
+        } else {
+          dino.position.y = ab.floorY;
+        }
       } else {
-        dino.position.y = Math.max(groundY, this.world.waterLevel - 0.1);
+        const groundY = this.world.getTerrainHeight(dino.position.x, dino.position.z);
+        if (cfg.habitat === 'aquatic') {
+          const targetY = Math.min(this.world.waterLevel - 0.85, Math.max(groundY + 1.0, -2.2));
+          dino.position.y += (targetY - dino.position.y) * Math.min(1, dt * 3);
+        } else if (cfg.habitat === 'air' && dino.isFlying) {
+          const desiredY =
+            dino.aiState === 'chase' || dino.aiState === 'attack'
+              ? Math.max(groundY + 1.6, playerPos.y + 1.2)
+              : Math.max(groundY + 5.5, dino.targetAltitude);
+          dino.position.y += (desiredY - dino.position.y) * Math.min(1, dt * 2.4);
+        } else if (cfg.habitat === 'semi_aquatic') {
+          dino.position.y = Math.max(groundY, this.world.waterLevel - 0.55);
+        } else {
+          dino.position.y = Math.max(groundY, this.world.waterLevel - 0.1);
+        }
       }
 
       dino.group.position.copy(dino.position);
@@ -7828,6 +8234,12 @@ export class DinoManager {
 
   public dispose(): void {
     this.disposed = true;
+    this.group.remove(this.seismicWarnRing);
+    this.seismicWarnRing.geometry.dispose();
+    (this.seismicWarnRing.material as THREE.Material).dispose();
+    this.group.remove(this.seismicWaveRing);
+    this.seismicWaveRing.geometry.dispose();
+    (this.seismicWaveRing.material as THREE.Material).dispose();
     this.particleGeom.dispose();
     for (const dino of this.dinos) {
       this.removePingBeam(dino);

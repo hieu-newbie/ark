@@ -133,6 +133,8 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap, compact = false }) 
   const boatMarkers = useGameStore((s) => s.boatMarkers);
   const supplyDropMarkers = useGameStore((s) => s.supplyDropMarkers);
   const obeliskMarkers = useGameStore((s) => s.obeliskMarkers);
+  const dungeonPortalMarkers = useGameStore((s) => s.dungeonPortalMarkers);
+  const wildSovereignMarkers = useGameStore((s) => s.wildSovereignMarkers);
   const remotePlayers = useGameStore((s) => s.remotePlayerMarkers);
   const currentBiome = useGameStore((s) => s.currentBiome);
   const worldSeed = useGameStore((s) => s.worldSeed);
@@ -380,6 +382,8 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap, compact = false }) 
     boatMarkers,
     supplyDropMarkers,
     obeliskMarkers,
+    dungeonPortalMarkers,
+    wildSovereignMarkers,
     remotePlayers,
     worldSeed,
   ]);
@@ -436,6 +440,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
   const boatMarkers = useGameStore((s) => s.boatMarkers);
   const supplyDropMarkers = useGameStore((s) => s.supplyDropMarkers);
   const obeliskMarkers = useGameStore((s) => s.obeliskMarkers);
+  const dungeonPortalMarkers = useGameStore((s) => s.dungeonPortalMarkers);
+  const wildSovereignMarkers = useGameStore((s) => s.wildSovereignMarkers);
   const remotePlayers = useGameStore((s) => s.remotePlayerMarkers);
   const currentBiome = useGameStore((s) => s.currentBiome);
   const temperatureC = useGameStore((s) => s.temperatureC);
@@ -809,6 +815,56 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
       ctx.fillText(pt.clamped ? `↗ ${ob.name}` : ob.name, pt.x, pt.y - 16);
     }
 
+    // 4c2. Cổng Hầm Ngục Cổ Đại (Ancient Dungeons - vòng tím viền vàng)
+    ctx.font = '800 10px Inter, system-ui, sans-serif';
+    for (const dng of dungeonPortalMarkers) {
+      const rawX = toPxX(dng.x);
+      const rawY = toPxY(dng.z);
+      const pt = clampEdge(rawX, rawY, 20);
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#7e22ce';
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.stroke();
+
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(pt.clamped ? `↗ 🌀 Hầm Ngục` : `🌀 ${dng.name}`, pt.x, pt.y - 13);
+    }
+
+    // 4c3. Sinh Vật Tối Thượng Hoang Dã (👑 Titan Chúa Tể 150.000 HP - vương miện đỏ phát sáng!)
+    ctx.font = '900 11px Inter, system-ui, sans-serif';
+    for (const sov of wildSovereignMarkers) {
+      const rawX = toPxX(sov.x);
+      const rawY = toPxY(sov.z);
+      const pt = clampEdge(rawX, rawY, 22);
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 12 + mapPulse * 7, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ef4444';
+      ctx.globalAlpha = 0.8 * (1 - mapPulse * 0.5);
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 9, 0, Math.PI * 2);
+      ctx.fillStyle = '#dc2626';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(
+        `👑 Titan Chúa Tể (${Math.round(sov.hp / 1000)}k HP)`,
+        pt.x,
+        pt.y - 16
+      );
+    }
+
     // 4d. Cột sáng Tiếp tế (Supply Drops)
     ctx.font = '700 10px Inter, system-ui, sans-serif';
     for (const drop of supplyDropMarkers) {
@@ -920,6 +976,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
     boatMarkers,
     supplyDropMarkers,
     obeliskMarkers,
+    dungeonPortalMarkers,
+    wildSovereignMarkers,
     remotePlayers,
     worldSeed,
   ]);
@@ -1064,6 +1122,15 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
                 Obelisk ({obeliskMarkers.length})
               </span>
               <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-3 w-3 rounded-full bg-purple-700 border-2 border-amber-400" />
+                Hầm Ngục ({dungeonPortalMarkers.length})
+              </span>
+              {wildSovereignMarkers.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-amber-300 font-bold">
+                  👑 Titan Chúa Tể ({wildSovereignMarkers.length})
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-3 w-3 rounded-full bg-amber-300 ring-2 ring-amber-400/50" />
                 Tiếp tế ({supplyDropMarkers.length})
               </span>
@@ -1119,6 +1186,50 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
                 </div>
               );
             })}
+
+            {wildSovereignMarkers.length > 0 && (
+              <div className="rounded-2xl border border-red-400/75 bg-gradient-to-r from-red-950/60 to-amber-950/50 p-2.5">
+                <div className="text-xs font-black text-amber-300 mb-1.5">
+                  👑 SINH VẬT TỐI THƯỢNG ĐANG XUẤT HIỆN! (150.000 HP)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {wildSovereignMarkers.map((sov) => (
+                    <button
+                      type="button"
+                      key={sov.id}
+                      onClick={() => handleJumpTo(sov.x, sov.z)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/60 bg-red-900/70 px-2.5 py-1 text-[11px] font-extrabold text-amber-100 hover:bg-red-800/80 cursor-pointer"
+                    >
+                      <span>
+                        👑 {sov.name} ({Math.round(sov.x)}, {Math.round(sov.z)}) • {sov.hp.toLocaleString('vi-VN')} HP
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {dungeonPortalMarkers.length > 0 && (
+              <div className="rounded-2xl border border-purple-400/45 bg-purple-950/30 p-2.5">
+                <div className="text-xs font-extrabold text-amber-200 mb-1.5">
+                  🌀 Cổng Hầm Ngục Cổ Đại ({dungeonPortalMarkers.length} cổng • Bấm để soi tọa độ)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {dungeonPortalMarkers.map((dng) => (
+                    <button
+                      type="button"
+                      key={dng.id}
+                      onClick={() => handleJumpTo(dng.x, dng.z)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-slate-950/75 px-2.5 py-1 text-[11px] font-bold text-amber-100 hover:bg-purple-800/45 cursor-pointer"
+                    >
+                      <span>
+                        🌀 {dng.name} ({Math.round(dng.x)}, {Math.round(dng.z)})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {obeliskMarkers.length > 0 && (
               <div className="rounded-2xl border border-rose-400/35 bg-rose-950/25 p-2.5">

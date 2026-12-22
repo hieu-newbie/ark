@@ -138,6 +138,12 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
           className={`${className} text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]`}
         />
       );
+    case 'sovereign_trophy':
+      return (
+        <Trophy
+          className={`${className} text-orange-300 drop-shadow-[0_0_12px_rgba(249,115,22,0.98)]`}
+        />
+      );
 
     // Tools & Weapons
     case 'stone_pick':
@@ -164,6 +170,18 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
       return <Target className={cls} />;
     case 'tek_rifle':
       return <Zap className={cls} />;
+    case 'sovereign_tek_rifle':
+      return (
+        <Zap
+          className={`${className} text-amber-300 drop-shadow-[0_0_10px_rgba(245,158,11,0.95)]`}
+        />
+      );
+    case 'sovereign_tek_blade':
+      return (
+        <Sword
+          className={`${className} text-rose-300 drop-shadow-[0_0_10px_rgba(244,63,94,0.95)]`}
+        />
+      );
     case 'spyglass':
       return <Binoculars className={cls} />;
     case 'cryopod':
@@ -195,6 +213,18 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, className = 'w-5 h-5
       return <Shield className={cls} />;
     case 'tek_armor':
       return <ShieldCheck className={cls} />;
+    case 'sovereign_tek_armor':
+      return (
+        <ShieldCheck
+          className={`${className} text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]`}
+        />
+      );
+    case 'mythic_apex_saddle':
+      return (
+        <ShieldCheck
+          className={`${className} text-orange-300 drop-shadow-[0_0_10px_rgba(249,115,22,0.95)]`}
+        />
+      );
 
     // Traps, Stations & Building
     case 'stone_pillar':

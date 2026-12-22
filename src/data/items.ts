@@ -706,6 +706,37 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     isRanged: true,
     accentColor: 'text-cyan-300',
   },
+  sovereign_tek_rifle: {
+    id: 'sovereign_tek_rifle',
+    name: 'Súng Trường Tek Thần Thoại',
+    shortName: 'Tek Thần Thoại',
+    description:
+      'Vũ khí Thần Thoại rơi từ Titan Chúa Tể (150k HP): bắn chùm plasma dung nham 450 sát thương/phát, tự hồi năng lượng vô hạn, KHÔNG tốn đạn!',
+    category: 'weapon',
+    stackable: false,
+    weight: 4.0,
+    maxDurability: 500,
+    damage: 450,
+    torpor: 0,
+    reach: 6.0,
+    isRanged: true,
+    accentColor: 'text-amber-300',
+  },
+  sovereign_tek_blade: {
+    id: 'sovereign_tek_blade',
+    name: 'Kiếm Năng Lượng Tối Thượng',
+    shortName: 'Kiếm Chúa Tể',
+    description:
+      'Thánh kiếm plasma cận chiến mạnh nhất game rơi từ Titan Chúa Tể: 380 sát thương/nhát chém, tốc độ siêu nhanh, tự lao lướt áp sát (Dash-Slash)!',
+    category: 'weapon',
+    stackable: false,
+    weight: 3.0,
+    maxDurability: 500,
+    damage: 380,
+    torpor: 0,
+    reach: 8.2,
+    accentColor: 'text-rose-300',
+  },
   spyglass: {
     id: 'spyglass',
     name: 'Ống nhòm',
@@ -858,6 +889,24 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     heatImmune: true,
     speedBonus: 0.3,
     accentColor: 'text-cyan-300',
+  },
+  sovereign_tek_armor: {
+    id: 'sovereign_tek_armor',
+    name: 'Bộ Giáp Tek Chúa Tể',
+    shortName: 'Giáp Chúa Tể',
+    description:
+      'Bộ giáp Thần Thoại tối thượng rơi từ Titan Chúa Tể: +250 Giáp, MIỄN NHIỄM Nóng/Lạnh tuyệt đối, +25% tốc độ chạy & +35% lực nhảy né Sóng Địa Chấn!',
+    category: 'armor',
+    stackable: false,
+    weight: 3.5,
+    maxDurability: 600,
+    armor: 250,
+    armorSlot: 'chest',
+    coldImmune: true,
+    heatImmune: true,
+    speedBonus: 0.25,
+    jumpBonus: 0.35,
+    accentColor: 'text-amber-300',
   },
 
   // === CÔNG TRÌNH, TRẠM CHẾ TẠO & BẪY ĐẶT ĐƯỢC RA THẾ GIỚI 3D ===
@@ -1214,8 +1263,22 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     saddleTier: 'titanosaur_saddle',
     accentColor: 'text-amber-200',
   },
+  mythic_apex_saddle: {
+    id: 'mythic_apex_saddle',
+    name: 'Yên Cưỡi Huyền Thoại',
+    shortName: 'Yên Huyền Thoại',
+    description:
+      'Yên Thần Thoại rơi từ Titan Chúa Tể: +80 Giáp & tăng +20% sát thương thú cưỡi! Lắp được cho T-Rex, Spinosaurus, Giganotosaurus, Titanosaur và mọi loài Rồng / Wyvern.',
+    category: 'saddle',
+    stackable: false,
+    weight: 5.0,
+    armor: 80,
+    mountDamageBonus: 0.2,
+    saddleTier: 'mythic_apex_saddle',
+    accentColor: 'text-amber-300',
+  },
 
-  // === CÚP CHIẾN THẮNG TRÙM CUỐI OBELISK (ĐẶT TRƯNG BÀY TẠI CĂN CỨ) ===
+  // === CÚP CHIẾN THẮNG TRÙM CUỐI OBELISK & HẦM NGỤC (ĐẶT TRƯNG BÀY TẠI CĂN CỨ) ===
   broodmother_trophy: {
     id: 'broodmother_trophy',
     name: 'Cúp Chiến Thắng: Nhện Chúa',
@@ -1247,6 +1310,17 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     category: 'trap',
     stackable: true,
     weight: 2.5,
+    accentColor: 'text-amber-300',
+  },
+  sovereign_trophy: {
+    id: 'sovereign_trophy',
+    name: 'Cúp Sinh Vật Tối Thượng',
+    shortName: 'Cúp Chúa Tể',
+    description:
+      'Bệ cúp hắc diện thạch & lõi dung nham rực lửa minh chứng hạ gục Titan Chúa Tể (150.000 HP)! Gắn lên Hotbar để đặt trưng bày tại căn cứ.',
+    category: 'trap',
+    stackable: true,
+    weight: 3.0,
     accentColor: 'text-amber-300',
   },
 };
@@ -1293,7 +1367,16 @@ export function getAcceptedSaddleIds(
   primarySaddle?: SaddleItemKey
 ): SaddleItemKey[] {
   const list: SaddleItemKey[] = [];
-  if (primarySaddle) list.push(primarySaddle);
+  const supportsMythicSaddle =
+    species === 'rex' ||
+    species === 'spinosaurus' ||
+    species === 'giganotosaurus' ||
+    species === 'titanosaur' ||
+    primarySaddle === 'saddle_dragon';
+  if (supportsMythicSaddle) {
+    list.push('mythic_apex_saddle');
+  }
+  if (primarySaddle && !list.includes(primarySaddle)) list.push(primarySaddle);
   if (species === 'rex' || species === 'spinosaurus') {
     if (!list.includes('saddle_tier2')) list.push('saddle_tier2');
   } else if (species === 'giganotosaurus' || species === 'titanosaur') {

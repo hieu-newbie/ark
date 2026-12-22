@@ -1876,6 +1876,76 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
         }
       }
 
+      if (acc.obsidianTitan) {
+        // TITAN CHÚA TỂ: Giáp đá đen hắc diện thạch + đường vân dung nham vàng-đỏ phát sáng (emissive, 0 PointLight!)
+        const obsidianPlateMat = makeOrganicMat(0x161419, 'armor', 0.62, 0x260805, 0.22);
+        const magmaVeinMat = new THREE.MeshStandardMaterial({
+          color: 0xffa62b,
+          emissive: 0xff4500,
+          emissiveIntensity: 1.45,
+          roughness: 0.25,
+          metalness: 0.1,
+          flatShading: false,
+        });
+        magmaVeinMat.userData = { isMagmaVein: true };
+
+        // 5 cặp mảnh giáp vai & sống lưng đá hắc diện thạch góc cạnh
+        for (let i = 0; i < 5; i++) {
+          const z = 0.85 - i * 0.42;
+          const y = 0.66 - i * 0.04;
+          for (const side of [-1, 1]) {
+            const plateGeom = new THREE.DodecahedronGeometry(0.32 - i * 0.025, 0);
+            plateGeom.scale(0.85, 1.25, 1.35);
+            const plate = new THREE.Mesh(plateGeom, obsidianPlateMat);
+            plate.position.set(side * (0.48 - i * 0.03), y - 0.06, z);
+            plate.rotation.set(0.18, side * 0.35, -side * 0.42);
+            bodyPivot.add(plate);
+
+            // Vân dung nham phát sáng chạy dọc khe giáp 2 bên hông
+            const vein = new THREE.Mesh(
+              new THREE.CapsuleGeometry(0.055, 0.42, 4, 6),
+              magmaVeinMat
+            );
+            vein.position.set(side * (0.64 - i * 0.04), y - 0.34, z + 0.04);
+            vein.rotation.set(0.35, 0, side * 0.62);
+            vein.userData.isMagmaVein = true;
+            bodyPivot.add(vein);
+          }
+
+          // Tinh thể dung nham bùng cháy dọc sống lưng
+          const crest = new THREE.Mesh(
+            new THREE.ConeGeometry(0.15 - i * 0.014, 0.72 - i * 0.06, 5),
+            magmaVeinMat
+          );
+          crest.position.set(0, y + 0.36, z - 0.05);
+          crest.rotation.x = -0.32;
+          crest.userData.isMagmaVein = true;
+          bodyPivot.add(crest);
+        }
+
+        // Lõi ngực dung nham rực lửa phía trước ức
+        const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 1), magmaVeinMat);
+        chestCore.scale.set(1.15, 0.95, 0.65);
+        chestCore.position.set(0, 0.08, 0.98);
+        chestCore.userData.isMagmaVein = true;
+        bodyPivot.add(chestCore);
+
+        // Vầng hào quang tro tàn & lửa nhẹ (Additive Mesh không dùng PointLight để giữ FPS mượt)
+        const auraMat = new THREE.MeshBasicMaterial({
+          color: 0xff5a1f,
+          transparent: true,
+          opacity: 0.12,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        auraMat.userData = { isMagmaVein: true };
+        const auraShell = new THREE.Mesh(new THREE.SphereGeometry(1.42, 12, 10), auraMat);
+        auraShell.scale.set(0.95, 0.9, 1.35);
+        auraShell.position.set(0, 0.25, 0.1);
+        auraShell.userData.isMagmaVein = true;
+        bodyPivot.add(auraShell);
+      }
+
       if (acc.furMane) {
         for (let i = 0; i < 6; i++) {
           const a = (i / 6) * Math.PI * 2;

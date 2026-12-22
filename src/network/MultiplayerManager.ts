@@ -1,6 +1,7 @@
 import Peer, { DataConnection } from 'peerjs';
 import * as THREE from 'three';
 import {
+  ActiveDungeonHudState,
   ChatMessage,
   DinoAIState,
   DinoSpecies,
@@ -198,6 +199,8 @@ type NetPacket =
       ownerName: string;
       dinos: SerializedTamedDino[];
     }
+  | { type: 'dungeon_sync'; hud: ActiveDungeonHudState | null }
+  | { type: 'sovereign_victory'; sourceLabel: string }
   | { type: 'chat'; message: ChatMessage };
 
 export interface MultiplayerHandlers {
@@ -1099,6 +1102,16 @@ export class MultiplayerManager {
       return;
     }
 
+    if (packet.type === 'dungeon_sync') {
+      useGameStore.getState().setActiveDungeonHud(packet.hud);
+      return;
+    }
+
+    if (packet.type === 'sovereign_victory') {
+      useGameStore.getState().grantSovereignVictoryRewards(packet.sourceLabel);
+      return;
+    }
+
     if (packet.type === 'chat') {
       useGameStore.getState().pushChatMessage(packet.message);
     }
@@ -1238,6 +1251,19 @@ export class MultiplayerManager {
 
   public emitBuildingState(building: SerializedBuilding): void {
     this.sendEvent({ type: 'building_state', building });
+  }
+
+  public emitDungeonSync(hud: ActiveDungeonHudState | null): void {
+    if (this.role !== 'host' || this.clientConns.size === 0) return;
+    this.broadcastFromHost({ type: 'dungeon_sync', hud });
+  }
+
+  public emitSovereignVictory(sourceLabel: string): void {
+    if (this.role === 'host') {
+      this.broadcastFromHost({ type: 'sovereign_victory', sourceLabel });
+    } else if (this.role === 'client') {
+      this.sendPacket(this.hostConn, { type: 'sovereign_victory', sourceLabel });
+    }
   }
 
   public emitTrapPlace(trap: SerializedTrap): void {

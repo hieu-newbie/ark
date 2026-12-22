@@ -53,6 +53,8 @@ export type ToolItemKey =
   | 'shotgun'
   | 'assault_rifle'
   | 'tek_rifle'
+  | 'sovereign_tek_rifle'
+  | 'sovereign_tek_blade'
   | 'spyglass'
   | 'cryopod'
   | 'cryopod_filled'
@@ -79,7 +81,8 @@ export type BuildingItemKey =
   | 'metal_wall'
   | 'broodmother_trophy'
   | 'megapithecus_trophy'
-  | 'dragon_trophy';
+  | 'dragon_trophy'
+  | 'sovereign_trophy';
 
 export type TrapItemKey = 'stone_pillar' | 'large_bear_trap' | BuildingItemKey;
 
@@ -94,7 +97,8 @@ export type ArmorItemKey =
   | 'fur_armor'
   | 'flak_chest'
   | 'flak_legs'
-  | 'tek_armor';
+  | 'tek_armor'
+  | 'sovereign_tek_armor';
 
 export type BowAmmoKey = 'stone_arrow' | 'tranq_arrow';
 export type RifleAmmoKey = 'rifle_ammo' | 'tranq_dart' | 'shocking_tranq_dart';
@@ -111,7 +115,8 @@ export type SaddleItemKey =
   | 'rex_saddle'
   | 'spino_saddle'
   | 'giga_saddle'
-  | 'titanosaur_saddle';
+  | 'titanosaur_saddle'
+  | 'mythic_apex_saddle';
 
 export type ItemId =
   | ResourceItemKey
@@ -202,7 +207,8 @@ export type CreatureSkillType =
   | 'glide_boost'
   | 'radar_pulse'
   | 'shell_fortress'
-  | 'water_surge';
+  | 'water_surge'
+  | 'seismic_roar';
 
 export type CreatureScaleAxis = 'height' | 'length' | 'wingspan';
 
@@ -234,6 +240,7 @@ export interface CreatureAccessories {
   beaverTail?: boolean; // Đuôi dẹt rộng (Castoroides)
   woollyBody?: boolean; // Bộ lông cừu trắng dày xốp (Ovis)
   dorsalRockPlates?: boolean; // Các mỏm giáp đá lớn dọc sống lưng (Titanosaur)
+  obsidianTitan?: boolean; // Giáp đá hắc diện thạch + vân dung nham phát sáng (Titan Chúa Tể)
 }
 
 export interface CreatureSkillConfig {
@@ -247,7 +254,8 @@ export interface CreatureSkillConfig {
 }
 
 export type DinoSpecies =
-  // Chiến đấu Cạn (23)
+  // Sinh Vật Tối Thượng (1) & Chiến đấu Cạn (23)
+  | 'apex_sovereign'
   | 'giganotosaurus'
   | 'carcharodontosaurus'
   | 'rex'
@@ -382,6 +390,11 @@ export interface TamedDinoSummary {
   inventoryCount: number;
   isRegeneratingHp?: boolean;
   regenBoosted?: boolean;
+  untameable?: boolean;
+  torporImmune?: boolean;
+  isUltimateBoss?: boolean;
+  isEnraged?: boolean;
+  seismicWarning?: boolean;
 }
 
 export type DinoHabitat = 'land' | 'semi_aquatic' | 'aquatic' | 'air';
@@ -465,6 +478,8 @@ export interface ItemDefinition {
   coldResist?: number;
   heatResist?: number;
   speedBonus?: number;
+  jumpBonus?: number;
+  mountDamageBonus?: number;
   saddleTier?: SaddleItemKey;
   accentColor: string;
 }
@@ -734,6 +749,9 @@ export interface CreatureConfig {
   supportsTek?: boolean;
   supportsAlpha?: boolean;
   canBeAlpha?: boolean; // false = tuyệt đối không bao giờ đột biến Alpha (Giganotosaurus, Titanosaur)
+  untameable?: boolean; // true = tuyệt đối không thể thu phục (Titan Chúa Tể)
+  torporImmune?: boolean; // true = miễn nhiễm 100% gây mê & tên/đạn độc
+  isUltimateBoss?: boolean; // true = Sinh Vật Tối Thượng 150.000 HP
   skill?: CreatureSkillConfig;
 
   // Thông số tạo hình 3D theo 12 Khung Hình Thể (Archetype) & Chuẩn kích thước theo Player = 1.8m
@@ -818,6 +836,11 @@ export interface DinoSnapshot {
   corpseRemaining?: number;
   isRegeneratingHp?: boolean;
   regenBoosted?: boolean;
+  untameable?: boolean;
+  torporImmune?: boolean;
+  isUltimateBoss?: boolean;
+  isEnraged?: boolean;
+  seismicWarning?: boolean;
 }
 
 export interface TrapHint {
@@ -982,4 +1005,54 @@ export interface ActiveBossHudState {
   alliedDinosTotal: number;
   minionCount: number;
   playerWebSlowSec: number;
+}
+
+export interface DungeonPortalMarker {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  biome?: BiomeId;
+  colorHex?: string;
+}
+
+export interface DungeonHint {
+  id: string;
+  name: string;
+  distance: number;
+  nearbyTamedCount?: number;
+  inDungeon?: boolean;
+}
+
+export interface DungeonModalSnapshot {
+  dungeonId: string;
+  name: string;
+  subtitle: string;
+  nearbyTamedCount: number;
+  nearbyTamedNames: string[];
+  dungeonActive: boolean;
+}
+
+export interface ActiveDungeonHudState {
+  dungeonId: string;
+  dungeonName: string;
+  stage: 1 | 2 | 3;
+  stageTitle: string;
+  enemiesRemaining: number;
+  bossName: string | null;
+  bossHp: number;
+  bossMaxHp: number;
+  isBossEnraged: boolean;
+  seismicWarning: string | null;
+  timeRemainingSec: number;
+  alliedDinoCount: number;
+}
+
+export interface WildSovereignMarker {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
 }

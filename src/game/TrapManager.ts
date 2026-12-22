@@ -81,6 +81,7 @@ function getStructureSpecs(kind: TrapItemKey): {
     case 'broodmother_trophy':
     case 'megapithecus_trophy':
     case 'dragon_trophy':
+    case 'sovereign_trophy':
       return { placeDist: 3.6, radius: 0.72, blocksMovement: true, isHeatSource: false };
   }
 }
