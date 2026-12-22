@@ -1,15 +1,84 @@
+import { DINO_SPECIES } from '../data/dinos';
+import { DinoSpecies } from '../types/game';
+
 /**
- * Hệ thống Âm thanh Tổng hợp (Procedural Web Audio API) siêu nhẹ cho ARK Pocket 3D:
- * - 100% tổng hợp theo thời gian thực bằng Web Audio API (không tải file .mp3/.wav, chạy tốt khi offline PWA).
- * - Tái sử dụng 1 Noise Buffer duy nhất & có giới hạn cooldown từng loại tiếng để không gây giật hay tốn CPU.
- * - Tự động mở khóa AudioContext ở lần chạm/nhấn phím đầu tiên của người chơi.
+ * Hệ thống Âm thanh Vật lý Nhiều Lớp (Layered Web Audio Foley) cho ARK Pocket 3D:
+ * - Tạo sẵn 3 AudioBuffer nhiễu dùng chung (White, Pink, Brown) + đường cong WaveShaper,
+ *   tuyệt đối KHÔNG cấp phát lại buffer mới mỗi lần phát âm (tránh rác GC gây khựng game).
+ * - Âm lượng giảm mượt theo khoảng cách 3D (`gain = max(0, 1 - dist / maxRange)`) + lọc âm vọng từ xa.
+ * - Giới hạn tối đa 8 kênh phát đồng thời (polyphony limiter) tránh rè loa hay tụt FPS khi quái đánh nhau.
+ * - Hỗ trợ ghi đè bằng file âm thanh thật trong `public/sounds/` (qua `public/sounds/manifest.json`,
+ *   tự động dùng Web Audio API nếu chưa có file mà không gây lỗi 404 đỏ Console).
  */
 export type FootstepSurface = 'sand' | 'grass' | 'snow' | 'water' | 'stone';
+export type FootstepWeightClass = 'human' | 'human_sprint' | 'medium_dino' | 'giant_dino';
 export type GunSoundVariant = 'rifle' | 'shotgun' | 'assault' | 'tek';
 export type BossAttackSoundKind = 'web' | 'boulder' | 'fire';
+export type BuildMaterialKind = 'wood' | 'stone' | 'metal';
+export type DinoVocalType = 'roar' | 'hurt' | 'bite';
+
+export interface SoundPosition {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface DinoVocalOptions {
+  isAlpha?: boolean;
+  pos?: SoundPosition;
+  pitchScale?: number;
+}
+
+type NoiseColor = 'white' | 'pink' | 'brown';
+type VocalTier = 'small' | 'medium' | 'giant';
 
 const VOLUME_STORAGE_KEY = 'ark_pocket_3d_sound_volume';
 const MUTED_STORAGE_KEY = 'ark_pocket_3d_sound_muted';
+const MAX_CONCURRENT_VOICES = 8;
+
+const GIANT_VOCAL_SPECIES = new Set<string>([
+  'rex',
+  'spinosaurus',
+  'giganotosaurus',
+  'carcharodontosaurus',
+  'titanosaur',
+  'brontosaurus',
+  'dreadnoughtus',
+  'fire_wyvern',
+  'lightning_wyvern',
+  'ice_wyvern',
+  'drathorak',
+  'cerberax',
+  'yutyrannus',
+  'deinosuchus',
+  'mosasaurus',
+  'tusoteuthis',
+  'grand_tortugar',
+  'megalodon',
+  'acrocanthosaurus',
+  'deinotherium',
+  'boaratos',
+]);
+
+const SMALL_VOCAL_SPECIES = new Set<string>([
+  'dodo',
+  'raptor',
+  'dilophosaur',
+  'pteranodon',
+  'cat',
+  'otter',
+  'parrot',
+  'bulbdog',
+  'sinomacrops',
+  'cosmo',
+  'drakeling',
+  'zuffin',
+  'araneo',
+  'beelzebufo',
+  'pelagornis',
+  'direwolf',
+  'sabertooth',
+]);
 
 export function clampSoundVolume(raw: unknown): number {
   const n = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0.7;
@@ -60,16 +129,45 @@ export function saveSoundMuted(muted: boolean): boolean {
   return safe;
 }
 
+function getSoundsBaseUrl(): string {
+  const rawBase =
+    (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
+  return `${rawBase.endsWith('/') ? rawBase : `${rawBase}/`}sounds/`;
+}
+
 class SoundManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
 
-  // Kênh tiếng sóng biển nền chạy liên tục bằng 1 node duy nhất (gần như 0% CPU)
+  // 3 bộ đệm nhiễu dùng chung cố định (White / Pink / Brown) + đường cong bão hòa súng
+  private whiteNoiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
+  private brownNoiseBuffer: AudioBuffer | null = null;
+  private gunSaturationCurve: Float32Array<ArrayBuffer> | null = null;
+
+  // Bộ đệm ghi đè từ file âm thanh thật trong `public/sounds/`
+  private overrideBuffers = new Map<string, AudioBuffer>();
+  private overrideManifestLoaded = false;
+
+  // Kênh sóng biển nền liên tục (1 node duy nhất)
   private oceanSource: AudioBufferSourceNode | null = null;
   private oceanFilter: BiquadFilterNode | null = null;
   private oceanGain: GainNode | null = null;
   private oceanWavePhase = 0;
+
+  // Kênh động cơ Thuyền Máy liên tục (thay đổi tần số mượt theo tốc độ ga)
+  private motorOsc: OscillatorNode | null = null;
+  private motorNoise: AudioBufferSourceNode | null = null;
+  private motorFilter: BiquadFilterNode | null = null;
+  private motorGain: GainNode | null = null;
+
+  // Vị trí người nghe (Camera 3D) để tính giảm âm khoảng cách
+  private listenerX = 0;
+  private listenerY = 0;
+  private listenerZ = 0;
+
+  // Bộ giới hạn tối đa 8 kênh phát đồng thời
+  private activeVoiceExpiries: number[] = [];
 
   private volume = loadSoundVolume();
   private muted = loadSoundMuted();
@@ -102,8 +200,16 @@ class SoundManager {
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.value = this.muted ? 0 : this.volume;
         this.masterGain.connect(this.ctx.destination);
-        this.noiseBuffer = this.createNoiseBuffer(this.ctx, 1.5);
+
+        // Cấp phát sẵn 3 Noise Buffer (2s) và đường cong WaveShaper đúng 1 lần duy nhất
+        this.whiteNoiseBuffer = this.createWhiteNoiseBuffer(this.ctx, 2.0);
+        this.pinkNoiseBuffer = this.createPinkNoiseBuffer(this.ctx, 2.0);
+        this.brownNoiseBuffer = this.createBrownNoiseBuffer(this.ctx, 2.5);
+        this.gunSaturationCurve = this.createSoftClipCurve(256, 3.2);
+
         this.initOceanAmbience(this.ctx);
+        this.initBoatEngine(this.ctx);
+        void this.loadOverrideManifest(this.ctx);
       } catch {
         this.ctx = null;
         return;
@@ -121,6 +227,12 @@ class SoundManager {
       window.removeEventListener('keydown', this.unlockHandler);
       this.listenersAttached = false;
     }
+  }
+
+  public setListenerPosition(x: number, y: number, z: number): void {
+    this.listenerX = x;
+    this.listenerY = y;
+    this.listenerZ = z;
   }
 
   public setVolume(volume: number): void {
@@ -160,6 +272,98 @@ class SoundManager {
     }
   }
 
+  /**
+   * Nạp tùy chọn các file âm thanh thật trong `public/sounds/` được liệt kê ở `public/sounds/manifest.json`.
+   * Không bao giờ gây lỗi 404 đỏ console nếu người dùng chưa chép file .mp3/.wav vào.
+   */
+  private async loadOverrideManifest(ctx: AudioContext): Promise<void> {
+    if (this.overrideManifestLoaded || typeof fetch === 'undefined') return;
+    this.overrideManifestLoaded = true;
+    try {
+      const base = getSoundsBaseUrl();
+      const res = await fetch(`${base}manifest.json`, { cache: 'force-cache' });
+      if (!res.ok) return;
+      const json = (await res.json()) as { overrides?: Record<string, string> };
+      const overrides = json?.overrides;
+      if (!overrides || typeof overrides !== 'object') return;
+
+      const entries = Object.entries(overrides).filter(
+        ([k, v]) => typeof k === 'string' && typeof v === 'string' && v.trim().length > 0
+      );
+      await Promise.all(
+        entries.map(async ([key, fileName]) => {
+          await this.loadSingleOverride(ctx, key, `${base}${fileName.replace(/^\.?\//, '')}`);
+        })
+      );
+    } catch {
+      // Lặng lẽ dùng bộ tổng hợp Web Audio API
+    }
+  }
+
+  /** Cho phép đăng ký thêm file âm thanh thật theo khóa (ví dụ 'chop_wood', 'rex_roar') */
+  public async registerOverrideSound(key: string, url: string): Promise<boolean> {
+    if (!this.ctx) return false;
+    return this.loadSingleOverride(this.ctx, key, url);
+  }
+
+  private async loadSingleOverride(
+    ctx: AudioContext,
+    key: string,
+    url: string
+  ): Promise<boolean> {
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) return false;
+      const arr = await resp.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr);
+      this.overrideBuffers.set(key, decoded);
+      if (key === 'ocean_ambient' && this.oceanSource) {
+        this.swapOceanAmbientBuffer(ctx, decoded);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private swapOceanAmbientBuffer(ctx: AudioContext, buffer: AudioBuffer): void {
+    if (!this.oceanFilter) return;
+    try {
+      this.oceanSource?.stop();
+    } catch {
+      // Bỏ qua
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.connect(this.oceanFilter);
+    src.start();
+    this.oceanSource = src;
+  }
+
+  private playOverrideIfAvailable(
+    ctx: AudioContext,
+    key: string,
+    gainScale: number,
+    playbackRate = 1.0
+  ): boolean {
+    const buf = this.overrideBuffers.get(key);
+    if (!buf || !this.masterGain || gainScale <= 0.01) return false;
+    if (!this.tryAcquireVoiceSlot(ctx, Math.min(2.0, buf.duration / playbackRate))) return true;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = playbackRate;
+
+    const gain = ctx.createGain();
+    gain.gain.value = Math.min(1.0, gainScale);
+
+    src.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(ctx.currentTime);
+    return true;
+  }
+
   private getReadyCtx(): AudioContext | null {
     if (this.muted || this.volume <= 0.005) return null;
     if (!this.unlocked || !this.ctx || !this.masterGain) return null;
@@ -178,29 +382,110 @@ class SoundManager {
     return true;
   }
 
-  private createNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+  /** Giảm âm mượt theo khoảng cách 3D: gain = max(0, 1 - dist / maxRange) */
+  private computeDistanceFactor(sourcePos?: SoundPosition, maxRange = 45): number {
+    if (!sourcePos) return 1.0;
+    const dx = sourcePos.x - this.listenerX;
+    const dy = sourcePos.y - this.listenerY;
+    const dz = sourcePos.z - this.listenerZ;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist >= maxRange) return 0;
+    return Math.max(0, 1 - dist / maxRange);
+  }
+
+  /** Giới hạn tối đa 8 kênh âm thanh đồng thời để không bị rè loa hay tụt FPS */
+  private tryAcquireVoiceSlot(ctx: AudioContext, durationSec: number): boolean {
+    const now = ctx.currentTime;
+    let write = 0;
+    for (let i = 0; i < this.activeVoiceExpiries.length; i++) {
+      if (this.activeVoiceExpiries[i] > now) {
+        this.activeVoiceExpiries[write++] = this.activeVoiceExpiries[i];
+      }
+    }
+    this.activeVoiceExpiries.length = write;
+
+    if (this.activeVoiceExpiries.length >= MAX_CONCURRENT_VOICES) {
+      return false;
+    }
+    this.activeVoiceExpiries.push(now + Math.max(0.05, durationSec));
+    return true;
+  }
+
+  private createWhiteNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
     const len = Math.floor(ctx.sampleRate * seconds);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
-    // Nhiễu trắng pha nhẹ nhiễu hồng cho tiếng thiên nhiên ấm áp không chói tai
-    let b0 = 0;
     for (let i = 0; i < len; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.72 * b0 + 0.28 * white;
-      data[i] = white * 0.55 + b0 * 0.45;
+      data[i] = Math.random() * 2 - 1;
     }
     return buf;
   }
 
+  private createPinkNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    // Bộ lọc Paul Kellet tạo nhiễu hồng tự nhiên (giàu âm trung, mượt tai cho lá, gió, cát, gỗ)
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let b6 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.969 * b2 + white * 0.153852;
+      b3 = 0.8665 * b3 + white * 0.3104856;
+      b4 = 0.55 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.016898;
+      const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.12;
+      b6 = white * 0.115926;
+      data[i] = Math.max(-1, Math.min(1, pink));
+    }
+    return buf;
+  }
+
+  private createBrownNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    // Nhiễu nâu trầm ấm cho tiếng sóng biển, động cơ thuyền và tiếng gầm rền khủng long
+    let lastOut = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      lastOut = (lastOut + 0.025 * white) / 1.025;
+      data[i] = Math.max(-1, Math.min(1, lastOut * 3.1));
+    }
+    return buf;
+  }
+
+  private createSoftClipCurve(samples: number, drive: number): Float32Array<ArrayBuffer> {
+    const curve = new Float32Array(new ArrayBuffer(samples * 4));
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / samples - 1;
+      curve[i] = Math.tanh(x * drive);
+    }
+    return curve;
+  }
+
+  private getNoiseBuffer(color: NoiseColor): AudioBuffer | null {
+    if (color === 'white') return this.whiteNoiseBuffer;
+    if (color === 'brown') return this.brownNoiseBuffer;
+    return this.pinkNoiseBuffer;
+  }
+
   private initOceanAmbience(ctx: AudioContext): void {
-    if (!this.noiseBuffer || !this.masterGain) return;
+    if (!this.brownNoiseBuffer || !this.masterGain) return;
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    src.buffer = this.brownNoiseBuffer;
     src.loop = true;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 340;
+    filter.frequency.value = 320;
     filter.Q.value = 0.7;
 
     const gain = ctx.createGain();
@@ -216,7 +501,43 @@ class SoundManager {
     this.oceanGain = gain;
   }
 
-  /** Cập nhật tiếng sóng biển rì rào nhẹ khi nhân vật đứng gần mép nước hoặc đi thuyền */
+  private initBoatEngine(ctx: AudioContext): void {
+    if (!this.brownNoiseBuffer || !this.masterGain) return;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = 46;
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.brownNoiseBuffer;
+    noise.loop = true;
+
+    const noiseSubGain = ctx.createGain();
+    noiseSubGain.gain.value = 0.55;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 180;
+    filter.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+
+    osc.connect(filter);
+    noise.connect(noiseSubGain);
+    noiseSubGain.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start();
+    noise.start();
+
+    this.motorOsc = osc;
+    this.motorNoise = noise;
+    this.motorFilter = filter;
+    this.motorGain = gain;
+  }
+
+  /** Cập nhật tiếng sóng biển rì rào nhẹ khi đứng gần bờ nước hoặc đi thuyền */
   public updateOceanAmbience(shoreProximity: number, dt: number): void {
     if (!this.ctx || !this.oceanGain || !this.oceanFilter) return;
     if (this.muted || this.volume <= 0.005 || this.ctx.state !== 'running') {
@@ -224,31 +545,94 @@ class SoundManager {
       return;
     }
 
-    this.oceanWavePhase += dt * 0.62;
+    this.oceanWavePhase += dt * 0.58;
     const swell = 0.55 + 0.45 * Math.sin(this.oceanWavePhase);
     const prox = Math.max(0, Math.min(1, shoreProximity));
-    const targetGain = prox * (0.045 + swell * 0.055);
-    const targetFreq = 240 + swell * 320 + prox * 160;
+    const targetGain = prox * (0.045 + swell * 0.06);
+    const targetFreq = 220 + swell * 310 + prox * 150;
 
     const now = this.ctx.currentTime;
     this.oceanGain.gain.setTargetAtTime(targetGain, now, 0.18);
     this.oceanFilter.frequency.setTargetAtTime(targetFreq, now, 0.22);
   }
 
+  /** Cập nhật tiếng động cơ Thuyền Máy trầm ấm thay đổi tần số mượt theo tốc độ ga */
+  public updateBoatEngine(active: boolean, speedRatio: number, _dt: number): void {
+    if (!this.ctx || !this.motorGain || !this.motorOsc || !this.motorFilter) return;
+    const now = this.ctx.currentTime;
+    if (!active || this.muted || this.volume <= 0.005 || this.ctx.state !== 'running') {
+      this.motorGain.gain.setTargetAtTime(0, now, 0.16);
+      return;
+    }
+
+    const throttle = Math.max(0, Math.min(1, speedRatio));
+    const targetFreq = 44 + throttle * 68;
+    const targetCutoff = 165 + throttle * 260;
+    const targetGain = 0.045 + throttle * 0.075;
+
+    this.motorOsc.frequency.setTargetAtTime(targetFreq, now, 0.1);
+    this.motorFilter.frequency.setTargetAtTime(targetCutoff, now, 0.12);
+    this.motorGain.gain.setTargetAtTime(targetGain, now, 0.14);
+  }
+
+  /** Tiếng mái chèo khua nước theo nhịp di chuyển cho Bè Gỗ */
+  public playBoatOarStroke(speedRatio = 0.7): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('boat-oar', 420)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.34)) return;
+
+    const t = ctx.currentTime;
+    const intensity = 0.55 + Math.max(0, Math.min(1, speedRatio)) * 0.45;
+    const jitter = 0.92 + Math.random() * 0.16;
+
+    // Nước rẽ mái chèo + âm trầm thân gỗ lướt nước
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t,
+      0.26,
+      'bandpass',
+      1150 * jitter,
+      420 * jitter,
+      0.13 * intensity,
+      1.2,
+      0.045
+    );
+    this.spawnNoise(
+      ctx,
+      'white',
+      t + 0.03,
+      0.16,
+      'bandpass',
+      2100 * jitter,
+      950,
+      0.065 * intensity,
+      1.6,
+      0.025
+    );
+    this.spawnTone(ctx, t, 0.14, 'sine', 165 * jitter, 92, 0.055 * intensity, 0.03);
+  }
+
   private spawnNoise(
     ctx: AudioContext,
+    color: NoiseColor,
     startTime: number,
     duration: number,
     filterType: BiquadFilterType,
     freqStart: number,
     freqEnd: number,
     gainPeak: number,
-    q = 1.0
+    q = 1.0,
+    attack = 0.014,
+    useWaveShaper = false
   ): void {
-    if (!this.noiseBuffer || !this.masterGain) return;
+    const buf = this.getNoiseBuffer(color);
+    if (!buf || !this.masterGain || gainPeak <= 0.0005) return;
+
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const offset = Math.random() * Math.max(0.05, this.noiseBuffer.duration - duration - 0.05);
+    src.buffer = buf;
+    const maxOffset = Math.max(0.05, buf.duration - duration - 0.05);
+    const offset = Math.random() * maxOffset;
 
     const filter = ctx.createBiquadFilter();
     filter.type = filterType;
@@ -258,13 +642,25 @@ class SoundManager {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(0.018, duration * 0.2));
+    gain.gain.linearRampToValueAtTime(
+      gainPeak,
+      startTime + Math.min(attack, duration * 0.35)
+    );
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
-    src.connect(filter);
-    filter.connect(gain);
+    if (useWaveShaper && this.gunSaturationCurve) {
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = this.gunSaturationCurve;
+      shaper.oversample = 'none';
+      src.connect(filter);
+      filter.connect(shaper);
+      shaper.connect(gain);
+    } else {
+      src.connect(filter);
+      filter.connect(gain);
+    }
     gain.connect(this.masterGain);
-    src.start(startTime, offset, duration + 0.02);
+    src.start(startTime, offset, duration + 0.03);
   }
 
   private spawnTone(
@@ -275,9 +671,10 @@ class SoundManager {
     freqStart: number,
     freqEnd: number,
     gainPeak: number,
-    attack = 0.01
+    attack = 0.008,
+    lowpassCutoff?: number
   ): void {
-    if (!this.masterGain) return;
+    if (!this.masterGain || gainPeak <= 0.0005) return;
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(Math.max(24, freqStart), startTime);
@@ -288,284 +685,841 @@ class SoundManager {
     gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(attack, duration * 0.35));
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
-    osc.connect(gain);
+    if (lowpassCutoff && lowpassCutoff > 60) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = lowpassCutoff;
+      osc.connect(lp);
+      lp.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
     gain.connect(this.masterGain);
     osc.start(startTime);
-    osc.stop(startTime + duration + 0.02);
+    osc.stop(startTime + duration + 0.025);
   }
 
-  // === 1. THAO TÁC & THU THẬP ===
+  // === 1. THAO TÁC, CÔNG CỤ & CHẤT LIỆU (LAYERED FOLEY) ===
 
+  /** Vung tay / Vũ khí: Bandpass Pink Noise quét nhanh 600Hz -> 250Hz dài 0.12s */
   public playSwing(heavy = false): void {
     const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('swing', 110)) return;
+    if (!ctx || !this.canTrigger('swing', 100)) return;
+    const dur = heavy ? 0.16 : 0.12;
+    if (!this.tryAcquireVoiceSlot(ctx, dur)) return;
     const t = ctx.currentTime;
-    const dur = heavy ? 0.22 : 0.14;
-    this.spawnNoise(ctx, t, dur, 'bandpass', heavy ? 780 : 1250, heavy ? 240 : 420, heavy ? 0.16 : 0.11, 1.4);
+    const jitter = 0.93 + Math.random() * 0.14;
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t,
+      dur,
+      'bandpass',
+      (heavy ? 500 : 600) * jitter,
+      (heavy ? 190 : 250) * jitter,
+      heavy ? 0.17 : 0.12,
+      1.5,
+      0.018
+    );
   }
 
-  public playChopWood(): void {
+  /** Chặt gỗ: xung trầm 140Hz -> 45Hz + tiếng tách thớ gỗ khô Bandpass 900Hz (0.09s, ±12% pitch) */
+  public playChopWood(sourcePos?: SoundPosition): void {
     const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('chop', 110)) return;
+    if (!ctx || !this.canTrigger('chop', 95)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 32);
+    if (distGain <= 0.02) return;
+
+    const pitchJitter = 0.88 + Math.random() * 0.24; // ±12%
+    if (this.playOverrideIfAvailable(ctx, 'chop_wood', 0.85 * distGain, pitchJitter)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.14)) return;
+
     const t = ctx.currentTime;
-    const pitchJitter = 0.92 + Math.random() * 0.16;
-    this.spawnTone(ctx, t, 0.12, 'triangle', 175 * pitchJitter, 62 * pitchJitter, 0.26, 0.006);
-    this.spawnNoise(ctx, t, 0.09, 'bandpass', 780 * pitchJitter, 340, 0.22, 1.8);
+    this.spawnTone(
+      ctx,
+      t,
+      0.11,
+      'triangle',
+      140 * pitchJitter,
+      45 * pitchJitter,
+      0.3 * distGain,
+      0.004,
+      520
+    );
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t,
+      0.09,
+      'bandpass',
+      900 * pitchJitter,
+      560 * pitchJitter,
+      0.26 * distGain,
+      2.1,
+      0.004
+    );
+    // Tiếng thớ gỗ nứt tách rất gọn
+    this.spawnNoise(
+      ctx,
+      'white',
+      t + 0.012,
+      0.055,
+      'bandpass',
+      1650 * pitchJitter,
+      980,
+      0.11 * distGain,
+      2.6,
+      0.003
+    );
   }
 
-  public playMineRock(isMetal = false): void {
+  /** Đập đá: Highpass Noise 1800Hz + tiếng va trầm nặng */
+  public playMineStone(sourcePos?: SoundPosition): void {
     const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('mine', 110)) return;
+    if (!ctx || !this.canTrigger('mine-stone', 95)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 34);
+    if (distGain <= 0.02) return;
+
+    const jitter = 0.9 + Math.random() * 0.2;
+    if (this.playOverrideIfAvailable(ctx, 'mine_stone', 0.85 * distGain, jitter)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.15)) return;
+
     const t = ctx.currentTime;
-    const jitter = 0.94 + Math.random() * 0.14;
-    this.spawnNoise(ctx, t, 0.1, 'highpass', 1800 * jitter, 900, 0.22, 0.9);
-    this.spawnTone(ctx, t, 0.09, 'triangle', 220 * jitter, 75, 0.2, 0.005);
+    this.spawnNoise(
+      ctx,
+      'white',
+      t,
+      0.11,
+      'highpass',
+      1800 * jitter,
+      1150 * jitter,
+      0.22 * distGain,
+      0.9,
+      0.003
+    );
+    this.spawnTone(
+      ctx,
+      t,
+      0.095,
+      'triangle',
+      175 * jitter,
+      54 * jitter,
+      0.25 * distGain,
+      0.003,
+      460
+    );
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t + 0.018,
+      0.075,
+      'bandpass',
+      1250 * jitter,
+      620,
+      0.14 * distGain,
+      1.6,
+      0.004
+    );
+  }
+
+  /** Đập quặng kim loại: đá vỡ + tiếng choang vang cộng hưởng 1400Hz & 2100Hz tắt dần trong 0.25s */
+  public playMineMetal(sourcePos?: SoundPosition): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('mine-metal', 95)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 38);
+    if (distGain <= 0.02) return;
+
+    const jitter = 0.92 + Math.random() * 0.16;
+    if (this.playOverrideIfAvailable(ctx, 'mine_metal', 0.88 * distGain, jitter)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.28)) return;
+
+    const t = ctx.currentTime;
+    this.spawnNoise(
+      ctx,
+      'white',
+      t,
+      0.09,
+      'highpass',
+      1800 * jitter,
+      1200,
+      0.19 * distGain,
+      1.0,
+      0.003
+    );
+    this.spawnTone(ctx, t, 0.085, 'triangle', 190 * jitter, 62, 0.21 * distGain, 0.003, 520);
+    // Cộng hưởng kim loại "choang" 1400Hz + 2100Hz tắt dần 0.25s
+    this.spawnTone(
+      ctx,
+      t,
+      0.25,
+      'sine',
+      1400 * jitter,
+      1375 * jitter,
+      0.17 * distGain,
+      0.002
+    );
+    this.spawnTone(
+      ctx,
+      t,
+      0.24,
+      'triangle',
+      2100 * jitter,
+      2040 * jitter,
+      0.1 * distGain,
+      0.002
+    );
+  }
+
+  /** Alias giữ tương thích cũ */
+  public playMineRock(isMetal = false, sourcePos?: SoundPosition): void {
     if (isMetal) {
-      // Tiếng keng vang đặc trưng khi cuốc đập trúng Quặng kim loại
-      this.spawnTone(ctx, t, 0.28, 'sine', 1520 * jitter, 1460 * jitter, 0.16, 0.004);
-      this.spawnTone(ctx, t, 0.22, 'triangle', 2380 * jitter, 2240 * jitter, 0.09, 0.004);
+      this.playMineMetal(sourcePos);
+    } else {
+      this.playMineStone(sourcePos);
     }
   }
 
-  public playPickBush(): void {
+  /** Hái bụi quả: lá cây sột soạt Bandpass Pink Noise 2200Hz dài 0.16s */
+  public playHarvestBush(sourcePos?: SoundPosition): void {
     const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('bush', 120)) return;
+    if (!ctx || !this.canTrigger('bush', 110)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 30);
+    if (distGain <= 0.02) return;
+
+    const jitter = 0.9 + Math.random() * 0.2;
+    if (this.playOverrideIfAvailable(ctx, 'harvest_bush', 0.8 * distGain, jitter)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.18)) return;
+
     const t = ctx.currentTime;
-    this.spawnNoise(ctx, t, 0.11, 'bandpass', 2100, 3200, 0.14, 1.6);
-    this.spawnNoise(ctx, t + 0.055, 0.1, 'bandpass', 2600, 1700, 0.11, 1.8);
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t,
+      0.16,
+      'bandpass',
+      2200 * jitter,
+      1650 * jitter,
+      0.18 * distGain,
+      1.6,
+      0.022
+    );
+    this.spawnNoise(
+      ctx,
+      'white',
+      t + 0.045,
+      0.095,
+      'bandpass',
+      2750 * jitter,
+      1950,
+      0.075 * distGain,
+      2.0,
+      0.015
+    );
   }
 
+  /** Alias giữ tương thích cũ */
+  public playPickBush(sourcePos?: SoundPosition): void {
+    this.playHarvestBush(sourcePos);
+  }
+
+  /** Ăn quả / thịt: tiếng nhai giòn tự nhiên */
   public playEat(): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger('eat', 240)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.36)) return;
     const t = ctx.currentTime;
     for (let i = 0; i < 3; i++) {
-      const st = t + i * 0.11;
-      const f = 1400 + i * 220;
-      this.spawnNoise(ctx, st, 0.075, 'bandpass', f, f * 0.65, 0.15, 2.2);
-      this.spawnTone(ctx, st, 0.05, 'triangle', 190 + i * 25, 95, 0.08, 0.005);
+      const st = t + i * 0.105;
+      const f = 1450 + i * 190 + Math.random() * 140;
+      this.spawnNoise(ctx, 'pink', st, 0.07, 'bandpass', f, f * 0.62, 0.16, 2.0, 0.008);
+      this.spawnNoise(ctx, 'white', st + 0.01, 0.04, 'highpass', 2200, 1600, 0.06, 1.2, 0.004);
+      this.spawnTone(ctx, st, 0.045, 'triangle', 175 + i * 18, 82, 0.07, 0.004, 400);
     }
   }
 
+  /** Uống nước */
   public playDrink(): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger('drink', 260)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.3)) return;
     const t = ctx.currentTime;
-    this.spawnTone(ctx, t, 0.13, 'sine', 290, 620, 0.16, 0.015);
-    this.spawnTone(ctx, t + 0.12, 0.14, 'sine', 260, 560, 0.15, 0.015);
-    this.spawnNoise(ctx, t, 0.24, 'bandpass', 950, 1650, 0.08, 1.5);
+    this.spawnTone(ctx, t, 0.11, 'sine', 280, 540, 0.14, 0.018);
+    this.spawnTone(ctx, t + 0.11, 0.12, 'sine', 250, 510, 0.13, 0.018);
+    this.spawnNoise(ctx, 'pink', t, 0.24, 'bandpass', 1050, 1550, 0.085, 1.6, 0.02);
   }
 
-  public playBuildPlace(): void {
+  /** Chế tạo vật phẩm gọn gàng */
+  public playCraft(): void {
     const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('build', 120)) return;
+    if (!ctx || !this.canTrigger('craft', 140)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.16)) return;
     const t = ctx.currentTime;
-    this.spawnTone(ctx, t, 0.14, 'triangle', 165, 58, 0.26, 0.008);
-    this.spawnTone(ctx, t + 0.04, 0.1, 'sine', 340, 220, 0.12, 0.006);
-    this.spawnNoise(ctx, t, 0.08, 'lowpass', 950, 280, 0.14, 1.0);
+    this.spawnTone(ctx, t, 0.07, 'triangle', 320, 160, 0.12, 0.004, 800);
+    this.spawnNoise(ctx, 'pink', t + 0.03, 0.08, 'bandpass', 1450, 900, 0.11, 1.8, 0.006);
   }
 
-  // === 2. CHIẾN ĐẤU & SINH VẬT ===
+  /** Xây công trình: tiếng búa gõ gỗ / đá / kim loại chắc nịch */
+  public playBuildPlace(material: BuildMaterialKind = 'wood'): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('build', 110)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.22)) return;
+    const t = ctx.currentTime;
+    if (material === 'metal') {
+      this.spawnTone(ctx, t, 0.12, 'triangle', 165, 55, 0.24, 0.005, 550);
+      this.spawnTone(ctx, t + 0.015, 0.2, 'sine', 1280, 1180, 0.13, 0.003);
+      this.spawnNoise(ctx, 'white', t, 0.07, 'highpass', 1600, 950, 0.14, 1.0, 0.004);
+    } else if (material === 'stone') {
+      this.spawnTone(ctx, t, 0.14, 'triangle', 140, 44, 0.28, 0.005, 420);
+      this.spawnNoise(ctx, 'white', t, 0.09, 'highpass', 1500, 750, 0.16, 1.1, 0.004);
+    } else {
+      // Tiếng búa đóng gỗ 2 nhịp cực tự nhiên
+      this.spawnTone(ctx, t, 0.11, 'triangle', 165, 58, 0.24, 0.004, 520);
+      this.spawnNoise(ctx, 'pink', t, 0.075, 'bandpass', 920, 460, 0.18, 1.7, 0.004);
+      this.spawnTone(ctx, t + 0.075, 0.09, 'triangle', 210, 82, 0.16, 0.004, 620);
+    }
+  }
 
-  public playBowShot(): void {
+  /** Tiếng mở túi đồ / rương gọn nhẹ (0.05s, không chói tai) */
+  public playUiOpen(): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx || !this.canTrigger('ui-open', 120)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.06)) return;
+    const t = ctx.currentTime;
+    this.spawnNoise(ctx, 'pink', t, 0.05, 'bandpass', 1500, 1050, 0.065, 1.6, 0.008);
+    this.spawnTone(ctx, t, 0.045, 'sine', 420, 560, 0.035, 0.006);
+  }
+
+  // === 2. BẮN CUNG, SÚNG & CHIẾN ĐẤU ===
+
+  /** Bắn cung: bật dây đàn hồi 180Hz -> 90Hz + gió mũi tên */
+  public playBowShoot(): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger('bow', 100)) return;
+    const jitter = 0.94 + Math.random() * 0.12;
+    if (this.playOverrideIfAvailable(ctx, 'bow_shoot', 0.85, jitter)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.2)) return;
     const t = ctx.currentTime;
-    this.spawnTone(ctx, t, 0.16, 'triangle', 220, 92, 0.22, 0.005);
-    this.spawnNoise(ctx, t + 0.02, 0.17, 'bandpass', 2400, 950, 0.14, 1.4);
+    this.spawnTone(ctx, t, 0.14, 'triangle', 180 * jitter, 90 * jitter, 0.24, 0.004, 720);
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t + 0.015,
+      0.16,
+      'bandpass',
+      2200 * jitter,
+      820,
+      0.15,
+      1.5,
+      0.01
+    );
   }
 
-  public playGunShot(variant: GunSoundVariant): void {
+  /** Alias giữ tương thích cũ */
+  public playBowShot(): void {
+    this.playBowShoot();
+  }
+
+  /** Bắn súng: White Noise qua WaveShaper bão hòa nhẹ + đuôi vang 0.35s */
+  public playGunShoot(variant: GunSoundVariant = 'rifle'): void {
     const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger(`gun-${variant}`, variant === 'assault' ? 75 : 140)) return;
+    if (!ctx || !this.canTrigger(`gun-${variant}`, variant === 'assault' ? 75 : 130)) return;
+    const jitter = 0.95 + Math.random() * 0.1;
+    if (variant !== 'tek' && this.playOverrideIfAvailable(ctx, 'gun_shoot', 0.9, jitter)) return;
+
+    const dur = variant === 'assault' ? 0.22 : 0.36;
+    if (!this.tryAcquireVoiceSlot(ctx, dur)) return;
     const t = ctx.currentTime;
 
     if (variant === 'tek') {
-      this.spawnTone(ctx, t, 0.24, 'sawtooth', 1480, 220, 0.18, 0.005);
-      this.spawnTone(ctx, t, 0.26, 'sine', 880, 140, 0.16, 0.008);
-      this.spawnNoise(ctx, t, 0.12, 'highpass', 2600, 1100, 0.12, 1.0);
+      this.spawnTone(ctx, t, 0.22, 'sawtooth', 1420 * jitter, 240, 0.16, 0.004, 2400);
+      this.spawnTone(ctx, t, 0.24, 'sine', 780 * jitter, 150, 0.15, 0.006);
+      this.spawnNoise(ctx, 'white', t, 0.14, 'highpass', 2400, 950, 0.11, 1.0, 0.004);
       return;
     }
 
     if (variant === 'shotgun') {
-      this.spawnNoise(ctx, t, 0.34, 'lowpass', 3200, 240, 0.36, 0.8);
-      this.spawnTone(ctx, t, 0.22, 'sawtooth', 140, 34, 0.32, 0.004);
+      this.spawnNoise(ctx, 'white', t, 0.14, 'bandpass', 1850 * jitter, 340, 0.34, 0.7, 0.002, true);
+      this.spawnNoise(ctx, 'brown', t + 0.02, 0.35, 'lowpass', 1200, 180, 0.24, 0.8, 0.01);
+      this.spawnTone(ctx, t, 0.18, 'triangle', 145 * jitter, 34, 0.32, 0.002, 420);
       return;
     }
 
     if (variant === 'assault') {
-      this.spawnNoise(ctx, t, 0.14, 'bandpass', 2200, 480, 0.24, 0.7);
-      this.spawnTone(ctx, t, 0.09, 'triangle', 175, 52, 0.2, 0.003);
+      this.spawnNoise(ctx, 'white', t, 0.09, 'bandpass', 2100 * jitter, 460, 0.24, 0.8, 0.002, true);
+      this.spawnNoise(ctx, 'pink', t + 0.015, 0.18, 'lowpass', 1400, 260, 0.13, 0.7, 0.008);
+      this.spawnTone(ctx, t, 0.08, 'triangle', 175 * jitter, 52, 0.19, 0.002, 520);
       return;
     }
 
-    // Súng trường (Longneck Rifle)
-    this.spawnNoise(ctx, t, 0.26, 'lowpass', 3600, 320, 0.32, 0.7);
-    this.spawnTone(ctx, t, 0.18, 'triangle', 185, 42, 0.28, 0.004);
+    // Súng trường Longneck Rifle: tiếng nổ đanh bão hòa WaveShaper + đuôi vang 0.35s
+    this.spawnNoise(ctx, 'white', t, 0.12, 'bandpass', 2200 * jitter, 420, 0.32, 0.7, 0.002, true);
+    this.spawnNoise(ctx, 'pink', t + 0.02, 0.35, 'lowpass', 1500, 220, 0.19, 0.7, 0.012);
+    this.spawnTone(ctx, t, 0.15, 'triangle', 180 * jitter, 40, 0.27, 0.002, 480);
   }
 
-  public playHitImpact(heavy = false): void {
-    const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('hit', 70)) return;
-    const t = ctx.currentTime;
-    this.spawnTone(ctx, t, heavy ? 0.16 : 0.1, 'sine', heavy ? 135 : 175, 42, heavy ? 0.28 : 0.18, 0.004);
-    this.spawnNoise(ctx, t, 0.08, 'lowpass', 1400, 360, heavy ? 0.22 : 0.14, 1.0);
+  /** Alias giữ tương thích cũ */
+  public playGunShot(variant: GunSoundVariant): void {
+    this.playGunShoot(variant);
   }
 
-  /** Tiếng gầm trầm uy lực cho thú lớn (Rex, Spino, Giga, Titanosaur, Alpha, Rồng, Boss) */
-  public playRoarLarge(pitchScale = 1.0): void {
+  /** Đánh trúng da thịt (có giảm âm khoảng cách 3D) */
+  public playHitFlesh(heavy = false, sourcePos?: SoundPosition): void {
     const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('roar-large', 450)) return;
-    const t = ctx.currentTime;
-    const dur = 0.92;
-    const base = 92 * pitchScale;
+    if (!ctx || !this.canTrigger('hit', 65)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 40);
+    if (distGain <= 0.02) return;
+    if (!this.tryAcquireVoiceSlot(ctx, heavy ? 0.18 : 0.12)) return;
 
+    const t = ctx.currentTime;
+    const jitter = 0.92 + Math.random() * 0.16;
+    this.spawnTone(
+      ctx,
+      t,
+      heavy ? 0.15 : 0.095,
+      'sine',
+      (heavy ? 128 : 165) * jitter,
+      40,
+      (heavy ? 0.28 : 0.18) * distGain,
+      0.003
+    );
+    this.spawnNoise(
+      ctx,
+      'pink',
+      t,
+      heavy ? 0.12 : 0.08,
+      'lowpass',
+      (heavy ? 950 : 1250) * jitter,
+      260,
+      (heavy ? 0.22 : 0.14) * distGain,
+      1.0,
+      0.004
+    );
+  }
+
+  /** Alias giữ tương thích cũ */
+  public playHitImpact(heavy = false, sourcePos?: SoundPosition): void {
+    this.playHitFlesh(heavy, sourcePos);
+  }
+
+  // === 3. TIẾNG GẦM KHỦNG LONG PHÂN CẤP 3 NHÓM + GIẢM ÂM KHOẢNG CÁCH 3D ===
+
+  private classifyVocalTier(speciesId: string, isAlpha = false): VocalTier {
+    if (isAlpha || GIANT_VOCAL_SPECIES.has(speciesId)) return 'giant';
+    if (SMALL_VOCAL_SPECIES.has(speciesId)) return 'small';
+    const cfg = DINO_SPECIES[speciesId as DinoSpecies];
+    if (!cfg) return 'medium';
+    if (cfg.sizeClass === 'small') return 'small';
+    if (cfg.targetSize >= 5.5 || cfg.rarity === 'mythic') return 'giant';
+    return 'medium';
+  }
+
+  /**
+   * Phát giọng sinh vật phân 3 nhóm (Nhỏ/Nhanh, Trung/Giáp, Khổng lồ/Alpha) kèm giảm âm 3D:
+   * - `roar`: tiếng gầm / rống (maxRange 70m cho nhóm Khổng lồ/Alpha, 48m cho Trung, 35m cho Nhỏ).
+   * - `bite`: tiếng đớp hàm / húc trúng khớp nhịp lao tới.
+   * - `hurt`: tiếng kêu đau khi trúng đòn.
+   */
+  public playDinoVocal(
+    speciesId: string,
+    type: DinoVocalType,
+    options?: DinoVocalOptions
+  ): void {
+    const ctx = this.getReadyCtx();
+    if (!ctx) return;
+
+    const isAlpha = Boolean(options?.isAlpha);
+    const tier = this.classifyVocalTier(speciesId, isAlpha);
+    const maxRange =
+      type === 'roar'
+        ? tier === 'giant'
+          ? 70
+          : tier === 'medium'
+          ? 48
+          : 35
+        : tier === 'giant'
+        ? 55
+        : 38;
+    const distGain = this.computeDistanceFactor(options?.pos, maxRange);
+    if (distGain <= 0.025) return;
+
+    const cooldownMs = type === 'roar' ? 420 : type === 'bite' ? 190 : 210;
+    if (!this.canTrigger(`vocal-${tier}-${type}`, cooldownMs)) return;
+
+    const jitter = (0.91 + Math.random() * 0.18) * (options?.pitchScale ?? 1.0);
+    if (type === 'roar') {
+      if (tier === 'giant' && this.playOverrideIfAvailable(ctx, 'rex_roar', 0.9 * distGain, jitter)) {
+        return;
+      }
+      if (tier === 'small' && this.playOverrideIfAvailable(ctx, 'raptor_cry', 0.85 * distGain, jitter)) {
+        return;
+      }
+    }
+
+    const dur =
+      type === 'roar'
+        ? tier === 'giant'
+          ? 0.95
+          : tier === 'medium'
+          ? 0.58
+          : 0.32
+        : type === 'bite'
+        ? tier === 'giant'
+          ? 0.28
+          : 0.2
+        : tier === 'giant'
+        ? 0.36
+        : 0.24;
+
+    if (!this.tryAcquireVoiceSlot(ctx, dur)) return;
+    const t = ctx.currentTime;
+    // Giảm dải cao nhẹ khi ở xa để tạo cảm giác âm thanh vọng qua không gian mở
+    const airDamp = 0.55 + distGain * 0.45;
+
+    if (type === 'bite') {
+      // Tiếng đớp hàm / húc vật lý khớp đúng nhịp đầu thú lao tới
+      const snapFreq = tier === 'giant' ? 520 : tier === 'medium' ? 880 : 1450;
+      this.spawnNoise(
+        ctx,
+        'pink',
+        t,
+        0.09,
+        'bandpass',
+        snapFreq * jitter * airDamp,
+        snapFreq * 0.38,
+        (tier === 'giant' ? 0.24 : 0.17) * distGain,
+        1.5,
+        0.004
+      );
+      if (tier === 'giant') {
+        this.spawnTone(ctx, t, 0.22, 'sawtooth', 120 * jitter, 44, 0.2 * distGain, 0.008, 300 * airDamp);
+        this.spawnNoise(ctx, 'brown', t, 0.25, 'lowpass', 300 * airDamp, 110, 0.19 * distGain, 1.0, 0.01);
+      } else if (tier === 'medium') {
+        this.spawnTone(ctx, t, 0.18, 'sawtooth', 220 * jitter, 115, 0.15 * distGain, 0.008, 520 * airDamp);
+      } else {
+        this.spawnTone(ctx, t, 0.14, 'sawtooth', 980 * jitter, 1480 * jitter, 0.11 * distGain, 0.006, 2200 * airDamp);
+      }
+      return;
+    }
+
+    if (tier === 'small') {
+      // Nhóm Nhỏ / Nhanh (Dodo, Raptor, Dilo, Pteranodon, Cat): tiếng kêu/rít cao tần 900Hz -> 1600Hz biến điệu nhanh
+      const startF = (type === 'hurt' ? 1120 : 900) * jitter;
+      const peakF = (type === 'hurt' ? 1720 : 1600) * jitter;
+      this.spawnTone(ctx, t, 0.11, 'sawtooth', startF, peakF, 0.13 * distGain, 0.008, 2800 * airDamp);
+      this.spawnTone(
+        ctx,
+        t + 0.095,
+        dur - 0.09,
+        'triangle',
+        peakF * 0.94,
+        startF * 0.65,
+        0.11 * distGain,
+        0.008,
+        2400 * airDamp
+      );
+      this.spawnNoise(
+        ctx,
+        'pink',
+        t,
+        dur * 0.75,
+        'bandpass',
+        2100 * airDamp,
+        1250 * airDamp,
+        0.075 * distGain,
+        1.8,
+        0.01
+      );
+      return;
+    }
+
+    if (tier === 'medium') {
+      // Nhóm Trung / Giáp (Trike, Stego, Anky, Parasaur, Carno): tiếng rống trung trầm 240Hz -> 130Hz
+      const f0 = (type === 'hurt' ? 275 : 240) * jitter;
+      const f1 = (type === 'hurt' ? 160 : 130) * jitter;
+      this.spawnTone(ctx, t, dur, 'sawtooth', f0, f1, 0.18 * distGain, 0.028, 620 * airDamp);
+      this.spawnTone(ctx, t, dur * 0.9, 'triangle', f0 * 0.5, f1 * 0.5, 0.16 * distGain, 0.03, 420 * airDamp);
+      this.spawnNoise(
+        ctx,
+        'pink',
+        t + 0.02,
+        dur * 0.85,
+        'bandpass',
+        480 * airDamp,
+        210 * airDamp,
+        0.13 * distGain,
+        1.5,
+        0.03
+      );
+      return;
+    }
+
+    // Nhóm Khổng Lồ & Alpha (Rex, Spino, Giga, Titanosaur, Wyvern, Alpha):
+    // Sawtooth + Brown Noise khàn qua LowpassFilter (320Hz) trượt sâu 130Hz -> 42Hz
     if (!this.masterGain) return;
-    // Dao động gằn FM (growl) + sóng sawtooth trầm qua bộ lọc lowpass
+    const baseStart = (isAlpha ? 112 : 130) * jitter * (type === 'hurt' ? 1.15 : 1.0);
+    const baseEnd = (isAlpha ? 36 : 42) * jitter;
+
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(base * 1.25, t);
-    osc.frequency.exponentialRampToValueAtTime(base * 0.52, t + dur);
+    osc.frequency.setValueAtTime(baseStart, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(26, baseEnd), t + dur);
 
+    // Biến điệu thanh quản gằn khàn (growl LFO)
     const lfo = ctx.createOscillator();
-    lfo.frequency.value = 24;
+    lfo.frequency.value = isAlpha ? 20 : 25;
     const lfoGain = ctx.createGain();
-    lfoGain.gain.value = 18 * pitchScale;
+    lfoGain.gain.value = 16 * jitter;
     lfo.connect(lfoGain);
     lfoGain.connect(osc.frequency);
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(520 * pitchScale, t);
-    filter.frequency.exponentialRampToValueAtTime(160 * pitchScale, t + dur);
-    filter.Q.value = 2.4;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(320 * airDamp, t);
+    lp.frequency.exponentialRampToValueAtTime(145 * airDamp, t + dur);
+    lp.Q.value = 2.0;
 
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(0.28, t + 0.08);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(0.29 * distGain, t + Math.min(0.08, dur * 0.2));
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
+    osc.connect(lp);
+    lp.connect(env);
+    env.connect(this.masterGain);
 
     osc.start(t);
     lfo.start(t);
     osc.stop(t + dur + 0.03);
     lfo.stop(t + dur + 0.03);
 
-    this.spawnTone(ctx, t, dur * 0.85, 'sine', 58 * pitchScale, 28 * pitchScale, 0.24, 0.06);
-    this.spawnNoise(ctx, t + 0.04, dur * 0.8, 'bandpass', 420 * pitchScale, 150, 0.18, 1.3);
+    // Lớp Brown Noise khàn qua Lowpass 320Hz + sub-bass rung nền
+    this.spawnNoise(
+      ctx,
+      'brown',
+      t + 0.02,
+      dur * 0.92,
+      'lowpass',
+      320 * airDamp,
+      115,
+      0.26 * distGain,
+      1.1,
+      0.045
+    );
+    this.spawnTone(ctx, t, dur * 0.88, 'sine', baseStart * 0.52, Math.max(26, baseEnd * 0.72), 0.22 * distGain, 0.05);
   }
 
-  /** Tiếng rít sắc cho thú săn mồi nhỏ (Raptor, Dilo, Direwolf, Nhện, Pteranodon) */
-  public playScreechSmall(): void {
-    const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('screech-small', 380)) return;
-    const t = ctx.currentTime;
-    const jitter = 0.9 + Math.random() * 0.22;
-    this.spawnTone(ctx, t, 0.14, 'sawtooth', 720 * jitter, 1340 * jitter, 0.14, 0.01);
-    this.spawnTone(ctx, t + 0.11, 0.2, 'sawtooth', 1280 * jitter, 520 * jitter, 0.13, 0.01);
-    this.spawnNoise(ctx, t, 0.22, 'highpass', 2400, 1500, 0.09, 1.4);
+  /** Alias giữ tương thích Boss/cũ cho tiếng gầm lớn */
+  public playRoarLarge(pitchScale = 1.0, sourcePos?: SoundPosition): void {
+    this.playDinoVocal('rex', 'roar', { pitchScale, pos: sourcePos });
   }
 
-  public playBossAttack(kind: BossAttackSoundKind): void {
+  /** Alias giữ tương thích Boss/cũ cho tiếng rít nhỏ */
+  public playScreechSmall(sourcePos?: SoundPosition): void {
+    this.playDinoVocal('raptor', 'roar', { pos: sourcePos });
+  }
+
+  public playBossAttack(kind: BossAttackSoundKind, sourcePos?: SoundPosition): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger(`boss-atk-${kind}`, 220)) return;
+    const distGain = this.computeDistanceFactor(sourcePos, 80);
+    if (distGain <= 0.02) return;
+    if (!this.tryAcquireVoiceSlot(ctx, kind === 'fire' ? 0.72 : 0.45)) return;
+
     const t = ctx.currentTime;
     if (kind === 'web') {
-      this.spawnNoise(ctx, t, 0.28, 'bandpass', 1800, 620, 0.22, 2.2);
-      this.spawnTone(ctx, t, 0.22, 'triangle', 540, 210, 0.16, 0.01);
+      this.spawnNoise(ctx, 'pink', t, 0.28, 'bandpass', 1800, 620, 0.22 * distGain, 2.2);
+      this.spawnTone(ctx, t, 0.22, 'triangle', 540, 210, 0.16 * distGain, 0.01, 1400);
     } else if (kind === 'boulder') {
-      this.spawnTone(ctx, t, 0.42, 'sine', 110, 28, 0.38, 0.008);
-      this.spawnNoise(ctx, t, 0.45, 'lowpass', 950, 140, 0.34, 0.9);
+      this.spawnTone(ctx, t, 0.42, 'sine', 95, 28, 0.36 * distGain, 0.008);
+      this.spawnNoise(ctx, 'brown', t, 0.45, 'lowpass', 620, 120, 0.32 * distGain, 0.9);
     } else {
       // Rồng phun lửa thiêu đốt
-      this.spawnNoise(ctx, t, 0.72, 'bandpass', 1400, 280, 0.3, 0.9);
-      this.spawnTone(ctx, t, 0.55, 'sawtooth', 120, 48, 0.18, 0.04);
+      this.spawnNoise(ctx, 'pink', t, 0.72, 'bandpass', 1200, 260, 0.28 * distGain, 0.9);
+      this.spawnNoise(ctx, 'brown', t, 0.65, 'lowpass', 360, 120, 0.24 * distGain, 0.8);
+      this.spawnTone(ctx, t, 0.55, 'sawtooth', 115, 44, 0.17 * distGain, 0.04, 340);
     }
   }
 
-  // === 3. MÔI TRƯỜNG & GIAO DIỆN ===
+  // === 4. TIẾNG BƯỚC CHÂN THEO BỀ MẶT & CÂN NẶNG (GIẢM ÂM 3D) ===
 
-  public playFootstep(surface: FootstepSurface, isSprint = false): void {
+  public playFootstep(
+    surface: FootstepSurface,
+    weightOrSprint: FootstepWeightClass | boolean = 'human',
+    sourcePos?: SoundPosition
+  ): void {
     const ctx = this.getReadyCtx();
-    if (!ctx || !this.canTrigger('footstep', isSprint ? 210 : 320)) return;
-    const t = ctx.currentTime;
-    const vol = isSprint ? 0.085 : 0.055;
-    const jitter = 0.88 + Math.random() * 0.24;
+    if (!ctx) return;
 
+    const weight: FootstepWeightClass =
+      typeof weightOrSprint === 'boolean'
+        ? weightOrSprint
+          ? 'human_sprint'
+          : 'human'
+        : weightOrSprint;
+
+    const maxRange = weight === 'giant_dino' ? 58 : weight === 'medium_dino' ? 36 : 30;
+    const distGain = this.computeDistanceFactor(sourcePos, maxRange);
+    if (distGain <= 0.025) return;
+
+    const cooldown =
+      weight === 'giant_dino'
+        ? 300
+        : weight === 'medium_dino'
+        ? 230
+        : weight === 'human_sprint'
+        ? 200
+        : 300;
+    if (!this.canTrigger(`footstep-${weight}`, cooldown)) return;
+
+    const dur = weight === 'giant_dino' ? 0.26 : surface === 'water' ? 0.17 : 0.11;
+    if (!this.tryAcquireVoiceSlot(ctx, dur)) return;
+
+    const t = ctx.currentTime;
+    const jitter = 0.88 + Math.random() * 0.24;
+    const volScale =
+      (weight === 'giant_dino'
+        ? 0.21
+        : weight === 'medium_dino'
+        ? 0.125
+        : weight === 'human_sprint'
+        ? 0.09
+        : 0.06) * distGain;
+
+    // 1. Chất liệu bề mặt dưới chân
     if (surface === 'water') {
-      this.spawnNoise(ctx, t, 0.14, 'bandpass', 1350 * jitter, 650, vol * 1.45, 1.1);
-      this.spawnTone(ctx, t, 0.08, 'sine', 240 * jitter, 140, vol * 0.6, 0.006);
+      // Lội nước nông: Filtered Noise quét tần số
+      this.spawnNoise(
+        ctx,
+        'white',
+        t,
+        0.16,
+        'bandpass',
+        1450 * jitter,
+        520 * jitter,
+        volScale * 1.45,
+        1.1,
+        0.015
+      );
+      this.spawnTone(ctx, t, 0.09, 'sine', 230 * jitter, 120, volScale * 0.55, 0.008);
     } else if (surface === 'sand') {
-      this.spawnNoise(ctx, t, 0.085, 'bandpass', 2200 * jitter, 1100, vol * 1.1, 1.2);
+      // Bãi biển / Sa mạc: hạt cát lạo xạo mềm (Bandpass Pink Noise 1100Hz)
+      this.spawnNoise(
+        ctx,
+        'pink',
+        t,
+        0.1,
+        'bandpass',
+        1100 * jitter,
+        720 * jitter,
+        volScale * 1.35,
+        1.15,
+        0.018
+      );
     } else if (surface === 'snow') {
-      this.spawnNoise(ctx, t, 0.095, 'highpass', 2600 * jitter, 1400, vol * 1.15, 1.5);
+      // Vùng Tuyết: tiếng nén tuyết giòn (Bandpass 1500Hz, attack chậm hơn)
+      this.spawnNoise(
+        ctx,
+        'pink',
+        t,
+        0.125,
+        'bandpass',
+        1500 * jitter,
+        1050 * jitter,
+        volScale * 1.35,
+        1.7,
+        0.032
+      );
     } else if (surface === 'stone') {
-      this.spawnTone(ctx, t, 0.055, 'triangle', 220 * jitter, 85, vol * 1.1, 0.004);
-      this.spawnNoise(ctx, t, 0.05, 'highpass', 1700, 900, vol * 0.8, 1.0);
+      // Đá / Sàn gỗ / Boong thuyền
+      this.spawnTone(ctx, t, 0.06, 'triangle', 195 * jitter, 76, volScale * 1.15, 0.004, 520);
+      this.spawnNoise(ctx, 'white', t, 0.055, 'highpass', 1650 * jitter, 900, volScale * 0.72, 1.0, 0.004);
     } else {
-      // Cỏ / Đất rừng
-      this.spawnNoise(ctx, t, 0.075, 'bandpass', 950 * jitter, 420, vol * 1.0, 1.3);
-      this.spawnTone(ctx, t, 0.05, 'sine', 125 * jitter, 60, vol * 0.7, 0.005);
+      // Cỏ / Rừng rậm / Đầm lầy (Bandpass Pink Noise 1900Hz)
+      this.spawnNoise(
+        ctx,
+        'pink',
+        t,
+        0.095,
+        'bandpass',
+        1900 * jitter,
+        1150 * jitter,
+        volScale * 1.25,
+        1.5,
+        0.014
+      );
+      this.spawnTone(ctx, t, 0.055, 'sine', 115 * jitter, 58, volScale * 0.55, 0.006);
+    }
+
+    // 2. Trọng lượng khủng long (Khổng lồ tạo âm trầm địa chấn 75Hz -> 30Hz uy lực!)
+    if (weight === 'giant_dino') {
+      this.spawnTone(ctx, t, 0.24, 'sine', 75 * jitter, 30, 0.34 * distGain, 0.008);
+      this.spawnNoise(ctx, 'brown', t, 0.22, 'lowpass', 180, 65, 0.24 * distGain, 0.9, 0.01);
+    } else if (weight === 'medium_dino') {
+      this.spawnTone(ctx, t, 0.13, 'sine', 110 * jitter, 46, 0.16 * distGain, 0.006);
     }
   }
+
+  // === 5. ÂM THANH SỰ KIỆN & GIAO DIỆN ===
 
   public playLevelUp(): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger('levelup', 500)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.65)) return;
     const t = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 - E5 - G5 - C6
+    const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
       const st = t + idx * 0.095;
       const dur = idx === notes.length - 1 ? 0.52 : 0.2;
-      this.spawnTone(ctx, st, dur, 'triangle', freq, freq * 1.005, 0.19, 0.012);
-      this.spawnTone(ctx, st, dur * 0.9, 'sine', freq * 0.5, freq * 0.5, 0.1, 0.015);
+      this.spawnTone(ctx, st, dur, 'triangle', freq, freq * 1.004, 0.17, 0.012);
+      this.spawnTone(ctx, st, dur * 0.9, 'sine', freq * 0.5, freq * 0.5, 0.09, 0.015);
     });
   }
 
   public playTameSuccess(): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger('tame', 500)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.65)) return;
     const t = ctx.currentTime;
-    const notes = [392.0, 493.88, 587.33, 783.99]; // G4 - B4 - D5 - G5
+    const notes = [392.0, 493.88, 587.33, 783.99];
     notes.forEach((freq, idx) => {
       const st = t + idx * 0.085;
       const dur = idx === notes.length - 1 ? 0.55 : 0.22;
-      this.spawnTone(ctx, st, dur, 'triangle', freq, freq, 0.18, 0.015);
+      this.spawnTone(ctx, st, dur, 'triangle', freq, freq, 0.17, 0.015);
     });
   }
 
   public playSupplyDropOpen(): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger('supply-open', 350)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 0.45)) return;
     const t = ctx.currentTime;
     const notes = [587.33, 880, 1174.66];
     notes.forEach((f, i) => {
-      this.spawnTone(ctx, t + i * 0.07, 0.34, 'sine', f, f * 1.02, 0.16, 0.01);
+      this.spawnTone(ctx, t + i * 0.07, 0.34, 'sine', f, f * 1.015, 0.14, 0.01);
     });
   }
 
   public playBossSummon(): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger('boss-summon', 600)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 1.35)) return;
     const t = ctx.currentTime;
-    this.spawnTone(ctx, t, 1.35, 'sawtooth', 78, 195, 0.22, 0.12);
-    this.spawnTone(ctx, t + 0.15, 1.25, 'sine', 110, 55, 0.26, 0.1);
-    this.spawnNoise(ctx, t, 1.1, 'bandpass', 320, 1250, 0.16, 1.8);
+    this.spawnTone(ctx, t, 1.35, 'sawtooth', 78, 195, 0.2, 0.12, 420);
+    this.spawnTone(ctx, t + 0.15, 1.25, 'sine', 110, 55, 0.24, 0.1);
+    this.spawnNoise(ctx, 'brown', t, 1.1, 'bandpass', 320, 1150, 0.15, 1.8);
   }
 
   public playBossVictory(): void {
     const ctx = this.getReadyCtx();
     if (!ctx || !this.canTrigger('boss-victory', 800)) return;
+    if (!this.tryAcquireVoiceSlot(ctx, 1.1)) return;
     const t = ctx.currentTime;
     const fanfare = [392.0, 523.25, 659.25, 783.99, 1046.5];
     fanfare.forEach((f, i) => {
       const st = t + i * 0.11;
       const dur = i === fanfare.length - 1 ? 0.85 : 0.24;
-      this.spawnTone(ctx, st, dur, 'triangle', f, f, 0.22, 0.015);
-      this.spawnTone(ctx, st, dur, 'sawtooth', f * 0.5, f * 0.5, 0.09, 0.02);
+      this.spawnTone(ctx, st, dur, 'triangle', f, f, 0.2, 0.015);
+      this.spawnTone(ctx, st, dur, 'sawtooth', f * 0.5, f * 0.5, 0.08, 0.02, 1200);
     });
   }
 
@@ -579,17 +1533,32 @@ class SoundManager {
     try {
       this.oceanSource?.stop();
     } catch {
-      // Bỏ qua nếu đã dừng
+      // Bỏ qua
+    }
+    try {
+      this.motorOsc?.stop();
+      this.motorNoise?.stop();
+    } catch {
+      // Bỏ qua
     }
     this.oceanSource = null;
     this.oceanFilter = null;
     this.oceanGain = null;
+    this.motorOsc = null;
+    this.motorNoise = null;
+    this.motorFilter = null;
+    this.motorGain = null;
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;
     }
     this.masterGain = null;
-    this.noiseBuffer = null;
+    this.whiteNoiseBuffer = null;
+    this.pinkNoiseBuffer = null;
+    this.brownNoiseBuffer = null;
+    this.gunSaturationCurve = null;
+    this.overrideBuffers.clear();
+    this.activeVoiceExpiries.length = 0;
     this.unlocked = false;
   }
 }

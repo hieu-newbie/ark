@@ -10,6 +10,7 @@ import {
   InventoryItem,
 } from '../types/game';
 import type { DinoEntity, DinoManager } from './DinoManager';
+import { soundManager } from './SoundManager';
 import { getProceduralTextures } from './TextureGenerator';
 import { disposeObjectGroup } from './ToolMeshFactory';
 import { World } from './World';
@@ -134,6 +135,7 @@ export class BoatManager {
 
   private boats: PlacedBoat[] = [];
   private wakePuffs: WakeFoamPuff[] = [];
+  private oarSoundAcc = 0;
   private wakeGeom = new THREE.IcosahedronGeometry(0.28, 1);
 
   private ghostGroup: THREE.Group | null = null;
@@ -1366,11 +1368,28 @@ export class BoatManager {
     this.lastNightFactor = nightFactor;
     const cullSq = (cullRadius + 65) * (cullRadius + 65);
     const playerTerrainH = this.world.getTerrainHeight(playerPos.x, playerPos.z);
+    let activeMotorboat = false;
+    let motorboatSpeedRatio = 0;
 
     for (let i = 0; i < this.boats.length; i++) {
       const boat = this.boats[i];
       const spec = BOAT_SPECS[boat.kind];
       const isMounted = boat.id === mountedBoatId;
+
+      if (isMounted) {
+        const speedRatio = Math.min(1, Math.abs(boat.currentSpeed) / Math.max(1, spec.maxSpeed));
+        if (boat.kind === 'motorboat') {
+          activeMotorboat = true;
+          motorboatSpeedRatio = speedRatio;
+        } else if (boat.currentSpeed > 0.7) {
+          // Bè Gỗ: tiếng mái chèo khua nước theo nhịp di chuyển
+          this.oarSoundAcc += dt * (0.7 + speedRatio * 0.95);
+          if (this.oarSoundAcc >= 0.78) {
+            this.oarSoundAcc = 0;
+            soundManager.playBoatOarStroke(speedRatio);
+          }
+        }
+      }
 
       if (!isMounted && boat.currentSpeed > 0.01) {
         boat.currentSpeed = Math.max(0, boat.currentSpeed - 12 * dt);
@@ -1426,6 +1445,9 @@ export class BoatManager {
       const dz = boat.position.z - playerPos.z;
       boat.group.visible = isMounted || dx * dx + dz * dz <= cullSq;
     }
+
+    // Đồng bộ tiếng động cơ Thuyền Máy trầm ấm thay đổi theo tốc độ ga (tự tắt khi không lái Thuyền Máy)
+    soundManager.updateBoatEngine(activeMotorboat, motorboatSpeedRatio, dt);
 
     // Cập nhật hạt bọt sóng trắng
     for (let i = this.wakePuffs.length - 1; i >= 0; i--) {

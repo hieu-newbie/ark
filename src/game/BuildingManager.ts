@@ -902,7 +902,19 @@ export class BuildingManager {
     this.syncBedMarkersToStore();
 
     this.spawnParticles(building.position, 0xd4a373, 7);
-    soundManager.playBuildPlace();
+    const buildMat =
+      kind === 'metal_foundation' ||
+      kind === 'metal_wall' ||
+      kind === 'smithy' ||
+      kind === 'fabricator'
+        ? 'metal'
+        : kind === 'stone_foundation' ||
+          kind === 'stone_wall' ||
+          kind === 'refining_forge' ||
+          kind === 'mortar_pestle'
+        ? 'stone'
+        : 'wood';
+    soundManager.playBuildPlace(buildMat);
     const label = ITEMS[kind].name;
     const snapText = this.ghostSnapped ? ' (Bắt lưới khít!)' : '';
     const extraMsg =

@@ -105,6 +105,13 @@ export class PlayerController {
   private elapsed = 0;
   private attackCooldown = 0;
   private swingTimer = 0;
+  // Đồng bộ thời điểm va chạm thật (Hit-Sync) ở đỉnh cú vung (~170ms sau khi bắt đầu vung tay)
+  private pendingMeleeHit: {
+    timer: number;
+    toolId: ToolItemKey | null;
+    reach: number;
+  } | null = null;
+  private mountFootstepAcc = 0;
   private isCurrentlyRunning = false;
   private torchBurnAccumulator = 0;
   private holdDismantleTimer = 0;
@@ -498,6 +505,8 @@ export class PlayerController {
     this.isGrounded = true;
     this.attackCooldown = 0;
     this.swingTimer = 0;
+    this.pendingMeleeHit = null;
+    this.mountFootstepAcc = 0;
     this.camera.fov = 68;
     this.camera.updateProjectionMatrix();
     this.world.ensureChunksAround(this.position.x, this.position.z);
@@ -519,6 +528,7 @@ export class PlayerController {
     this.syncArmorVisuals();
 
     if (store.isDead) {
+      this.pendingMeleeHit = null;
       this.traps.clearGhost();
       this.buildings.clearGhost();
       this.boats.clearGhost();
@@ -560,6 +570,7 @@ export class PlayerController {
 
     // Luồng điều khiển khi đang cưỡi (Cạn / Bơi / Bay 3D)
     if (store.ridingDinoId) {
+      this.pendingMeleeHit = null;
       this.traps.clearGhost();
       this.buildings.clearGhost();
       this.boats.clearGhost();
@@ -750,7 +761,7 @@ export class PlayerController {
           : biome === 'beach' || biome === 'desert'
           ? 'sand'
           : 'grass';
-        soundManager.playFootstep(surface, wantsSprint);
+        soundManager.playFootstep(surface, wantsSprint ? 'human_sprint' : 'human');
       }
     } else {
       this.footstepAcc = 0.22;
@@ -1238,97 +1249,28 @@ export class PlayerController {
             'tek_rifle',
             2.8
           );
-          soundManager.playGunShot('tek');
+          soundManager.playGunShoot('tek');
           store.damageEquippedTool(1);
         } else {
           attackStaminaCost = 4;
+          // Phát tiếng gió vung tay/vũ khí ngay lúc bắt đầu vung, còn tiếng va chạm thật sẽ kích hoạt đúng đỉnh cú vung (~170ms)
           soundManager.playSwing(Boolean(this.equippedToolId && (toolDef?.damage ?? 0) >= 35));
-
-          const aimedEffRadius = aimedDino
-            ? Math.max(aimedDino.colliderRadius, DINO_SPECIES[aimedDino.species].radius) *
-              (aimedDino.variant === 'alpha' ? 1.25 : 1)
-            : 0;
-          const meleeDino =
-            aimedDino && aimedDino.position.distanceTo(this.position) <= reach + aimedEffRadius + 1.2
-              ? aimedDino
-              : null;
-
-          if (meleeDino) {
-            // Quy tắc Phase 3.8: Tay không = 3 HP & +15 Torpor; Mọi vũ khí cận chiến thường = 0 Torpor!
-            const isBareFist = !this.equippedToolId;
-            const totalDamage = isBareFist
-              ? 3
-              : Math.round((toolDef?.damage ?? 20) * store.stats.meleeMultiplier);
-            const baseTorpor = isBareFist ? 15 : 0;
-
-            const didHit = this.dinos.damageDino(
-              meleeDino.id,
-              totalDamage,
-              baseTorpor,
-              this.equippedToolId,
-              store.stats.meleeMultiplier
-            );
-            if (didHit && this.equippedToolId) {
-              store.damageEquippedTool(1);
-            }
-            const refreshed = this.dinos.getDinoById(meleeDino.id);
-            store.setTargetDino(
-              refreshed ? this.dinos.toSnapshot(refreshed, this.position) : null
-            );
-          } else {
-            const bossMeleeDmg = !this.equippedToolId
-              ? Math.round(8 * store.stats.meleeMultiplier)
-              : Math.round((toolDef?.damage ?? 22) * store.stats.meleeMultiplier);
-            const hitBoss = this.bosses.tryMeleeHit(
-              this.position,
-              this.camLookDir,
-              reach + 2.4,
-              bossMeleeDmg
-            );
-            if (hitBoss) {
-              if (this.equippedToolId) {
-                store.damageEquippedTool(1);
-              }
-            } else if (targetResource) {
-              const baseDmg = toolDef?.damage ?? 22;
-              const totalDamage = Math.round(baseDmg * store.stats.meleeMultiplier);
-              const gains = this.world.hitResource(
-                targetResource,
-                totalDamage,
-                this.equippedToolId,
-                store.stats.meleeMultiplier
-              );
-              if (targetResource.kind === 'tree') {
-                soundManager.playChopWood();
-              } else if (targetResource.kind === 'rock') {
-                soundManager.playMineRock(false);
-              } else if (targetResource.kind === 'metal_rock') {
-                soundManager.playMineRock(true);
-              } else if (targetResource.kind === 'bush') {
-                soundManager.playPickBush();
-              } else {
-                soundManager.playHitImpact(false);
-              }
-              store.addResources(gains, 5);
-
-              if (this.equippedToolId) {
-                store.damageEquippedTool(1);
-              }
-
-              if (targetResource.depleted) {
-                store.setTargetHint(null);
-              } else {
-                store.setTargetHint({
-                  id: targetResource.id,
-                  name: targetResource.name,
-                  kind: targetResource.kind,
-                  hp: targetResource.hp,
-                  maxHp: targetResource.maxHp,
-                });
-              }
-            }
-          }
+          this.pendingMeleeHit = {
+            timer: 0.165,
+            toolId: this.equippedToolId,
+            reach,
+          };
         }
+      }
+    }
+
+    // Xử lý Hit-Sync cận chiến ở đúng đỉnh cú vung (~170ms): chỉ phát tiếng chặt/đập/trúng khi raycast xác nhận trúng thật!
+    if (this.pendingMeleeHit) {
+      this.pendingMeleeHit.timer -= dt;
+      if (this.pendingMeleeHit.timer <= 0) {
+        const pending = this.pendingMeleeHit;
+        this.pendingMeleeHit = null;
+        this.executeSyncedMeleeImpact(pending.toolId, pending.reach);
       }
     }
 
@@ -1572,6 +1514,48 @@ export class PlayerController {
 
       if (wantsSprint) mount.stamina = Math.max(0, mount.stamina - 18 * dt);
       else mount.stamina = Math.min(mount.maxStamina, mount.stamina + (isMoving ? 8 : 18) * dt);
+
+      // Tiếng bước chân bề mặt theo cân nặng cho thú cưỡi trên cạn (tránh trùng với các loài khổng lồ đã phát ở DinoManager)
+      const isGiantHandledByDinoMgr =
+        mount.species === 'rex' ||
+        mount.species === 'spinosaurus' ||
+        mount.species === 'giganotosaurus' ||
+        mount.species === 'titanosaur' ||
+        mount.species === 'brontosaurus' ||
+        mount.species === 'dreadnoughtus' ||
+        mount.species === 'carcharodontosaurus' ||
+        mount.species === 'mammoth' ||
+        mount.species === 'deinotherium' ||
+        mount.species === 'acrocanthosaurus' ||
+        mount.species === 'therizinosaurus' ||
+        mount.species === 'cerberax' ||
+        mount.species === 'trike' ||
+        mount.species === 'stegosaurus';
+      if (isMoving && mount.isGrounded && !mount.isFlying && !isGiantHandledByDinoMgr) {
+        this.mountFootstepAcc += dt;
+        const stepGap = wantsSprint ? 0.28 : 0.42;
+        if (this.mountFootstepAcc >= stepGap) {
+          this.mountFootstepAcc = 0;
+          const mBiome = this.world.getBiomeAt(mount.position.x, mount.position.z);
+          const mSurface =
+            groundY <= this.world.waterLevel + 0.16
+              ? 'water'
+              : mBiome === 'snow'
+              ? 'snow'
+              : mBiome === 'beach' || mBiome === 'desert'
+              ? 'sand'
+              : 'grass';
+          const mWeight =
+            cfg.sizeClass === 'large'
+              ? 'giant_dino'
+              : cfg.sizeClass === 'medium'
+              ? 'medium_dino'
+              : 'human_sprint';
+          soundManager.playFootstep(mSurface, mWeight, mount.position);
+        }
+      } else if (!isMoving) {
+        this.mountFootstepAcc = 0.2;
+      }
     }
 
     // Tấn công & Thu hoạch khi cưỡi (hồi chiêu theo kích cỡ 0.6s/0.9s/1.1s, tiêu hao 5–8 Stamina, hỗ trợ nhấn giữ)
@@ -2251,6 +2235,115 @@ export class PlayerController {
       // Phồng lên nhanh rồi thu nhỏ biến mất mượt mà (không cần sửa opacity hay tạo Material mới)
       const scaleCurve = Math.sin(t * Math.PI);
       p.mesh.scale.setScalar(Math.max(0.02, 0.45 + scaleCurve * 1.15));
+    }
+  }
+
+  /**
+   * Thực thi va chạm cận chiến đúng thời điểm đỉnh cú vung (~170ms) -> âm thanh chặt gỗ / đập đá /
+   * hái bụi quả / trúng thịt khớp tuyệt đối với hoạt ảnh, và im lặng hoàn toàn khi vung trúng không khí.
+   */
+  private executeSyncedMeleeImpact(toolId: ToolItemKey | null, reach: number): void {
+    const store = useGameStore.getState();
+    if (store.isDead || store.ridingDinoId || store.mountedBoatId) return;
+
+    const toolDef = toolId ? ITEMS[toolId] : null;
+    this.camera.getWorldDirection(this.camLookDir);
+
+    const aimedDino = this.dinos.findTargetDino(
+      this.camera.position,
+      this.camLookDir,
+      Math.max(12, reach + 6)
+    );
+    const aimedEffRadius = aimedDino
+      ? Math.max(aimedDino.colliderRadius, DINO_SPECIES[aimedDino.species].radius) *
+        (aimedDino.variant === 'alpha' ? 1.25 : 1)
+      : 0;
+    const meleeDino =
+      aimedDino && aimedDino.position.distanceTo(this.position) <= reach + aimedEffRadius + 1.2
+        ? aimedDino
+        : null;
+
+    if (meleeDino) {
+      const isBareFist = !toolId;
+      const totalDamage = isBareFist
+        ? 3
+        : Math.round((toolDef?.damage ?? 20) * store.stats.meleeMultiplier);
+      const baseTorpor = isBareFist ? 15 : 0;
+
+      const didHit = this.dinos.damageDino(
+        meleeDino.id,
+        totalDamage,
+        baseTorpor,
+        toolId,
+        store.stats.meleeMultiplier
+      );
+      if (didHit && toolId) {
+        store.damageEquippedTool(1);
+      }
+      const refreshed = this.dinos.getDinoById(meleeDino.id);
+      store.setTargetDino(refreshed ? this.dinos.toSnapshot(refreshed, this.position) : null);
+      return;
+    }
+
+    const bossMeleeDmg = !toolId
+      ? Math.round(8 * store.stats.meleeMultiplier)
+      : Math.round((toolDef?.damage ?? 22) * store.stats.meleeMultiplier);
+    const hitBoss = this.bosses.tryMeleeHit(
+      this.position,
+      this.camLookDir,
+      reach + 2.4,
+      bossMeleeDmg
+    );
+    if (hitBoss) {
+      if (toolId) {
+        store.damageEquippedTool(1);
+      }
+      return;
+    }
+
+    const targetResource = this.world.findTargetResource(
+      this.camera.position,
+      this.camLookDir,
+      this.position,
+      reach
+    );
+    if (!targetResource) return;
+
+    const baseDmg = toolDef?.damage ?? 22;
+    const totalDamage = Math.round(baseDmg * store.stats.meleeMultiplier);
+    const gains = this.world.hitResource(
+      targetResource,
+      totalDamage,
+      toolId,
+      store.stats.meleeMultiplier
+    );
+    if (targetResource.kind === 'tree') {
+      soundManager.playChopWood();
+    } else if (targetResource.kind === 'rock') {
+      soundManager.playMineStone();
+    } else if (targetResource.kind === 'metal_rock') {
+      soundManager.playMineMetal();
+    } else if (targetResource.kind === 'bush') {
+      soundManager.playHarvestBush();
+    } else {
+      soundManager.playHitFlesh(false);
+    }
+    store.addResources(gains, 5);
+
+    if (toolId) {
+      store.damageEquippedTool(1);
+    }
+
+    if (targetResource.depleted) {
+      store.setTargetHint(null);
+    } else {
+      store.setTargetHint({
+        id: targetResource.id,
+        name: targetResource.name,
+        kind: targetResource.kind,
+        hp: targetResource.hp,
+        maxHp: targetResource.maxHp,
+      });
     }
   }
 

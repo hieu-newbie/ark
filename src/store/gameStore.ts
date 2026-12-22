@@ -731,6 +731,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setInventoryOpen: (open) =>
     set((state) => {
       if (state.isDead && open) return state;
+      if (open && !state.isInventoryOpen) {
+        soundManager.playUiOpen();
+      }
       return {
         isInventoryOpen: open,
         isSettingsOpen: open ? false : state.isSettingsOpen,
@@ -754,6 +757,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set((state) => {
       if (state.screen !== 'playing' || state.isDead) return state;
       const next = !state.isInventoryOpen;
+      if (next) {
+        soundManager.playUiOpen();
+      }
       return {
         isInventoryOpen: next,
         isSettingsOpen: next ? false : state.isSettingsOpen,
@@ -2342,6 +2348,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     );
 
     const outDef = ITEMS[recipe.outputItemId];
+    soundManager.playCraft();
     if (outDef.stackable) {
       const existing = nextItems.find((it) => it.itemId === recipe.outputItemId);
       let itemUid: string;

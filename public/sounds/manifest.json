@@ -1,0 +1,4 @@
+{
+  "description": "Tùy chọn chép file .mp3/.wav thật vào thư mục public/sounds/ và khai báo tên file tại 'overrides' bên dưới để thay thế âm thanh tổng hợp Web Audio API. Các khóa hỗ trợ: chop_wood, mine_stone, mine_metal, harvest_bush, bow_shoot, gun_shoot, rex_roar, raptor_cry, ocean_ambient.",
+  "overrides": {}
+}

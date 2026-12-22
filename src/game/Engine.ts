@@ -605,6 +605,7 @@ export class Engine {
     if (target.hasStationUI) {
       const b = this.buildings.getBuildingById(target.id);
       if (!b) return;
+      soundManager.playUiOpen();
       this.input.exitPointerLock();
       this.input.reset();
       store.openStationModal(b.id, this.buildings.toStationSnapshot(b));
@@ -663,6 +664,7 @@ export class Engine {
     if (!boatId) return;
     const boat = this.boats.getBoatById(boatId);
     if (!boat) return;
+    soundManager.playUiOpen();
     this.input.exitPointerLock();
     this.input.reset();
     store.openBoatModal(boat.id, this.boats.toBoatSnapshot(boat, this.dinos));
@@ -1361,6 +1363,11 @@ export class Engine {
       this.applyQuality(store.settings.quality);
     }
     soundManager.syncSettings(store.settings.soundVolume, store.settings.soundMuted);
+    soundManager.setListenerPosition(
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z
+    );
 
     const focusPos =
       store.screen === 'playing' ? this.player.position : this.camera.position;
@@ -1553,6 +1560,7 @@ export class Engine {
       }
     } else {
       soundManager.updateOceanAmbience(0, dt);
+      soundManager.updateBoatEngine(false, 0, dt);
       this.updateMenuCamera();
       this.updateDayNight(dt * 0.25);
       this.particles.update(

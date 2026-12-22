@@ -1824,7 +1824,15 @@ export class DinoManager {
     dino.hp = Math.max(0, dino.hp - effectiveDamage);
     dino.hitTimer = 0.28;
     if (!fromTamedAlly) {
-      soundManager.playHitImpact(Boolean(attackerMountId) || effectiveDamage >= 55);
+      soundManager.playHitFlesh(Boolean(attackerMountId) || effectiveDamage >= 55, dino.position);
+    } else if (effectiveDamage > 0) {
+      soundManager.playHitFlesh(effectiveDamage >= 55, dino.position);
+    }
+    if (effectiveDamage > 0 && dino.hp > 0 && dino.aiState !== 'unconscious') {
+      soundManager.playDinoVocal(dino.species, 'hurt', {
+        isAlpha: dino.variant === 'alpha',
+        pos: dino.position,
+      });
     }
     if (effectiveDamage > 0) {
       this.spawnDamagePopup(
@@ -3619,11 +3627,10 @@ export class DinoManager {
     const cfg = DINO_SPECIES[dino.species];
     dino.attackAnimTimer = 0.42;
     this.onMountAttack?.(dino.id, dino.yaw);
-    if (cfg.sizeClass === 'large' || dino.variant === 'alpha') {
-      soundManager.playRoarLarge(dino.variant === 'alpha' ? 0.78 : 0.96);
-    } else {
-      soundManager.playScreechSmall();
-    }
+    soundManager.playDinoVocal(dino.species, 'bite', {
+      isAlpha: dino.variant === 'alpha',
+      pos: dino.position,
+    });
 
     const forwardX = Math.sin(dino.yaw);
     const forwardZ = Math.cos(dino.yaw);
@@ -3720,6 +3727,17 @@ export class DinoManager {
 
       if (Object.keys(totalGains).length > 0) {
         store.addResources(totalGains, 8);
+        if (targetsToHit.length === 0) {
+          if (totalGains.metal) {
+            soundManager.playMineMetal(dino.position);
+          } else if (totalGains.stone || totalGains.flint) {
+            soundManager.playMineStone(dino.position);
+          } else if (totalGains.wood || totalGains.thatch) {
+            soundManager.playChopWood(dino.position);
+          } else if (totalGains.berry || totalGains.fiber) {
+            soundManager.playHarvestBush(dino.position);
+          }
+        }
       }
     }
   }
@@ -4905,6 +4923,12 @@ export class DinoManager {
       victim.hp = Math.max(0, victim.hp - dmg);
       victim.hitTimer = 0.26;
       this.spawnHitParticles(victim.position, 0xef4444);
+      // Âm thanh đớp hàm & trúng đòn giữa quái hoang có giảm âm 3D tự động theo khoảng cách
+      soundManager.playDinoVocal(attacker.species, 'bite', {
+        isAlpha: attacker.variant === 'alpha',
+        pos: attacker.position,
+      });
+      soundManager.playHitFlesh(dmg >= 55, victim.position);
 
       // Nếu quái hoang cắn trúng thú người chơi đang cưỡi -> ghi nhận kẻ tấn công chủ (duy trì 12 giây)
       if (victim.aiState === 'ridden') {
@@ -5328,6 +5352,10 @@ export class DinoManager {
           dino.aggroTargetType = 'player';
           dino.aiState = 'warning';
           dino.warningTimer = 2.4;
+          soundManager.playDinoVocal(dino.species, 'roar', {
+            isAlpha: dino.variant === 'alpha',
+            pos: dino.position,
+          });
           useGameStore
             .getState()
             .pushNotice(
@@ -5375,6 +5403,10 @@ export class DinoManager {
             dino.wildTargetId = null;
             dino.aggroTargetType = 'player';
             dino.aiState = 'chase';
+            soundManager.playDinoVocal(dino.species, 'roar', {
+              isAlpha: dino.variant === 'alpha',
+              pos: dino.position,
+            });
           } else if (bestWild) {
             dino.wildTargetId = bestWild.id;
             dino.aggroTargetType = 'dino';
@@ -5442,11 +5474,10 @@ export class DinoManager {
                 Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
                 dino.displayName
               );
-              if (cfg.sizeClass === 'large' || dino.variant === 'alpha') {
-                soundManager.playRoarLarge(dino.variant === 'alpha' ? 0.75 : 0.93);
-              } else {
-                soundManager.playScreechSmall();
-              }
+              soundManager.playDinoVocal(dino.species, 'bite', {
+                isAlpha: dino.variant === 'alpha',
+                pos: dino.position,
+              });
               this.recordPlayerAttacker(dino, elapsed);
             }
             retaliated = true;
@@ -5640,11 +5671,10 @@ export class DinoManager {
                 Math.round(cfg.wildDamage * alphaBoost * spinoBoost),
                 dino.displayName
               );
-              if (cfg.sizeClass === 'large' || dino.variant === 'alpha') {
-                soundManager.playRoarLarge(dino.variant === 'alpha' ? 0.75 : 0.93);
-              } else {
-                soundManager.playScreechSmall();
-              }
+              soundManager.playDinoVocal(dino.species, 'bite', {
+                isAlpha: dino.variant === 'alpha',
+                pos: dino.position,
+              });
               this.recordPlayerAttacker(dino, elapsed);
               // Titanosaur dậm chân gây sát thương diện rộng chấn động mặt đất
               if (dino.species === 'titanosaur') {
@@ -6189,12 +6219,22 @@ export class DinoManager {
       if (dino.footstepAcc >= 1.0) {
         dino.footstepAcc -= 1.0;
         const stepScale = Math.min(2.6, Math.max(0.85, dino.colliderRadius * 0.48));
+        const biome = getBiomeAt(dino.position.x, dino.position.z);
+        const stepSurface =
+          cachedGroundY <= this.world.waterLevel + 0.14
+            ? 'water'
+            : biome === 'snow'
+            ? 'snow'
+            : biome === 'beach' || biome === 'desert'
+            ? 'sand'
+            : 'grass';
+        soundManager.playFootstep(stepSurface, 'giant_dino', dino.position);
         this.onGiantFootstep(
           dino.position.x,
           cachedGroundY,
           dino.position.z,
           stepScale,
-          getBiomeAt(dino.position.x, dino.position.z)
+          biome
         );
       }
     }
