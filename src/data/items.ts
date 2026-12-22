@@ -1274,6 +1274,19 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     saddleTier: 'giga_saddle',
     accentColor: 'text-rose-300',
   },
+  evolution_giga_saddle: {
+    id: 'evolution_giga_saddle',
+    name: 'Yên Evolution Giga',
+    shortName: 'Yên Evo Giga',
+    description:
+      'Yên giáp tinh thể siêu trọng rèn tại Bàn rèn (Lv 65) dành cho Chúa Tể Tiến Hóa Evolution Giga: +55 Giáp tối thượng, hỗ trợ vừa cưỡi vừa ngắm bắn Cung/Súng chuẩn xác!',
+    category: 'saddle',
+    stackable: false,
+    weight: 9.0,
+    armor: 55,
+    saddleTier: 'evolution_giga_saddle',
+    accentColor: 'text-purple-300',
+  },
   titanosaur_saddle: {
     id: 'titanosaur_saddle',
     name: 'Yên Bệ Đỡ Titanosaur',
@@ -1404,6 +1417,7 @@ export function getAcceptedSaddleIds(
     species === 'rex' ||
     species === 'spinosaurus' ||
     species === 'giganotosaurus' ||
+    species === 'evolution_giga' ||
     species === 'titanosaur' ||
     species === 'storm_wyvern' ||
     primarySaddle === 'saddle_dragon' ||
@@ -1412,6 +1426,11 @@ export function getAcceptedSaddleIds(
     list.push('mythic_apex_saddle');
   }
   if (primarySaddle && !list.includes(primarySaddle)) list.push(primarySaddle);
+  if (species === 'evolution_giga') {
+    if (!list.includes('evolution_giga_saddle')) list.push('evolution_giga_saddle');
+    if (!list.includes('giga_saddle')) list.push('giga_saddle');
+    if (!list.includes('saddle_apex')) list.push('saddle_apex');
+  }
   if (species === 'storm_wyvern') {
     if (!list.includes('wyvern_saddle')) list.push('wyvern_saddle');
     if (!list.includes('saddle_dragon')) list.push('saddle_dragon');

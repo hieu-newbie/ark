@@ -48,6 +48,7 @@ export const RARITY_LABELS: Record<CreatureRarity, string> = {
   uncommon: 'Ít gặp',
   rare: 'Hiếm',
   mythic: 'Thần thoại',
+  super_rare: 'Siêu Hiếm',
 };
 
 export const DIET_LABELS: Record<CreatureDiet, string> = {
@@ -62,13 +63,16 @@ export const RARITY_SPAWN_WEIGHT: Record<CreatureRarity, number> = {
   uncommon: 20,
   rare: 9,
   mythic: 3.2,
+  super_rare: 0,
 };
 
 /**
  * Chọn ngẫu nhiên 1 loài sinh vật phù hợp với quần xã `biome` có cân bằng theo độ hiếm (rarity).
  */
 export function pickCreatureForBiome(biome: BiomeId): CreatureConfig {
-  const candidates = ALL_CREATURES.filter((c) => c.biomes.includes(biome));
+  const candidates = ALL_CREATURES.filter(
+    (c) => c.biomes.includes(biome) && RARITY_SPAWN_WEIGHT[c.rarity] > 0
+  );
   if (candidates.length === 0) {
     return CREATURES_BY_ID.dodo;
   }

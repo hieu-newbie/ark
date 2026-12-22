@@ -346,6 +346,11 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
           <span className="font-semibold text-slate-200 truncate">{statusLabel}</span>
           {!isCompactMobile && (
             <div className="flex items-center gap-1 shrink-0">
+              {targetDino.rarity === 'super_rare' && (
+                <span className="rounded bg-gradient-to-r from-purple-500/40 to-cyan-500/40 border border-purple-300/75 px-1.5 py-0.5 text-[9px] font-black text-cyan-100">
+                  🧬 {RARITY_LABELS.super_rare}
+                </span>
+              )}
               {targetDino.rarity === 'mythic' && (
                 <span className="rounded bg-fuchsia-500/30 border border-fuchsia-400/50 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
                   {RARITY_LABELS.mythic}
@@ -360,6 +365,15 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
             </div>
           )}
         </div>
+
+        {/* Huy hiệu Evolution Giga Siêu Hiếm */}
+        {targetDino.species === 'evolution_giga' && !isDeadDino && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-purple-600/45 via-fuchsia-600/40 to-cyan-500/45 border border-cyan-300/85 px-2 py-0.5 text-[10px] font-black text-cyan-50 shadow-[0_0_12px_rgba(168,85,247,0.55)]">
+              🧬 SIÊU HIẾM • EVOLUTION GIGA
+            </span>
+          </div>
+        )}
 
         {/* Huy hiệu Sinh Vật Tối Thượng • Không thể thu phục & Cuồng Nộ */}
         {isUltimateBoss && !isDeadDino && (
@@ -510,7 +524,8 @@ export const TargetHUD: React.FC<TargetHUDProps> = ({ isCompactMobile = false })
                     Độ mê
                   </span>
                   <span className="text-white font-bold tabular-nums">
-                    {targetDino.torpor}/{targetDino.maxTorpor}
+                    {targetDino.torpor.toLocaleString('vi-VN')}/
+                    {targetDino.maxTorpor.toLocaleString('vi-VN')} ({torporPct}%)
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">

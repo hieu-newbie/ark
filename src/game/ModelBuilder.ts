@@ -92,6 +92,7 @@ export const GLB_OVERRIDES: Partial<
   doedicurus: { targetSize: 2.6, scaleAxis: 'height', rotationY: 0 },
   therizinosaurus: { targetSize: 5.2, scaleAxis: 'height', rotationY: 0 },
   giganotosaurus: { targetSize: 19.5, scaleAxis: 'height', rotationY: 0 },
+  evolution_giga: { targetSize: 39.0, scaleAxis: 'height', rotationY: 0 },
   carcharodontosaurus: { targetSize: 9.8, scaleAxis: 'height', rotationY: 0 },
   mammoth: { targetSize: 5.6, scaleAxis: 'height', rotationY: 0 },
   deinotherium: { targetSize: 6.4, scaleAxis: 'height', rotationY: 0 },
@@ -2078,6 +2079,62 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
         bodyPivot.add(auraShell);
       }
 
+      if (acc.evolutionCrystals) {
+        // EVOLUTION GIGA: Sống lưng tinh thể năng lượng tím-lam phát sáng (emissive nhẹ, 0 PointLight!)
+        const crystalVioletMat = new THREE.MeshStandardMaterial({
+          color: 0xc084fc,
+          emissive: 0x9333ea,
+          emissiveIntensity: 1.35,
+          roughness: 0.2,
+          metalness: 0.25,
+          flatShading: false,
+        });
+        const crystalCyanMat = new THREE.MeshStandardMaterial({
+          color: 0x7dd3fc,
+          emissive: 0x0284c7,
+          emissiveIntensity: 1.4,
+          roughness: 0.18,
+          metalness: 0.3,
+          flatShading: false,
+        });
+
+        // 7 gai tinh thể sắc nhọn dọc sống lưng + vảy năng lượng 2 bên vai & hông
+        for (let i = 0; i < 7; i++) {
+          const z = 1.02 - i * 0.36;
+          const y = 0.68 - Math.abs(i - 2) * 0.04;
+          const h = 0.78 - Math.abs(i - 2) * 0.08;
+          const mainShard = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.16 - i * 0.01, 0),
+            i % 2 === 0 ? crystalVioletMat : crystalCyanMat
+          );
+          mainShard.scale.set(0.58, h * 3.1, 0.95);
+          mainShard.position.set(0, y + h * 0.38, z);
+          mainShard.rotation.x = -0.34;
+          markNoCastShadow(mainShard);
+          bodyPivot.add(mainShard);
+
+          if (i < 5) {
+            for (const side of [-1, 1]) {
+              const flankShard = new THREE.Mesh(
+                new THREE.ConeGeometry(0.11 - i * 0.01, 0.56 - i * 0.05, 5),
+                i % 2 === 0 ? crystalCyanMat : crystalVioletMat
+              );
+              flankShard.position.set(side * (0.48 - i * 0.03), y - 0.05, z + 0.03);
+              flankShard.rotation.set(-0.22, 0, -side * 0.52);
+              markNoCastShadow(flankShard);
+              bodyPivot.add(flankShard);
+            }
+          }
+        }
+
+        // Lõi tinh thể ngực phía trước ức
+        const evoCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), crystalCyanMat);
+        evoCore.scale.set(1.1, 0.9, 0.65);
+        evoCore.position.set(0, 0.1, 0.96);
+        markNoCastShadow(evoCore);
+        bodyPivot.add(evoCore);
+      }
+
       if (acc.furMane) {
         for (let i = 0; i < 6; i++) {
           const a = (i / 6) * Math.PI * 2;
@@ -2167,6 +2224,7 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
         const isBoxyApexHead =
           config.id === 'rex' ||
           config.id === 'giganotosaurus' ||
+          config.id === 'evolution_giga' ||
           config.id === 'carcharodontosaurus' ||
           config.id === 'acrocanthosaurus' ||
           config.id === 'apex_sovereign';
@@ -2252,6 +2310,7 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
       const isArmoredTheropod =
         config.id === 'rex' ||
         config.id === 'giganotosaurus' ||
+        config.id === 'evolution_giga' ||
         config.id === 'carcharodontosaurus' ||
         config.id === 'cerberax' ||
         config.saddleItemId === 'saddle_apex' ||
@@ -4738,6 +4797,7 @@ export function buildGlbDinoModel(
       config.id === 'rex' ||
       config.id === 'spinosaurus' ||
       config.id === 'giganotosaurus' ||
+      config.id === 'evolution_giga' ||
       config.saddleItemId === 'saddle_apex' ||
       config.saddleItemId === 'saddle_dragon' ||
       config.saddleItemId === 'saddle_tier2';

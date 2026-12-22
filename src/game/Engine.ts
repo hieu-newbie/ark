@@ -360,9 +360,11 @@ export class Engine {
         y - this.camera.position.y,
         z - this.camera.position.z
       );
-      const maxTremorRange = species === 'titanosaur' ? 65 : 45;
+      const maxTremorRange =
+        species === 'evolution_giga' ? 70 : species === 'titanosaur' ? 65 : 45;
       if (dist <= maxTremorRange) {
-        const baseIntensity = species === 'titanosaur' ? 0.42 : 0.28;
+        const baseIntensity =
+          species === 'evolution_giga' ? 0.46 : species === 'titanosaur' ? 0.42 : 0.28;
         const intensity = baseIntensity * (1 - dist / maxTremorRange);
         this.player.triggerCameraShake(intensity, 0.25);
       }

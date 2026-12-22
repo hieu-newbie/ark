@@ -1413,7 +1413,9 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                     const saddleName = sp.saddleItemId ? ITEMS[sp.saddleItemId].name : null;
 
                     const rarityBadgeClass =
-                      sp.rarity === 'mythic'
+                      sp.rarity === 'super_rare'
+                        ? 'bg-gradient-to-r from-purple-500/35 to-cyan-500/35 text-cyan-100 border-purple-300/70'
+                        : sp.rarity === 'mythic'
                         ? 'bg-fuchsia-500/25 text-fuchsia-200 border-fuchsia-400/50'
                         : sp.rarity === 'rare'
                         ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'

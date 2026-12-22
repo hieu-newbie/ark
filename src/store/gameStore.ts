@@ -1300,6 +1300,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       prev.every(
         (p, i) =>
           p.id === markers[i].id &&
+          p.species === markers[i].species &&
           Math.abs(p.x - markers[i].x) < 1.5 &&
           Math.abs(p.z - markers[i].z) < 1.5 &&
           Math.abs(p.hp - markers[i].hp) < 10

@@ -116,6 +116,7 @@ export type SaddleItemKey =
   | 'rex_saddle'
   | 'spino_saddle'
   | 'giga_saddle'
+  | 'evolution_giga_saddle'
   | 'titanosaur_saddle'
   | 'mythic_apex_saddle';
 
@@ -177,7 +178,7 @@ export type CreatureCategory =
   | 'dragontopia'
   | 'shoulder_pet';
 
-export type CreatureRarity = 'common' | 'uncommon' | 'rare' | 'mythic';
+export type CreatureRarity = 'common' | 'uncommon' | 'rare' | 'mythic' | 'super_rare';
 
 export type CreatureDiet = 'herbivore' | 'carnivore' | 'piscivore' | 'omnivore';
 
@@ -243,6 +244,7 @@ export interface CreatureAccessories {
   woollyBody?: boolean; // Bộ lông cừu trắng dày xốp (Ovis)
   dorsalRockPlates?: boolean; // Các mỏm giáp đá lớn dọc sống lưng (Titanosaur)
   obsidianTitan?: boolean; // Giáp đá hắc diện thạch + vân dung nham phát sáng (Titan Chúa Tể)
+  evolutionCrystals?: boolean; // Sống lưng tinh thể năng lượng tím-xanh lam (Evolution Giga)
 }
 
 export interface CreatureSkillConfig {
@@ -259,6 +261,7 @@ export type DinoSpecies =
   // Sinh Vật Tối Thượng (1) & Chiến đấu Cạn (23)
   | 'apex_sovereign'
   | 'giganotosaurus'
+  | 'evolution_giga'
   | 'carcharodontosaurus'
   | 'rex'
   | 'therizinosaurus'
@@ -745,6 +748,8 @@ export interface CreatureConfig {
   flyStaminaDrainMult?: number;
   wildDamage: number;
   riddenDamage: number;
+  maxBiteDamage?: number; // Trần sát thương cận chiến cứng (vd: 500 cho Evolution Giga)
+  damageReduction?: number; // Tỉ lệ giáp tự nhiên giảm sát thương HP nhận vào (vd: 0.45 cho Evolution Giga)
   attackRange: number;
   detectRange: number;
   radius: number;
@@ -752,6 +757,7 @@ export interface CreatureConfig {
   harvestKinds?: ResourceNodeKind[];
   harvestMultiplier?: number;
   torporDecayPerSec: number;
+  torporFleeThreshold?: number; // Ngưỡng % độ mê bắt đầu hoảng loạn bỏ chạy (mặc định 0.75; Evolution Giga = 0.97)
   supportsTek?: boolean;
   supportsAlpha?: boolean;
   canBeAlpha?: boolean; // false = tuyệt đối không bao giờ đột biến Alpha (Giganotosaurus, Titanosaur)
@@ -1057,6 +1063,7 @@ export interface ActiveDungeonHudState {
 
 export interface WildSovereignMarker {
   id: string;
+  species?: 'apex_sovereign' | 'evolution_giga';
   name: string;
   x: number;
   z: number;

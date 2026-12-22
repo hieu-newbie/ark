@@ -851,6 +851,19 @@ export const ENGRAMS: EngramDefinition[] = [
     iconItemId: 'soothing_balm_x10',
     unlocksRecipes: ['recipe_soothing_balm_x10_bulk'],
   },
+
+  // === LV 65 ===
+  {
+    id: 'evolution_giga_saddle',
+    name: 'Yên Evolution Giga',
+    description:
+      'Yên giáp tinh thể siêu trọng (+55 Giáp) rèn tại Bàn Rèn cho Chúa Tể Tiến Hóa Evolution Giga (2x Giga).',
+    requiredLevel: 65,
+    cost: 6,
+    category: 'saddles',
+    iconItemId: 'evolution_giga_saddle',
+    unlocksRecipes: ['recipe_evolution_giga_saddle'],
+  },
   {
     id: 'shocking_tranq_dart_bulk',
     name: 'Đạn Gây Mê Siêu Cấp (Bó x10)',
@@ -1997,6 +2010,22 @@ export const RECIPES: RecipeDefinition[] = [
       { itemId: 'hide', amount: 45 },
       { itemId: 'metal', amount: 30 },
       { itemId: 'fiber', amount: 25 },
+    ],
+  },
+
+  // === LV 65 ===
+  {
+    id: 'recipe_evolution_giga_saddle',
+    engramId: 'evolution_giga_saddle',
+    outputItemId: 'evolution_giga_saddle',
+    outputQuantity: 1,
+    xpReward: 320,
+    craftTimeMs: 1500,
+    craftedAt: 'smithy',
+    ingredients: [
+      { itemId: 'hide', amount: 60 },
+      { itemId: 'metal', amount: 45 },
+      { itemId: 'fiber', amount: 35 },
     ],
   },
 

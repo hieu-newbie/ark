@@ -1726,8 +1726,12 @@ export class PlayerController {
 
         // Cho phép lội thẳng qua sông nông / eo biển khi mực nước <= maxSafeWadeDepth, hoặc bơi (lưỡng cư), hoặc quay về đất cao hơn!
         if (nextWaterDepth <= maxSafeWadeDepth || cfg.canSwim || nextGround >= curGround) {
-          // Ưu tiên húc đổ cây & tảng đá TRƯỚC bước va chạm đối với Giganotosaurus và Titanosaur
-          if (mount.species === 'giganotosaurus' || mount.species === 'titanosaur') {
+          // Ưu tiên húc đổ cây & tảng đá TRƯỚC bước va chạm đối với Giganotosaurus, Evolution Giga và Titanosaur
+          if (
+            mount.species === 'giganotosaurus' ||
+            mount.species === 'evolution_giga' ||
+            mount.species === 'titanosaur'
+          ) {
             this.dinos.trampleForMountedColossus(mount, dt, speed);
             mount.position.x += stepX;
             mount.position.z += stepZ;
@@ -1786,6 +1790,7 @@ export class PlayerController {
         mount.species === 'rex' ||
         mount.species === 'spinosaurus' ||
         mount.species === 'giganotosaurus' ||
+        mount.species === 'evolution_giga' ||
         mount.species === 'titanosaur' ||
         mount.species === 'brontosaurus' ||
         mount.species === 'dreadnoughtus' ||
@@ -1929,7 +1934,7 @@ export class PlayerController {
     const dist = THREE.MathUtils.clamp(
       baseDistance + dinoHeight * 1.4 + mount.colliderRadius * alphaScale * 0.55,
       6.8,
-      72.0
+      96.0
     );
     const aimDistScale = 1 - this.mountedAimBlend * 0.12;
     const effectiveDist = dist * aimDistScale;

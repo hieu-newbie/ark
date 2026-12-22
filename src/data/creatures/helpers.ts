@@ -54,8 +54,12 @@ export interface CreatureInput {
   description: string;
   hp: number;
   torpor: number;
+  torporDecayPerSec?: number;
+  torporFleeThreshold?: number;
   stamina?: number;
   damage: number;
+  maxBiteDamage?: number;
+  damageReduction?: number;
   speed: number;
   flySpeed?: number;
   sprintFlySpeed?: number;
@@ -265,6 +269,8 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
   const isPassive = (c.tameType ?? 'knockout') === 'passive';
   const tamingPerFeed = c.tamingPerFeedRange
     ? Number(((c.tamingPerFeedRange[0] + c.tamingPerFeedRange[1]) * 0.5).toFixed(1))
+    : c.rarity === 'super_rare'
+    ? 8
     : c.rarity === 'mythic'
     ? 10
     : c.rarity === 'rare'
@@ -364,10 +370,12 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
     wildDamage:
       c.behavior === 'passive'
         ? 0
-        : c.isUltimateBoss
+        : c.isUltimateBoss || c.maxBiteDamage !== undefined
         ? c.damage
         : Math.round(c.damage * 0.72),
     riddenDamage: c.damage,
+    maxBiteDamage: c.maxBiteDamage,
+    damageReduction: c.damageReduction,
     attackRange: Number(
       Math.max(2.6, c.isUltimateBoss ? radius * 1.65 + 4.5 : radius * 2.0 + 1.2).toFixed(1)
     ),
@@ -375,6 +383,8 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
       c.behavior === 'aggressive'
         ? c.isUltimateBoss
           ? 52
+          : c.rarity === 'super_rare'
+          ? 38
           : c.rarity === 'mythic'
           ? 24
           : 16
@@ -385,7 +395,16 @@ export function defineCreature(c: CreatureInput): CreatureConfig {
     height,
     harvestKinds: c.harvestKinds,
     harvestMultiplier: c.harvestMultiplier,
-    torporDecayPerSec: c.rarity === 'mythic' ? 2.6 : c.rarity === 'rare' ? 2.1 : 1.5,
+    torporDecayPerSec:
+      c.torporDecayPerSec ??
+      (c.rarity === 'super_rare'
+        ? 12
+        : c.rarity === 'mythic'
+        ? 2.6
+        : c.rarity === 'rare'
+        ? 2.1
+        : 1.5),
+    torporFleeThreshold: c.torporFleeThreshold,
     supportsTek: c.supportsTek,
     supportsAlpha: c.supportsAlpha ?? resolvedCanBeAlpha,
     canBeAlpha: resolvedCanBeAlpha,

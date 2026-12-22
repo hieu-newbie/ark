@@ -286,6 +286,33 @@ export const Minimap: React.FC<MinimapProps> = ({ onOpenMap, compact = false }) 
         ctx.stroke();
       }
 
+      // Sinh Vật Tối Thượng & Evolution Giga Siêu Hiếm (luôn ghim hướng ở viền Minimap nếu ở xa)
+      for (const sov of wildSovereignMarkers) {
+        const dx = (sov.x - playerPos.x) * scale;
+        const dz = (sov.z - playerPos.z) * scale;
+        const distPx = Math.hypot(dx, dz);
+        let px = half + dx;
+        let py = half + dz;
+        if (distPx > half - 7) {
+          px = half + (dx / distPx) * (half - 7.5);
+          py = half + (dz / distPx) * (half - 7.5);
+        }
+        const isEvo = sov.species === 'evolution_giga';
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5 + pulsePhase * 5, 0, Math.PI * 2);
+        ctx.strokeStyle = isEvo ? '#a855f7' : '#ef4444';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = isEvo ? '#7c3aed' : '#dc2626';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = isEvo ? '#38bdf8' : '#fbbf24';
+        ctx.stroke();
+      }
+
       // Cột sáng Tiếp tế (Supply Drops) có vòng xung sáng nhấp nháy
       for (const drop of supplyDropMarkers) {
         const dx = (drop.x - playerPos.x) * scale;
@@ -834,32 +861,35 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
       ctx.fillText(pt.clamped ? `↗ 🌀 Hầm Ngục` : `🌀 ${dng.name}`, pt.x, pt.y - 13);
     }
 
-    // 4c3. Sinh Vật Tối Thượng Hoang Dã (👑 Titan Chúa Tể 150.000 HP - vương miện đỏ phát sáng!)
+    // 4c3. Sinh Vật Tối Thượng & Evolution Giga Siêu Hiếm Hoang Dã
     ctx.font = '900 11px Inter, system-ui, sans-serif';
     for (const sov of wildSovereignMarkers) {
       const rawX = toPxX(sov.x);
       const rawY = toPxY(sov.z);
       const pt = clampEdge(rawX, rawY, 22);
+      const isEvo = sov.species === 'evolution_giga';
 
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 12 + mapPulse * 7, 0, Math.PI * 2);
-      ctx.strokeStyle = '#ef4444';
-      ctx.globalAlpha = 0.8 * (1 - mapPulse * 0.5);
+      ctx.strokeStyle = isEvo ? '#a855f7' : '#ef4444';
+      ctx.globalAlpha = 0.85 * (1 - mapPulse * 0.5);
       ctx.lineWidth = 2.6;
       ctx.stroke();
       ctx.globalAlpha = 1;
 
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 9, 0, Math.PI * 2);
-      ctx.fillStyle = '#dc2626';
+      ctx.fillStyle = isEvo ? '#6d28d9' : '#dc2626';
       ctx.fill();
       ctx.lineWidth = 2;
-      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeStyle = isEvo ? '#38bdf8' : '#fbbf24';
       ctx.stroke();
 
-      ctx.fillStyle = '#fef08a';
+      ctx.fillStyle = isEvo ? '#e0f2fe' : '#fef08a';
       ctx.fillText(
-        `👑 Titan Chúa Tể (${Math.round(sov.hp / 1000)}k HP)`,
+        isEvo
+          ? `🧬 Evolution Giga (${Math.round(sov.hp / 1000)}k HP)`
+          : `👑 Titan Chúa Tể (${Math.round(sov.hp / 1000)}k HP)`,
         pt.x,
         pt.y - 16
       );
@@ -1125,9 +1155,14 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
                 <span className="inline-block h-3 w-3 rounded-full bg-purple-700 border-2 border-amber-400" />
                 Hầm Ngục ({dungeonPortalMarkers.length})
               </span>
-              {wildSovereignMarkers.length > 0 && (
+              {wildSovereignMarkers.some((m) => m.species !== 'evolution_giga') && (
                 <span className="inline-flex items-center gap-1.5 text-amber-300 font-bold">
-                  👑 Titan Chúa Tể ({wildSovereignMarkers.length})
+                  👑 Titan Chúa Tể ({wildSovereignMarkers.filter((m) => m.species !== 'evolution_giga').length})
+                </span>
+              )}
+              {wildSovereignMarkers.some((m) => m.species === 'evolution_giga') && (
+                <span className="inline-flex items-center gap-1.5 text-purple-300 font-bold">
+                  🧬 Evolution Giga ({wildSovereignMarkers.filter((m) => m.species === 'evolution_giga').length})
                 </span>
               )}
               <span className="inline-flex items-center gap-1.5">
@@ -1188,23 +1223,31 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ onClose }) => {
             })}
 
             {wildSovereignMarkers.length > 0 && (
-              <div className="rounded-2xl border border-red-400/75 bg-gradient-to-r from-red-950/60 to-amber-950/50 p-2.5">
+              <div className="rounded-2xl border border-purple-400/65 bg-gradient-to-r from-red-950/60 via-purple-950/55 to-sky-950/50 p-2.5">
                 <div className="text-xs font-black text-amber-300 mb-1.5">
-                  👑 SINH VẬT TỐI THƯỢNG ĐANG XUẤT HIỆN! (150.000 HP)
+                  👑 SINH VẬT TỐI THƯỢNG &amp; 🧬 EVOLUTION GIGA ĐANG XUẤT HIỆN!
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {wildSovereignMarkers.map((sov) => (
-                    <button
-                      type="button"
-                      key={sov.id}
-                      onClick={() => handleJumpTo(sov.x, sov.z)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/60 bg-red-900/70 px-2.5 py-1 text-[11px] font-extrabold text-amber-100 hover:bg-red-800/80 cursor-pointer"
-                    >
-                      <span>
-                        👑 {sov.name} ({Math.round(sov.x)}, {Math.round(sov.z)}) • {sov.hp.toLocaleString('vi-VN')} HP
-                      </span>
-                    </button>
-                  ))}
+                  {wildSovereignMarkers.map((sov) => {
+                    const isEvo = sov.species === 'evolution_giga';
+                    return (
+                      <button
+                        type="button"
+                        key={sov.id}
+                        onClick={() => handleJumpTo(sov.x, sov.z)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold cursor-pointer ${
+                          isEvo
+                            ? 'border-cyan-300/70 bg-purple-900/75 text-cyan-100 hover:bg-purple-800/85'
+                            : 'border-amber-400/60 bg-red-900/70 text-amber-100 hover:bg-red-800/80'
+                        }`}
+                      >
+                        <span>
+                          {isEvo ? '🧬' : '👑'} {sov.name} ({Math.round(sov.x)}, {Math.round(sov.z)}) •{' '}
+                          {sov.hp.toLocaleString('vi-VN')} HP
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

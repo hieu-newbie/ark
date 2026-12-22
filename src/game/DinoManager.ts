@@ -260,6 +260,7 @@ const GIANT_FOOTSTEP_SPECIES = new Set<DinoSpecies>([
   'rex',
   'spinosaurus',
   'giganotosaurus',
+  'evolution_giga',
   'titanosaur',
   'brontosaurus',
   'dreadnoughtus',
@@ -323,7 +324,7 @@ export class DinoManager {
     x: number,
     y: number,
     z: number,
-    species: 'giganotosaurus' | 'titanosaur'
+    species: 'giganotosaurus' | 'titanosaur' | 'evolution_giga'
   ) => void;
   public onTrampleDebris?: (
     x: number,
@@ -518,9 +519,15 @@ export class DinoManager {
     const out: WildSovereignMarker[] = [];
     for (let i = 0; i < this.dinos.length; i++) {
       const d = this.dinos[i];
-      if (d.species === 'apex_sovereign' && !d.tamed && d.aiState !== 'dead' && d.hp > 0) {
+      if (
+        (d.species === 'apex_sovereign' || d.species === 'evolution_giga') &&
+        !d.tamed &&
+        d.aiState !== 'dead' &&
+        d.hp > 0
+      ) {
         out.push({
           id: d.id,
+          species: d.species,
           name: d.displayName,
           x: d.position.x,
           z: d.position.z,
@@ -530,6 +537,12 @@ export class DinoManager {
       }
     }
     return out;
+  }
+
+  /** Trần sát thương cận chiến cứng theo cấu hình loài (Evolution Giga tối đa 500 ST mỗi cú cắn ở mọi cấp độ & buff) */
+  private applyBiteDamageCap(species: DinoSpecies, rawDmg: number): number {
+    const cap = DINO_SPECIES[species]?.maxBiteDamage;
+    return cap !== undefined ? Math.min(cap, rawDmg) : rawDmg;
   }
 
   private setApexSovereignEnrageVisuals(dino: DinoEntity): void {
@@ -659,9 +672,10 @@ export class DinoManager {
 
   private rollVariant(species: DinoSpecies): DinoVariant {
     const cfg = DINO_SPECIES[species];
-    // Tuyệt đối loại trừ Giganotosaurus, Titanosaur và mọi loài canBeAlpha === false khỏi đột biến Alpha
+    // Tuyệt đối loại trừ Giganotosaurus, Evolution Giga, Titanosaur và mọi loài canBeAlpha === false khỏi đột biến Alpha
     if (
       species === 'giganotosaurus' ||
+      species === 'evolution_giga' ||
       species === 'titanosaur' ||
       cfg.canBeAlpha === false
     ) {
@@ -718,6 +732,36 @@ export class DinoManager {
             .triggerSovereignAlert(
               '⚠️ Địa chấn rung chuyển! Sinh Vật Tối Thượng (150.000 HP) đã xuất hiện ở vùng đất này!',
               8500
+            );
+          return true;
+        }
+      }
+    }
+
+    // Cơ hội SIÊU HIẾM (~0.4%) sinh Evolution Giga (2x Giga, 230.000+ HP, có thể thuần hóa) ngoài xa > 600m (tối đa 1 con hoang dã)
+    if (distOrigin > 600 && Math.random() < 0.004) {
+      const hasWildEvoGiga = this.dinos.some(
+        (d) => d.species === 'evolution_giga' && !d.tamed && d.aiState !== 'dead'
+      );
+      if (!hasWildEvoGiga) {
+        for (let t = 0; t < 8; t++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dSpawn = 85 + Math.random() * 60;
+          const sx = playerPos.x + Math.cos(ang) * dSpawn;
+          const sz = playerPos.z + Math.sin(ang) * dSpawn;
+          if (Math.hypot(sx, sz) <= 600) continue;
+          const sBiome = getBiomeAt(sx, sz);
+          if (sBiome !== 'desert' && sBiome !== 'snow' && sBiome !== 'jungle') continue;
+          const sy = this.world.getTerrainHeight(sx, sz);
+          if (sy < 1.8) continue;
+          const evoLv = Math.max(1, Math.min(100, 1 + Math.floor(Math.random() * 100)));
+          const evo = this.spawnDinoAt('evolution_giga', sx, sy, sz, evoLv, 'normal');
+          soundManager.playSeismicRoar(evo.position);
+          useGameStore
+            .getState()
+            .triggerSovereignAlert(
+              `🧬 Cảnh báo Siêu Hiếm! Evolution Giga (Cấp ${evoLv} • ${evo.maxHp.toLocaleString('vi-VN')} HP) đã xuất hiện ở vùng đất này!`,
+              9500
             );
           return true;
         }
@@ -863,7 +907,8 @@ export class DinoManager {
       }
 
       const dist = Math.hypot(d.position.x - playerPos.x, d.position.z - playerPos.z);
-      const despawnLimit = d.species === 'apex_sovereign' ? 460 : DESPAWN_RADIUS;
+      const despawnLimit =
+        d.species === 'apex_sovereign' || d.species === 'evolution_giga' ? 460 : DESPAWN_RADIUS;
       if (dist > despawnLimit) {
         this.removeDinoOnly(d);
       }
@@ -2282,10 +2327,13 @@ export class DinoManager {
       return true;
     }
 
-    // Doedicurus tự cuộn tròn tăng 70% kháng sát thương khi HP < 35%
+    // Doedicurus tự cuộn tròn tăng 70% kháng sát thương khi HP < 35%, và Giáp tự nhiên (Evolution Giga -45% ST)
     let effectiveDamage = hpDamage;
     if (dino.species === 'doedicurus' && dino.isCurled) {
-      effectiveDamage = Math.max(1, Math.round(hpDamage * 0.3));
+      effectiveDamage = Math.max(1, Math.round(effectiveDamage * 0.3));
+    }
+    if (cfg.damageReduction && cfg.damageReduction > 0 && effectiveDamage > 0) {
+      effectiveDamage = Math.max(1, Math.round(effectiveDamage * (1 - cfg.damageReduction)));
     }
 
     dino.hp = Math.max(0, dino.hp - effectiveDamage);
@@ -2414,7 +2462,9 @@ export class DinoManager {
       }
 
       const baseXp =
-        dino.species === 'giganotosaurus' || dino.species === 'titanosaur'
+        dino.species === 'evolution_giga'
+          ? 600
+          : dino.species === 'giganotosaurus' || dino.species === 'titanosaur'
           ? 120
           : dino.species === 'rex' ||
             dino.species === 'spinosaurus' ||
@@ -2521,12 +2571,13 @@ export class DinoManager {
       return true;
     }
 
-    // Cơ chế Phase 3.6: Khi torpor >= 75% maxTorpor -> hoảng loạn bỏ chạy (torpor_flee) bất kể hung dữ hay không!
+    // Cơ chế Phase 3.6 + Evolution Giga: mặc định >= 75% bỏ chạy, riêng Evolution Giga chỉ bỏ chạy từ >= 97%!
+    const fleeThreshold = cfg.torporFleeThreshold ?? 0.75;
     if (
       dino.variant !== 'alpha' &&
       cfg.tameType === 'knockout' &&
       dino.aiState !== 'unconscious' &&
-      dino.torpor / dino.maxTorpor >= 0.75
+      dino.torpor / dino.maxTorpor >= fleeThreshold
     ) {
       if (dino.aiState !== 'torpor_flee') {
         dino.aiState = 'torpor_flee';
@@ -4004,8 +4055,11 @@ export class DinoManager {
     return true;
   }
 
-  /** Hồi chiêu tấn công khi cưỡi theo kích cỡ loài: 0.6s (nhỏ/nhanh), 0.9s (Trike/Theri/lớn), 1.1s (Rex/Spino/Giga/Apex) */
+  /** Hồi chiêu tấn công khi cưỡi theo kích cỡ loài: 0.6s (nhỏ/nhanh), 0.72s (Evolution Giga), 0.9s (Trike/Theri/lớn), 1.1s (Rex/Spino/Giga/Apex) */
   public getMountAttackCooldown(species: DinoSpecies): number {
+    if (species === 'evolution_giga') {
+      return 0.72;
+    }
     const cfg = DINO_SPECIES[species];
     if (
       species === 'rex' ||
@@ -4464,12 +4518,13 @@ export class DinoManager {
     const rageMult = cfg.hasRage ? 1 + (dino.rage / 100) * 0.45 : 1.0;
     const saddleDmgBonus =
       dino.hasSaddle && dino.equippedSaddle ? ITEMS[dino.equippedSaddle]?.mountDamageBonus ?? 0 : 0;
-    const finalDamage = Math.max(
+    const rawRiddenDamage = Math.max(
       8,
       Math.round(
         cfg.riddenDamage * levelMult * waterMult * rallyMult * rageMult * (1 + saddleDmgBonus)
       )
     );
+    const finalDamage = this.applyBiteDamageCap(dino.species, rawRiddenDamage);
 
     const mountAlpha = dino.variant === 'alpha' ? 1.15 : 1;
     const mountRadius = dino.colliderRadius * mountAlpha;
@@ -4479,12 +4534,14 @@ export class DinoManager {
       dino.species === 'rex' ||
       dino.species === 'spinosaurus' ||
       dino.species === 'giganotosaurus' ||
+      dino.species === 'evolution_giga' ||
       dino.species === 'titanosaur' ||
       dino.species === 'ankylosaurus' ||
       dino.species === 'stegosaurus';
     const knockbackPower =
       dino.species === 'titanosaur' ||
       dino.species === 'giganotosaurus' ||
+      dino.species === 'evolution_giga' ||
       dino.species === 'rex' ||
       dino.species === 'spinosaurus' ||
       dino.species === 'brontosaurus' ||
@@ -5406,13 +5463,16 @@ export class DinoManager {
         dino.targetAltitude = Math.max(combatTarget.position.y + 1.2, 2.5);
       }
       if (dino.attackCooldown <= 0) {
-        dino.attackCooldown = 1.15;
+        dino.attackCooldown = dino.species === 'evolution_giga' ? 0.72 : 1.15;
         dino.attackAnimTimer = 0.36;
         const baseDmg = Math.max(10, cfg.riddenDamage || cfg.wildDamage || 16);
         const rallyBoost = dino.rallyBuffTimer > 0 ? 1.25 : 1.0;
         const spinoBoost =
           dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
-        const finalDmg = Math.round(baseDmg * rallyBoost * spinoBoost);
+        const finalDmg = this.applyBiteDamageCap(
+          dino.species,
+          Math.round(baseDmg * rallyBoost * spinoBoost)
+        );
         dino.lastCombatTime = this.currentElapsed;
         dino.isRegeneratingHp = false;
         dino.regenBoosted = false;
@@ -5698,10 +5758,16 @@ export class DinoManager {
       const spinoBoost =
         attacker.species === 'spinosaurus' && attacker.waterBuffTimer > 0 ? 1.25 : 1.0;
       const wildLevelBoost = aCfg.isUltimateBoss ? 1.0 : 1 + (attacker.level - 1) * 0.015;
-      let dmg = Math.max(6, Math.round(aCfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost));
+      let dmg = this.applyBiteDamageCap(
+        attacker.species,
+        Math.max(6, Math.round(aCfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost))
+      );
 
       if (victim.species === 'doedicurus' && victim.isCurled) {
         dmg = Math.max(1, Math.round(dmg * 0.3));
+      }
+      if (vCfg.damageReduction && vCfg.damageReduction > 0 && dmg > 0) {
+        dmg = Math.max(1, Math.round(dmg * (1 - vCfg.damageReduction)));
       }
 
       // Áp dụng Giáp Yên cưỡi giảm sát thương nhận vào cho thú đã thuần hóa
@@ -6008,10 +6074,11 @@ export class DinoManager {
         dino.torpor > 0 &&
         dino.lastTorporHitTimer > 5
       ) {
-        dino.torpor = Math.max(0, dino.torpor - 1.3 * dt);
+        const awakeDecay = Math.max(1.3, cfg.torporDecayPerSec * 0.45);
+        dino.torpor = Math.max(0, dino.torpor - awakeDecay * dt);
       }
 
-      // Kiểm tra chuyển vào/thoát trạng thái hoảng loạn bỏ chạy (Torpor Flee: >=75% chạy, <65% hết chạy)
+      // Kiểm tra chuyển vào/thoát trạng thái hoảng loạn bỏ chạy (Mặc định >=75%/<65%; Evolution Giga >=97%/<90%)
       if (
         !dino.tamed &&
         dino.variant !== 'alpha' &&
@@ -6021,11 +6088,15 @@ export class DinoManager {
         dino.aiState !== 'carried'
       ) {
         const torporRatio = dino.torpor / dino.maxTorpor;
-        if (torporRatio >= 0.75) {
+        const fleeThreshold = cfg.torporFleeThreshold ?? 0.75;
+        const calmThreshold = cfg.torporFleeThreshold
+          ? Math.max(0.65, cfg.torporFleeThreshold - 0.07)
+          : 0.65;
+        if (torporRatio >= fleeThreshold) {
           dino.aiState = 'torpor_flee';
           dino.wildTargetId = null;
           dino.aggroTargetType = 'none';
-        } else if (dino.aiState === 'torpor_flee' && torporRatio < 0.65) {
+        } else if (dino.aiState === 'torpor_flee' && torporRatio < calmThreshold) {
           const resumePlayer = cfg.behavior === 'aggressive' && !playerDead;
           dino.aiState = resumePlayer ? 'chase' : 'wander';
           dino.aggroTargetType = resumePlayer ? 'player' : 'none';
@@ -6359,14 +6430,17 @@ export class DinoManager {
             }
             // Chỉ tung đòn cắn khi mục tiêu nằm trong góc phía trước đầu (~140°)
             if (dotP >= 0.35 && dino.attackCooldown <= 0) {
-              dino.attackCooldown = 1.4;
+              dino.attackCooldown = dino.species === 'evolution_giga' ? 0.85 : 1.4;
               dino.attackAnimTimer = 0.4;
               const alphaBoost = dino.variant === 'alpha' ? 2.0 : 1.0;
               const spinoBoost =
                 dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
               const wildLevelBoost = cfg.isUltimateBoss ? 1.0 : 1 + (dino.level - 1) * 0.015;
               onDamagePlayer(
-                Math.round(cfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost),
+                this.applyBiteDamageCap(
+                  dino.species,
+                  Math.round(cfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost)
+                ),
                 dino.displayName
               );
               soundManager.playDinoVocal(dino.species, 'bite', {
@@ -6414,7 +6488,7 @@ export class DinoManager {
                 dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(ox, oz), dt * 1.45);
               }
               if (dotO >= 0.35 && dino.attackCooldown <= 0) {
-                dino.attackCooldown = 1.4;
+                dino.attackCooldown = dino.species === 'evolution_giga' ? 0.85 : 1.4;
                 dino.attackAnimTimer = 0.4;
                 applyWildDinoAttack(dino, closeOther);
               }
@@ -6516,7 +6590,7 @@ export class DinoManager {
               dino.aiState = 'attack';
               dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(px, pz), dt * 8);
               if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
-                dino.attackCooldown = 1.35;
+                dino.attackCooldown = dino.species === 'evolution_giga' ? 0.85 : 1.35;
                 dino.attackAnimTimer = 0.4;
                 applyWildDinoAttack(dino, prey);
                 // Titanosaur phản công dậm chân địa chấn: khi đang đánh nhau với quái hoang khác -> tuyệt đối KHÔNG gây sát thương lan cho người chơi!
@@ -6621,14 +6695,17 @@ export class DinoManager {
             dino.aiState = 'attack';
             dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 8);
             if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
-              dino.attackCooldown = 1.35;
+              dino.attackCooldown = dino.species === 'evolution_giga' ? 0.85 : 1.35;
               dino.attackAnimTimer = 0.36;
               const alphaBoost = dino.variant === 'alpha' ? 2.0 : 1.0;
               const spinoBoost =
                 dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
               const wildLevelBoost = cfg.isUltimateBoss ? 1.0 : 1 + (dino.level - 1) * 0.015;
               onDamagePlayer(
-                Math.round(cfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost),
+                this.applyBiteDamageCap(
+                  dino.species,
+                  Math.round(cfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost)
+                ),
                 dino.displayName
               );
               soundManager.playDinoVocal(dino.species, 'bite', {
@@ -7063,15 +7140,19 @@ export class DinoManager {
           }
         }
 
-        // ƯU TIÊN HÚC ĐỔ CÂY/ĐÁ TRƯỚC KHI XÉT VA CHẠM cho Giganotosaurus (4.5m) & Titanosaur (7.0m)!
-        if (dino.species === 'giganotosaurus' || dino.species === 'titanosaur') {
+        // ƯU TIÊN HÚC ĐỔ CÂY/ĐÁ TRƯỚC KHI XÉT VA CHẠM cho Giganotosaurus (4.5m), Titanosaur (7.0m) & Evolution Giga (8.5m)!
+        const isColossusWalker =
+          dino.species === 'giganotosaurus' ||
+          dino.species === 'evolution_giga' ||
+          dino.species === 'titanosaur';
+        if (isColossusWalker) {
           this.tickColossusTrample(dino, dt, moveSpeed);
         }
 
         const stepX = moveX * moveSpeed * dt;
         const stepZ = moveZ * moveSpeed * dt;
         if (!dino.isFlying && cfg.habitat !== 'aquatic') {
-          if (dino.species === 'giganotosaurus' || dino.species === 'titanosaur') {
+          if (isColossusWalker) {
             dino.position.x += stepX;
             dino.position.z += stepZ;
           } else {
@@ -7321,7 +7402,13 @@ export class DinoManager {
   }
 
   private tickColossusTrample(dino: DinoEntity, dt: number, moveSpeed: number): void {
-    if (dino.species !== 'giganotosaurus' && dino.species !== 'titanosaur') return;
+    if (
+      dino.species !== 'giganotosaurus' &&
+      dino.species !== 'evolution_giga' &&
+      dino.species !== 'titanosaur'
+    ) {
+      return;
+    }
     if (dino.aiState === 'dead' || dino.aiState === 'unconscious' || dino.isFlying) return;
     // Co-op Client chỉ tự càn quét khi đang trực tiếp cưỡi thú đó (còn thú hoang/thú khác do Host đồng bộ)
     const isLocalRidden = dino.aiState === 'ridden';
@@ -7331,7 +7418,8 @@ export class DinoManager {
     if (moveSpeed <= 0.5 || dino.trampleCooldown > 0) return;
     dino.trampleCooldown = 0.12;
 
-    const trampleRadius = dino.species === 'titanosaur' ? 7.0 : 4.5;
+    const trampleRadius =
+      dino.species === 'evolution_giga' ? 8.5 : dino.species === 'titanosaur' ? 7.0 : 4.5;
     const res = this.world.trampleResourcesInRadius(
       dino.position,
       trampleRadius,
@@ -7477,7 +7565,10 @@ export class DinoManager {
     }
 
     // Bụi đất tung lên (hoặc bọt nước khi lội) + Rung chấn bước chân cho Giganotosaurus (45m) & Titanosaur (65m)
-    const isColossus = dino.species === 'giganotosaurus' || dino.species === 'titanosaur';
+    const isColossus =
+      dino.species === 'giganotosaurus' ||
+      dino.species === 'evolution_giga' ||
+      dino.species === 'titanosaur';
     const minStepSpeed = isColossus ? 0.5 : 1.2;
     if (
       !isDown &&
@@ -7501,12 +7592,15 @@ export class DinoManager {
             ? 'sand'
             : 'grass';
         if (isColossus) {
-          soundManager.playColossusFootstep(dino.position, dino.species === 'titanosaur');
+          soundManager.playColossusFootstep(
+            dino.position,
+            dino.species === 'titanosaur' || dino.species === 'evolution_giga'
+          );
           this.onColossusFootstepTremor?.(
             dino.position.x,
             cachedGroundY,
             dino.position.z,
-            dino.species as 'giganotosaurus' | 'titanosaur'
+            dino.species as 'giganotosaurus' | 'titanosaur' | 'evolution_giga'
           );
         } else {
           soundManager.playFootstep(stepSurface, 'giant_dino', dino.position);
