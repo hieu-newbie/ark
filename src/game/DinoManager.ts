@@ -407,8 +407,10 @@ export class DinoManager {
     maxDist = ACTIVE_SPAWN_RADIUS
   ): boolean {
     const safeSpawn = this.world.getSafeSpawnPoint();
+    // Giới hạn nghiêm ngặt tối đa 12 lần thử/khung hình để không bao giờ treo CPU giữa đại dương
+    const MAX_ATTEMPTS = 12;
 
-    for (let attempt = 0; attempt < 36; attempt++) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const angle = Math.random() * Math.PI * 2;
       const dist = minDist + Math.random() * (maxDist - minDist);
       const cx = playerPos.x + Math.cos(angle) * dist;
@@ -498,12 +500,37 @@ export class DinoManager {
       }
     }
 
-    // Luôn duy trì 22–28 sinh vật hoang dã quanh người chơi đúng Biome hiện tại (40–180 đơn vị)
-    if (wildNear < TARGET_WILD_MIN) {
-      const batch = Math.min(3, TARGET_WILD_MAX - wildNear);
-      for (let k = 0; k < batch; k++) {
-        this.spawnOneAroundPlayer(playerPos, 40, ACTIVE_SPAWN_RADIUS);
-      }
+    // Luôn duy trì 22–28 sinh vật hoang dã quanh người chơi (tối đa 1 con/nhịp để không giật khung hình)
+    if (wildNear < TARGET_WILD_MIN || (wildNear < TARGET_WILD_MAX && Math.random() < 0.35)) {
+      this.spawnOneAroundPlayer(playerPos, 40, ACTIVE_SPAWN_RADIUS);
+    }
+  }
+
+  /** Thu thập nguồn sáng của quái Alpha / thú phát sáng gần người chơi để cấp vào Fixed 4-PointLight Pool */
+  public collectActiveLightSources(
+    playerPos: THREE.Vector3,
+    out: Array<{ x: number; y: number; z: number; color: number; intensity: number; distance: number; priority: number }>
+  ): void {
+    const maxDistSq = 38 * 38;
+    for (let i = 0; i < this.dinos.length; i++) {
+      const d = this.dinos[i];
+      if (d.hp <= 0 || d.aiState === 'dead' || d.aiState === 'shoulder') continue;
+      const isAlpha = d.variant === 'alpha';
+      const isLure = !isAlpha && d.species === 'bulbdog';
+      if (!isAlpha && !isLure) continue;
+      const dx = d.position.x - playerPos.x;
+      const dz = d.position.z - playerPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > maxDistSq) continue;
+      out.push({
+        x: d.position.x,
+        y: d.position.y + Math.max(1.2, d.actualHeight * 0.65),
+        z: d.position.z,
+        color: isAlpha ? 0xff2622 : 0x38bdf8,
+        intensity: isAlpha ? 3.0 : 2.1,
+        distance: isAlpha ? Math.max(16, Math.min(34, d.actualHeight * 3.4)) : 15,
+        priority: (isAlpha ? 150 : 120) - Math.sqrt(dSq),
+      });
     }
   }
 

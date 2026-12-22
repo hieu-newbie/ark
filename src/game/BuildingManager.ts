@@ -51,7 +51,6 @@ export interface PlacedBuilding {
   doorPivotL?: THREE.Group;
   doorPivotR?: THREE.Group;
   flameGroup?: THREE.Object3D;
-  fireLight?: THREE.PointLight;
 }
 
 interface BuildParticle {
@@ -236,7 +235,6 @@ export class BuildingManager {
     doorPivotL?: THREE.Group;
     doorPivotR?: THREE.Group;
     flameGroup?: THREE.Object3D;
-    fireLight?: THREE.PointLight;
   } {
     const group = new THREE.Group();
     const tex = getProceduralTextures();
@@ -443,14 +441,8 @@ export class BuildingManager {
       flameGroup.add(outerFlame, innerFlame);
       flameGroup.visible = isGhost;
       group.add(flameGroup);
-
-      let fireLight: THREE.PointLight | undefined;
-      if (!isGhost) {
-        fireLight = new THREE.PointLight(0xff8433, 0, 17);
-        fireLight.position.set(0, 1.05, 0);
-        group.add(fireLight);
-      }
-      return { group, flameGroup, fireLight };
+      // Ánh sáng thực thời của Lửa trại được cấp từ Light Pool 4 PointLight cố định trong Engine.ts (0 biên dịch lại shader!)
+      return { group, flameGroup };
     }
 
     // === 6. LÒ NUNG ĐÁ (REFINING FORGE — CÓ ÁNH LỬA + POINTLIGHT KHI ĐANG NUNG) ===
@@ -475,14 +467,8 @@ export class BuildingManager {
       flameGroup.add(ember, core);
       flameGroup.visible = isGhost;
       group.add(base, chimney, firebox, flameGroup);
-
-      let fireLight: THREE.PointLight | undefined;
-      if (!isGhost) {
-        fireLight = new THREE.PointLight(0xff6b22, 0, 19);
-        fireLight.position.set(0, 1.1, 1.25);
-        group.add(fireLight);
-      }
-      return { group, flameGroup, fireLight };
+      // Ánh sáng thực thời của Lò nung được cấp từ Light Pool 4 PointLight cố định trong Engine.ts
+      return { group, flameGroup };
     }
 
     // === 7. RƯƠNG GỖ (STORAGE BOX 20 Ô) ===
@@ -963,7 +949,6 @@ export class BuildingManager {
     if (built.doorPivotL) built.doorPivotL.rotation.y = initialDoorAngle;
     if (built.doorPivotR) built.doorPivotR.rotation.y = -initialDoorAngle;
     if (built.flameGroup) built.flameGroup.visible = opts.isLit;
-    if (built.fireLight) built.fireLight.intensity = opts.isLit ? 3.2 : 0;
 
     this.group.add(built.group);
 
@@ -983,7 +968,6 @@ export class BuildingManager {
       doorPivotL: built.doorPivotL,
       doorPivotR: built.doorPivotR,
       flameGroup: built.flameGroup,
-      fireLight: built.fireLight,
     };
 
     this.buildings.push(entity);
@@ -1280,7 +1264,6 @@ export class BuildingManager {
     if (b.isLit) {
       b.isLit = false;
       if (b.flameGroup) b.flameGroup.visible = false;
-      if (b.fireLight) b.fireLight.intensity = 0;
       store.pushNotice(`Đã tắt lửa ${ITEMS[b.kind].name}`);
       this.refreshActiveStationSnapshot(b);
       this.onBuildingStateChanged?.(this.serializeSingleBuilding(b));
@@ -1298,7 +1281,6 @@ export class BuildingManager {
 
     b.isLit = true;
     if (b.flameGroup) b.flameGroup.visible = true;
-    if (b.fireLight) b.fireLight.intensity = b.kind === 'refining_forge' ? 3.8 : 3.2;
     this.spawnParticles(b.position, 0xf97316, 6);
     store.pushNotice(`Đã đốt lửa ${ITEMS[b.kind].name}!`);
     this.refreshActiveStationSnapshot(b);
@@ -1327,6 +1309,34 @@ export class BuildingManager {
     const store = useGameStore.getState();
     if (store.activeStationId === b.id) {
       store.setActiveStationSnapshot(this.toStationSnapshot(b));
+    }
+  }
+
+  /** Thu thập các Lửa trại & Lò nung đang cháy gần người chơi để cấp vào Fixed PointLight Pool */
+  public collectActiveLightSources(
+    playerPos: THREE.Vector3,
+    elapsed: number,
+    out: Array<{ x: number; y: number; z: number; color: number; intensity: number; distance: number; priority: number }>
+  ): void {
+    const maxDistSq = 44 * 44;
+    for (let i = 0; i < this.buildings.length; i++) {
+      const b = this.buildings[i];
+      if (!b.isLit || (b.kind !== 'campfire' && b.kind !== 'refining_forge')) continue;
+      const dx = b.position.x - playerPos.x;
+      const dz = b.position.z - playerPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > maxDistSq) continue;
+      const isForge = b.kind === 'refining_forge';
+      const flick = Math.sin(elapsed * 14 + i) * 0.45;
+      out.push({
+        x: b.position.x,
+        y: b.position.y + 1.15,
+        z: b.position.z,
+        color: isForge ? 0xff6b22 : 0xff8433,
+        intensity: (isForge ? 3.8 : 3.2) + flick,
+        distance: isForge ? 20 : 18,
+        priority: 200 - Math.sqrt(dSq),
+      });
     }
   }
 
@@ -1490,7 +1500,6 @@ export class BuildingManager {
             b.isLit = false;
             b.processTimer = 0;
             if (b.flameGroup) b.flameGroup.visible = false;
-            if (b.fireLight) b.fireLight.intensity = 0;
           }
         }
 
@@ -1545,17 +1554,11 @@ export class BuildingManager {
             }
           }
 
-          // Hiệu ứng lửa cháy & ánh sáng nhấp nháy ấm áp
+          // Hiệu ứng lửa cháy ấm áp (PointLight thực thời lấy từ Fixed Light Pool của Engine)
           if (b.flameGroup && inView) {
             b.flameGroup.visible = true;
             const flick = 1 + Math.sin(this.elapsed * 16 + i) * 0.14;
             b.flameGroup.scale.set(flick, 1 + Math.cos(this.elapsed * 21 + i) * 0.2, flick);
-          }
-          if (b.fireLight) {
-            const baseInt = b.kind === 'refining_forge' ? 3.8 : 3.2;
-            b.fireLight.intensity = inView
-              ? baseInt + Math.sin(this.elapsed * 14 + i) * 0.45
-              : 0;
           }
         }
       }
@@ -1650,7 +1653,6 @@ export class BuildingManager {
     b.processTimer = Number(sb.processProgress) || 0;
     b.inventory = Array.isArray(sb.inventory) ? sb.inventory.map((it) => ({ ...it })) : [];
     if (b.flameGroup) b.flameGroup.visible = b.isLit;
-    if (b.fireLight) b.fireLight.intensity = b.isLit ? 3.2 : 0;
     this.refreshActiveStationSnapshot(b);
   }
 

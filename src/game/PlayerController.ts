@@ -117,6 +117,12 @@ export class PlayerController {
   private holdDismantleTimer = 0;
   private lastRespawnNonce = 0;
   private lastDinoHudSync = 0;
+  // Tích lũy biến thiên chỉ số sinh tồn để chỉ đẩy sang React HUD tối đa 10 lần/giây (100ms), KHÔNG gọi setState 60Hz!
+  private survivalSyncAcc = 0;
+  private pendingStaminaDelta = 0;
+  private pendingFoodDelta = 0;
+  private pendingWaterDelta = 0;
+  private pendingHpDelta = 0;
 
   private readonly world: World;
   private readonly dinos: DinoManager;
@@ -507,6 +513,11 @@ export class PlayerController {
     this.swingTimer = 0;
     this.pendingMeleeHit = null;
     this.mountFootstepAcc = 0;
+    this.survivalSyncAcc = 0;
+    this.pendingStaminaDelta = 0;
+    this.pendingFoodDelta = 0;
+    this.pendingWaterDelta = 0;
+    this.pendingHpDelta = 0;
     this.camera.fov = 68;
     this.camera.updateProjectionMatrix();
     this.world.ensureChunksAround(this.position.x, this.position.z);
@@ -819,7 +830,7 @@ export class PlayerController {
       prevBoatId !== nextBoatId ||
       prevDropId !== nextDropId ||
       prevObeliskId !== nextObeliskId ||
-      this.elapsed - this.lastDinoHudSync >= 0.08
+      this.elapsed - this.lastDinoHudSync >= 0.1
     ) {
       this.lastDinoHudSync = this.elapsed;
       store.setTargetDino(
@@ -1659,22 +1670,22 @@ export class PlayerController {
         validAimedWhileRiding ? validAimedWhileRiding.id : null
       );
     }
-    if (this.elapsed - this.lastDinoHudSync >= 0.08) {
+    if (this.elapsed - this.lastDinoHudSync >= 0.1) {
       this.lastDinoHudSync = this.elapsed;
       store.setTargetDino(
         validAimedWhileRiding
           ? this.dinos.toSnapshot(validAimedWhileRiding, this.position)
           : null
       );
-      store.setInteractableDino(null);
-      store.setInteractablePoop(null);
-      store.setInteractableSupplyDrop(null);
-      store.setInteractableObelisk(null);
-      store.setInteractableBoat(null);
-      store.setInteractableBuilding(null);
-      store.setInteractableTrap(null);
-      store.setTargetHint(null);
-      store.setNearWater(false);
+      if (store.interactableDino) store.setInteractableDino(null);
+      if (store.interactablePoop) store.setInteractablePoop(null);
+      if (store.interactableSupplyDrop) store.setInteractableSupplyDrop(null);
+      if (store.interactableObelisk) store.setInteractableObelisk(null);
+      if (store.interactableBoat) store.setInteractableBoat(null);
+      if (store.interactableBuilding) store.setInteractableBuilding(null);
+      if (store.interactableTrap) store.setInteractableTrap(null);
+      if (store.targetHint) store.setTargetHint(null);
+      if (store.isNearWater) store.setNearWater(false);
       store.setRiddenDinoSnapshot(this.dinos.toSnapshot(mount, this.position));
     }
 
@@ -1791,18 +1802,18 @@ export class PlayerController {
 
     this.torchLight.intensity = 0;
 
-    if (this.elapsed - this.lastDinoHudSync >= 0.08) {
+    if (this.elapsed - this.lastDinoHudSync >= 0.1) {
       this.lastDinoHudSync = this.elapsed;
-      store.setTargetDino(null);
-      store.setInteractableDino(null);
-      store.setInteractablePoop(null);
-      store.setInteractableSupplyDrop(null);
-      store.setInteractableObelisk(null);
-      store.setInteractableBoat(null);
-      store.setInteractableBuilding(null);
-      store.setInteractableTrap(null);
-      store.setTargetHint(null);
-      store.setNearWater(false);
+      if (store.targetDino) store.setTargetDino(null);
+      if (store.interactableDino) store.setInteractableDino(null);
+      if (store.interactablePoop) store.setInteractablePoop(null);
+      if (store.interactableSupplyDrop) store.setInteractableSupplyDrop(null);
+      if (store.interactableObelisk) store.setInteractableObelisk(null);
+      if (store.interactableBoat) store.setInteractableBoat(null);
+      if (store.interactableBuilding) store.setInteractableBuilding(null);
+      if (store.interactableTrap) store.setInteractableTrap(null);
+      if (store.targetHint) store.setTargetHint(null);
+      if (store.isNearWater) store.setNearWater(false);
       store.setMountedBoatSnapshot(this.boats.toBoatSnapshot(boat, this.dinos));
     }
 
@@ -1844,30 +1855,61 @@ export class PlayerController {
     const hotMult = state.tempStatus === 'hot' ? 1.5 : 1.0;
     const drainMult = state.settings.multipliers.foodWaterDrain;
 
-    state.updateStats((prev) => {
-      const staminaDelta = wantsSprint ? -20 * dt : (isMoving ? 10 : 17) * dt;
-      const foodDrain = (wantsSprint ? 0.58 : 0.3) * coldMult * drainMult * dt;
-      const waterDrain = (wantsSprint ? 0.72 : 0.4) * hotMult * drainMult * dt;
+    const staminaDelta = (wantsSprint ? -20 : isMoving ? 10 : 17) * dt;
+    const foodDrain = (wantsSprint ? 0.58 : 0.3) * coldMult * drainMult * dt;
+    const waterDrain = (wantsSprint ? 0.72 : 0.4) * hotMult * drainMult * dt;
 
-      const nextStamina = prev.stamina + staminaDelta - jumpStaminaCost - attackStaminaCost;
-      const nextFood = prev.food - foodDrain;
-      const nextWater = prev.water - waterDrain;
+    this.pendingStaminaDelta += staminaDelta - jumpStaminaCost - attackStaminaCost;
+    this.pendingFoodDelta -= foodDrain;
+    this.pendingWaterDelta -= waterDrain;
 
-      let hpDelta = 0;
-      if (nextFood <= 0) hpDelta -= 3.2 * dt;
-      if (nextWater <= 0) hpDelta -= 3.8 * dt;
-      if (nextFood > 55 && nextWater > 55 && prev.hp < prev.maxHp) {
-        hpDelta += 1.2 * dt;
-      }
+    const estFood = state.stats.food + this.pendingFoodDelta;
+    const estWater = state.stats.water + this.pendingWaterDelta;
+    let hpDelta = 0;
+    if (estFood <= 0) hpDelta -= 3.2 * dt;
+    if (estWater <= 0) hpDelta -= 3.8 * dt;
+    if (estFood > 55 && estWater > 55 && state.stats.hp < state.stats.maxHp) {
+      hpDelta += 1.2 * dt;
+    }
+    this.pendingHpDelta += hpDelta;
+    this.survivalSyncAcc += dt;
 
-      return {
-        ...prev,
-        hp: prev.hp + hpDelta,
-        stamina: nextStamina,
-        food: nextFood,
-        water: nextWater,
-      };
-    });
+    // Chỉ đẩy chỉ số sinh tồn sang React HUD tối đa 10 lần/giây (100ms) hoặc khi có tiêu hao tức thời (nhảy/đánh)
+    const hasInstantAction = jumpStaminaCost > 0 || attackStaminaCost > 0;
+    if (!hasInstantAction && this.survivalSyncAcc < 0.1) return;
+
+    const dHp = this.pendingHpDelta;
+    const dStam = this.pendingStaminaDelta;
+    const dFood = this.pendingFoodDelta;
+    const dWater = this.pendingWaterDelta;
+    this.survivalSyncAcc = 0;
+    this.pendingHpDelta = 0;
+    this.pendingStaminaDelta = 0;
+    this.pendingFoodDelta = 0;
+    this.pendingWaterDelta = 0;
+
+    // Bỏ qua setState nếu mọi chỉ số đã ở trần/đáy và không đổi thực sự
+    const cur = state.stats;
+    const nextHp = Math.max(0, Math.min(cur.maxHp, cur.hp + dHp));
+    const nextStam = Math.max(0, Math.min(cur.maxStamina, cur.stamina + dStam));
+    const nextFood = Math.max(0, Math.min(cur.maxFood, cur.food + dFood));
+    const nextWater = Math.max(0, Math.min(cur.maxWater, cur.water + dWater));
+    if (
+      Math.abs(nextHp - cur.hp) < 0.001 &&
+      Math.abs(nextStam - cur.stamina) < 0.001 &&
+      Math.abs(nextFood - cur.food) < 0.001 &&
+      Math.abs(nextWater - cur.water) < 0.001
+    ) {
+      return;
+    }
+
+    state.updateStats((prev) => ({
+      ...prev,
+      hp: prev.hp + dHp,
+      stamina: prev.stamina + dStam,
+      food: prev.food + dFood,
+      water: prev.water + dWater,
+    }));
   }
 
   private animateLimbs(dt: number, isMoving: boolean, isSprinting: boolean): void {

@@ -297,6 +297,16 @@ export class World {
     return this.chunkManager.getLoadedChunkCount();
   }
 
+  /** Trả về toàn bộ vật liệu dùng chung của 6 quần xã để Engine biên dịch sẵn 1 lần lúc khởi động */
+  public getAllSharedMaterials(): THREE.Material[] {
+    return [
+      this.terrainMaterial,
+      this.contactShadowMat,
+      ...Object.values(this.sharedMats),
+      ...Object.values(this.cachedBushMats),
+    ];
+  }
+
   /**
    * Đổi World Seed (khi Chơi mới, Tải Save hoặc tham gia phòng Co-op) và tải lại toàn bộ chunk liền mạch.
    */

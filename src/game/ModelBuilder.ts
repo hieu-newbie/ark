@@ -116,6 +116,32 @@ const GLB_OVERRIDE_ALIAS: Partial<Record<DinoSpecies, 'spino' | 'ankylo' | 'doed
   giganotosaurus: 'giga',
 };
 
+interface CachedProceduralBox {
+  scaleFactor: number;
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  bodyBaseY: number;
+}
+
+interface CachedGlbBox {
+  scaleFactor: number;
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+}
+
+// Cache kết quả Box3 đúng 1 lần duy nhất cho từng loài (`speciesId`) để tránh gọi `Box3.setFromObject`
+// lặp lại khi sinh nhiều cá thể (đặc biệt với model `.glb` nhiều đỉnh gây khựng khung hình).
+const proceduralBoxCache = new Map<string, CachedProceduralBox>();
+const glbBoxCache = new Map<string, CachedGlbBox>();
+const _sharedBox3 = new THREE.Box3();
+const _sharedSizeVec = new THREE.Vector3();
+const _sharedCenterVec = new THREE.Vector3();
+
 type SkinPattern = 'scales' | 'stripes' | 'armor' | 'feathers' | 'leather' | 'plain';
 
 interface SpineNode {
@@ -3434,9 +3460,21 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
       );
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), glowMat);
       bulb.position.set(0, 0.64, 1.2);
-      const lureLight = new THREE.PointLight(config.emissiveColor ?? 0x38bdf8, 2.2, 16);
-      lureLight.position.copy(bulb.position);
-      headPivot.add(stalk, bulb, lureLight);
+      // Dùng vòng hào quang tự phát sáng thay vì thêm PointLight động (tránh biên dịch lại toàn bộ shader WebGL!)
+      const lureHaloMat = MaterialCache.getOrCreate(
+        `lure-halo-${config.emissiveColor ?? 0x38bdf8}`,
+        () =>
+          new THREE.MeshBasicMaterial({
+            color: config.emissiveColor ?? 0x38bdf8,
+            transparent: true,
+            opacity: 0.28,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+      );
+      const lureHalo = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), lureHaloMat);
+      lureHalo.position.copy(bulb.position);
+      headPivot.add(stalk, bulb, lureHalo);
     }
     bodyPivot.add(headPivot);
 
@@ -4188,20 +4226,33 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
   }
 
   // ============================================================================
-  // TỰ ĐỘNG CHUẨN HÓA KÍCH THƯỚC BẰNG THREE.Box3 THEO `scaleAxis` & `targetSize`
+  // TỰ ĐỘNG CHUẨN HÓA KÍCH THƯỚC BẰNG THREE.Box3 (CACHE 1 LẦN DUY NHẤT THEO LOÀI)
   // ============================================================================
-  bodyPivot.updateMatrixWorld(true);
-  const rawBox = new THREE.Box3().setFromObject(bodyPivot);
-  const scaleFactor = computeBoxScaleFactor(rawBox, config.scaleAxis, config.targetSize);
+  let cachedProc = proceduralBoxCache.get(config.id);
+  if (!cachedProc) {
+    bodyPivot.updateMatrixWorld(true);
+    _sharedBox3.setFromObject(bodyPivot);
+    const sf = computeBoxScaleFactor(_sharedBox3, config.scaleAxis, config.targetSize);
 
-  bodyPivot.scale.setScalar(scaleFactor);
-  bodyPivot.updateMatrixWorld(true);
+    bodyPivot.scale.setScalar(sf);
+    bodyPivot.updateMatrixWorld(true);
 
-  const scaledBox = new THREE.Box3().setFromObject(bodyPivot);
-  const scaledSize = new THREE.Vector3();
-  scaledBox.getSize(scaledSize);
+    _sharedBox3.setFromObject(bodyPivot);
+    _sharedBox3.getSize(_sharedSizeVec);
+    cachedProc = {
+      scaleFactor: sf,
+      sizeX: _sharedSizeVec.x,
+      sizeY: _sharedSizeVec.y,
+      sizeZ: _sharedSizeVec.z,
+      bodyBaseY: !_sharedBox3.isEmpty() ? -_sharedBox3.min.y : 0,
+    };
+    proceduralBoxCache.set(config.id, cachedProc);
+  } else {
+    bodyPivot.scale.setScalar(cachedProc.scaleFactor);
+  }
 
-  const bodyBaseY = !scaledBox.isEmpty() ? -scaledBox.min.y : 0;
+  const scaleFactor = cachedProc.scaleFactor;
+  const bodyBaseY = cachedProc.bodyBaseY;
   bodyPivot.position.y = bodyBaseY;
 
   if (saddleMesh) {
@@ -4214,20 +4265,22 @@ function buildArchetypeRig(config: CreatureConfig): DinoMeshRig {
     saddleSeatRawZ * scaleFactor
   );
 
-  const actualHeight = Math.max(0.45, scaledSize.y);
+  const actualHeight = Math.max(0.45, cachedProc.sizeY);
   const isWinged =
     config.archetype === 'bird_flyer' ||
     config.archetype === 'pterosaur' ||
     config.archetype === 'dragon';
-  const bodySpanX = isWinged ? Math.min(scaledSize.x * 0.34, scaledSize.z * 0.52) : scaledSize.x;
-  const bodySpanZ = scaledSize.z;
+  const bodySpanX = isWinged
+    ? Math.min(cachedProc.sizeX * 0.34, cachedProc.sizeZ * 0.52)
+    : cachedProc.sizeX;
+  const bodySpanZ = cachedProc.sizeZ;
   const colliderRadius = THREE.MathUtils.clamp(
     Math.min(bodySpanX, bodySpanZ) * 0.38 + Math.max(bodySpanX, bodySpanZ) * 0.14,
     0.34,
     14.5
   );
   // Bán kính hình học thực tế (Box3 X/Z) tính cả mõm & đuôi để giữ khoảng cách đi theo & né camera chính xác
-  const visualRadius = Math.max(0.5, Math.max(scaledSize.x, scaledSize.z) * 0.5);
+  const visualRadius = Math.max(0.5, Math.max(cachedProc.sizeX, cachedProc.sizeZ) * 0.5);
 
   const shadowRx = THREE.MathUtils.clamp(bodySpanX * 0.48, 0.38, 22.0);
   const shadowRz = THREE.MathUtils.clamp(bodySpanZ * 0.44, 0.42, 26.0);
@@ -4335,26 +4388,21 @@ export function buildDinoModel(
       }
     });
 
-    const aura = new THREE.Mesh(
-      new THREE.SphereGeometry(1.22, 16, 12),
-      new THREE.MeshBasicMaterial({
-        color: 0xff2222,
-        transparent: true,
-        opacity: 0.15,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
+    // Dùng hào quang tự phát sáng (Additive Mesh) + Engine Fixed PointLight Pool — TUYỆT ĐỐI không add PointLight động!
+    const alphaAuraMat = MaterialCache.getOrCreate(
+      'alpha-aura-shell',
+      () =>
+        new THREE.MeshBasicMaterial({
+          color: 0xff2222,
+          transparent: true,
+          opacity: 0.16,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
     );
+    const aura = new THREE.Mesh(new THREE.SphereGeometry(1.22, 12, 10), alphaAuraMat);
     aura.position.y = 0.25;
     rig.bodyPivot.add(aura);
-
-    const alphaLight = new THREE.PointLight(
-      0xff2222,
-      3.2,
-      Math.max(16, rig.actualHeight * 3.8)
-    );
-    alphaLight.position.set(0, 1.2, 0);
-    rig.bodyPivot.add(alphaLight);
   }
 
   return rig;
@@ -4415,41 +4463,49 @@ export function buildGlbDinoModel(
   rotPivot.rotation.y = rotationY;
   rotPivot.add(clonedScene);
   modelHolder.add(rotPivot);
-  modelHolder.updateMatrixWorld(true);
 
-  const rawBox = new THREE.Box3().setFromObject(modelHolder);
-  const scaleFactor = computeBoxScaleFactor(rawBox, resolvedAxis, resolvedSize);
-  rotPivot.scale.setScalar(scaleFactor);
-  modelHolder.updateMatrixWorld(true);
+  // Cache kích thước Box3 đúng 1 lần duy nhất cho từng loài `.glb` (không quét lại hàng nghìn đỉnh mỗi lần spawn!)
+  let cachedGlb = glbBoxCache.get(species);
+  if (!cachedGlb) {
+    modelHolder.updateMatrixWorld(true);
+    _sharedBox3.setFromObject(modelHolder);
+    const sf = computeBoxScaleFactor(_sharedBox3, resolvedAxis, resolvedSize);
+    rotPivot.scale.setScalar(sf);
+    modelHolder.updateMatrixWorld(true);
 
-  const scaledBox = new THREE.Box3().setFromObject(modelHolder);
-  const scaledCenter = new THREE.Vector3();
-  const scaledSize = new THREE.Vector3();
-  scaledBox.getCenter(scaledCenter);
-  scaledBox.getSize(scaledSize);
-
-  if (!scaledBox.isEmpty()) {
-    rotPivot.position.set(
-      -scaledCenter.x,
-      -scaledBox.min.y + yOffset,
-      -scaledCenter.z
-    );
+    _sharedBox3.setFromObject(modelHolder);
+    _sharedBox3.getCenter(_sharedCenterVec);
+    _sharedBox3.getSize(_sharedSizeVec);
+    const empty = _sharedBox3.isEmpty();
+    cachedGlb = {
+      scaleFactor: sf,
+      sizeX: _sharedSizeVec.x,
+      sizeY: _sharedSizeVec.y,
+      sizeZ: _sharedSizeVec.z,
+      offsetX: empty ? 0 : -_sharedCenterVec.x,
+      offsetY: empty ? 0 : -_sharedBox3.min.y + yOffset,
+      offsetZ: empty ? 0 : -_sharedCenterVec.z,
+    };
+    glbBoxCache.set(species, cachedGlb);
+  } else {
+    rotPivot.scale.setScalar(cachedGlb.scaleFactor);
   }
-  modelHolder.updateMatrixWorld(true);
+
+  rotPivot.position.set(cachedGlb.offsetX, cachedGlb.offsetY, cachedGlb.offsetZ);
 
   bodyPivot.add(modelHolder);
   group.add(bodyPivot);
 
-  const actualHeight = Math.max(0.45, scaledSize.y || config.height);
-  const actualLength = Math.max(0.5, scaledSize.z || scaledSize.x || config.targetSize);
+  const actualHeight = Math.max(0.45, cachedGlb.sizeY || config.height);
+  const actualLength = Math.max(0.5, cachedGlb.sizeZ || cachedGlb.sizeX || config.targetSize);
   const isWingedGlb =
     config.archetype === 'bird_flyer' ||
     config.archetype === 'pterosaur' ||
     config.archetype === 'dragon';
   const glbSpanX = isWingedGlb
-    ? Math.min((scaledSize.x || config.radius * 2) * 0.36, actualLength * 0.55)
-    : scaledSize.x || config.radius * 2;
-  const glbSpanZ = scaledSize.z || config.radius * 2;
+    ? Math.min((cachedGlb.sizeX || config.radius * 2) * 0.36, actualLength * 0.55)
+    : cachedGlb.sizeX || config.radius * 2;
+  const glbSpanZ = cachedGlb.sizeZ || config.radius * 2;
   const colliderRadius = THREE.MathUtils.clamp(
     Math.min(glbSpanX, glbSpanZ) * 0.38 + Math.max(glbSpanX, glbSpanZ) * 0.14,
     0.34,
@@ -4458,7 +4514,7 @@ export function buildGlbDinoModel(
   const alphaVisualMult = variant === 'alpha' ? 1.15 : 1.0;
   const visualRadius = Math.max(
     0.5,
-    Math.max(scaledSize.x, scaledSize.z) * 0.5 * alphaVisualMult
+    Math.max(cachedGlb.sizeX, cachedGlb.sizeZ) * 0.5 * alphaVisualMult
   );
 
   const shadowRx = THREE.MathUtils.clamp(glbSpanX * 0.48, 0.38, 22.0);
@@ -4506,28 +4562,22 @@ export function buildGlbDinoModel(
 
     const auraRadius = Math.max(
       0.85,
-      Math.max(scaledSize.x, scaledSize.y, scaledSize.z) * 0.54
+      Math.max(cachedGlb.sizeX, cachedGlb.sizeY, cachedGlb.sizeZ) * 0.54
     );
-    const aura = new THREE.Mesh(
-      new THREE.SphereGeometry(auraRadius, 14, 12),
-      new THREE.MeshBasicMaterial({
-        color: 0xff2222,
-        transparent: true,
-        opacity: 0.15,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
+    const alphaAuraMat = MaterialCache.getOrCreate(
+      'alpha-aura-shell',
+      () =>
+        new THREE.MeshBasicMaterial({
+          color: 0xff2222,
+          transparent: true,
+          opacity: 0.16,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
     );
+    const aura = new THREE.Mesh(new THREE.SphereGeometry(auraRadius, 12, 10), alphaAuraMat);
     aura.position.y = actualHeight * 0.5;
     bodyPivot.add(aura);
-
-    const alphaLight = new THREE.PointLight(
-      0xff2222,
-      3.2,
-      Math.max(16, actualHeight * 3.8)
-    );
-    alphaLight.position.set(0, actualHeight * 0.65, 0);
-    bodyPivot.add(alphaLight);
   } else if (variant === 'tek') {
     modelHolder.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material) {
@@ -4537,9 +4587,24 @@ export function buildGlbDinoModel(
       }
     });
 
-    const tekLight = new THREE.PointLight(0x38bdf8, 1.5, Math.max(9, actualHeight * 2.5));
-    tekLight.position.set(0, actualHeight * 0.55, 0);
-    bodyPivot.add(tekLight);
+    // Dùng hào quang Tek tự phát sáng (KHÔNG tạo PointLight động)
+    const tekAuraMat = MaterialCache.getOrCreate(
+      'tek-aura-shell',
+      () =>
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.11,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+    );
+    const tekAura = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.max(0.65, actualHeight * 0.45), 10, 8),
+      tekAuraMat
+    );
+    tekAura.position.y = actualHeight * 0.5;
+    bodyPivot.add(tekAura);
   }
 
   return {

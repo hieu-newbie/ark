@@ -189,6 +189,7 @@ export class ObeliskBossManager {
   private fireZones: FireZone[] = [];
   private shockwaves: ShockwaveFx[] = [];
   private minionSeq = 0;
+  private hudSyncAcc = 0;
 
   // Hiệu ứng làm chậm khi trúng tơ của Broodmother
   private playerWebSlowSec = 0;
@@ -1662,7 +1663,12 @@ export class ObeliskBossManager {
     }
     boss.arenaDome.rotation.y = elapsed * 0.08;
 
-    this.syncHudState(dinos);
+    // Chỉ đẩy HUD Boss sang React tối đa 10 lần/giây (100ms) thay vì 60Hz
+    this.hudSyncAcc += dt;
+    if (this.hudSyncAcc >= 0.1) {
+      this.hudSyncAcc = 0;
+      this.syncHudState(dinos);
+    }
   }
 
   private damageAlliedDino(ally: DinoEntity, rawDmg: number, dinos: DinoManager): void {

@@ -323,7 +323,9 @@ export class SupplyDropManager {
   }
 
   private findLandingSpotNear(playerPos: THREE.Vector3): { x: number; y: number; z: number } | null {
-    for (let attempt = 0; attempt < 36; attempt++) {
+    // Giới hạn nghiêm ngặt tối đa 12 lần thử/frame để không bao giờ gây treo CPU giữa đại dương
+    const MAX_ATTEMPTS = 12;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const dist = 120 + Math.random() * 130; // Bán kính 120–250 đơn vị quanh người chơi
       const ang = Math.random() * Math.PI * 2;
       const x = playerPos.x + Math.cos(ang) * dist;

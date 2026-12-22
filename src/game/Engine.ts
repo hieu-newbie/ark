@@ -46,6 +46,17 @@ import { BiomeId, BossId, FpsLimitOption, GraphicsQuality } from '../types/game'
 const REAL_SECONDS_PER_GAME_DAY = 180; // 1 ngày trong game = 3 phút thực tế
 const SHADOW_FRUSTUM_RADIUS = 45; // Bán kính phủ bóng tối ưu quanh người chơi (45m)
 const SHADOW_UPDATE_INTERVAL_FRAMES = 4; // Chỉ vẽ lại shadowMap mỗi 4 khung hình hoặc khi di chuyển > 2m
+const FIXED_POINT_LIGHT_POOL_SIZE = 4; // Cố định đúng 4 PointLight trong Scene từ đầu -> 0 lần biên dịch lại shader!
+
+interface PooledLightCandidate {
+  x: number;
+  y: number;
+  z: number;
+  color: number;
+  intensity: number;
+  distance: number;
+  priority: number;
+}
 
 function detectTouchPlatform(): boolean {
   if (typeof window === 'undefined') return false;
@@ -80,6 +91,9 @@ export class Engine {
   private moonLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private rimFillLight: THREE.DirectionalLight;
+  // Hồ 4 PointLight cố định trong Scene (tắt bằng intensity = 0 khi chưa dùng, TUYỆT ĐỐI không add/remove lúc chơi)
+  private readonly lightPool: THREE.PointLight[] = [];
+  private readonly lightCandidatesBuf: PooledLightCandidate[] = [];
   private currentNightFactor = 0;
   private currentBiomeId: BiomeId = 'beach';
 
@@ -199,6 +213,15 @@ export class Engine {
     this.scene.add(this.rimFillLight);
     this.scene.add(this.rimFillLight.target);
 
+    // Hồ 4 PointLight cố định trong Scene (cho Đuốc, Đèn thuyền, Lửa trại/Lò nung, Quái Alpha gần nhất)
+    for (let i = 0; i < FIXED_POINT_LIGHT_POOL_SIZE; i++) {
+      const pl = new THREE.PointLight(0xffa040, 0, 22, 1.35);
+      pl.castShadow = false;
+      pl.position.set(0, -500, 0);
+      this.scene.add(pl);
+      this.lightPool.push(pl);
+    }
+
     // 3. Hệ thống Hạt Môi Trường (tối đa 150 PC / 70 Mobile) & Bể hạt Tác động (Bụi chân khổng lồ, Bọt nước)
     this.particles = new ParticleSystem(this.currentQuality, this.isMobilePlatform);
     this.scene.add(this.particles.group);
@@ -243,7 +266,7 @@ export class Engine {
     );
     this.scene.add(this.player.avatar);
     this.scene.add(this.player.dustGroup);
-    this.scene.add(this.player.torchLight);
+    // Đuốc nhân vật & Thú vai phát sáng dùng chung Fixed 4-PointLight Pool (không add PointLight rời!)
 
     // Kết nối đòn đánh lan khi cưỡi thú sang hệ thống Boss Obelisk
     this.dinos.onMountCleaveAttack = (pos, yaw, radius, damage) => {
@@ -451,6 +474,7 @@ export class Engine {
     const tex = getProceduralTextures();
 
     const warmupMats: THREE.Material[] = [
+      ...this.world.getAllSharedMaterials(),
       ...prewarmSharedCreatureMaterials(),
       MaterialCache.getOrCreate('prewarm-campfire-flame', () =>
         new THREE.MeshBasicMaterial({
@@ -1473,6 +1497,7 @@ export class Engine {
         this.currentBiomeId,
         this.currentNightFactor
       );
+      this.updateFixedLightPool(store.mountedBoatId);
 
       // Đồng bộ P2P Multiplayer (18Hz người chơi, 10Hz khủng long từ Host, nội suy đồng đội 3D)
       this.multiplayer.update(dt, this.elapsed);
@@ -1561,6 +1586,7 @@ export class Engine {
     } else {
       soundManager.updateOceanAmbience(0, dt);
       soundManager.updateBoatEngine(false, 0, dt);
+      this.resetFixedLightPool();
       this.updateMenuCamera();
       this.updateDayNight(dt * 0.25);
       this.particles.update(
@@ -1689,6 +1715,63 @@ export class Engine {
       }
     }
   };
+
+  /**
+   * Cập nhật Hồ 4 PointLight cố định theo khoảng cách & độ ưu tiên gần người chơi:
+   * - Đuốc / Thú vai phát sáng (Ưu tiên cao nhất)
+   * - Đèn pha Thuyền Máy ban đêm
+   * - Lửa trại & Lò nung đang cháy gần nhất
+   * - Quái Alpha / Bulbdog gần nhất
+   * Không bao giờ add/remove PointLight khỏi Scene -> 0 lần biên dịch lại shader WebGL!
+   */
+  private updateFixedLightPool(mountedBoatId: string | null): void {
+    const candidates = this.lightCandidatesBuf;
+    candidates.length = 0;
+
+    // 1. Đuốc hoặc thú vai phát sáng trên nhân vật
+    const tl = this.player.torchLight;
+    if (tl.intensity > 0.01) {
+      candidates.push({
+        x: tl.position.x,
+        y: tl.position.y,
+        z: tl.position.z,
+        color: tl.color.getHex(),
+        intensity: tl.intensity,
+        distance: tl.distance || 26,
+        priority: 300,
+      });
+    }
+
+    // 2. Đèn pha Thuyền Máy, Lửa trại/Lò nung & Quái Alpha gần người chơi
+    this.boats.collectActiveLightSources(this.player.position, mountedBoatId, candidates);
+    this.buildings.collectActiveLightSources(this.player.position, this.elapsed, candidates);
+    this.dinos.collectActiveLightSources(this.player.position, candidates);
+
+    if (candidates.length > FIXED_POINT_LIGHT_POOL_SIZE) {
+      candidates.sort((a, b) => b.priority - a.priority);
+    }
+
+    for (let i = 0; i < this.lightPool.length; i++) {
+      const light = this.lightPool[i];
+      const src = candidates[i];
+      if (src) {
+        light.position.set(src.x, src.y, src.z);
+        light.color.setHex(src.color);
+        light.intensity = src.intensity;
+        light.distance = src.distance;
+      } else if (light.intensity !== 0) {
+        light.intensity = 0;
+      }
+    }
+  }
+
+  private resetFixedLightPool(): void {
+    for (let i = 0; i < this.lightPool.length; i++) {
+      if (this.lightPool[i].intensity !== 0) {
+        this.lightPool[i].intensity = 0;
+      }
+    }
+  }
 
   public dispose(): void {
     this.disposed = true;

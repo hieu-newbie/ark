@@ -653,7 +653,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setWorldSeed: (seed) => set({ worldSeed: seed }),
 
-  setRemotePlayerMarkers: (markers) => set({ remotePlayerMarkers: markers }),
+  setRemotePlayerMarkers: (markers) => {
+    const prev = get().remotePlayerMarkers;
+    if (prev.length === 0 && markers.length === 0) return;
+    set({ remotePlayerMarkers: markers });
+  },
 
   pushChatMessage: (msg) =>
     set((state) => ({
@@ -933,11 +937,55 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setBedMarkers: (markers) => set({ bedMarkers: markers }),
 
-  setBoatMarkers: (markers) => set({ boatMarkers: markers }),
+  setBoatMarkers: (markers) => {
+    const prev = get().boatMarkers;
+    if (
+      prev.length === markers.length &&
+      prev.every(
+        (p, i) =>
+          p.id === markers[i].id &&
+          Math.abs(p.x - markers[i].x) < 0.2 &&
+          Math.abs(p.z - markers[i].z) < 0.2 &&
+          p.isMounted === markers[i].isMounted
+      )
+    ) {
+      return;
+    }
+    set({ boatMarkers: markers });
+  },
 
-  setSupplyDropMarkers: (markers) => set({ supplyDropMarkers: markers }),
+  setSupplyDropMarkers: (markers) => {
+    const prev = get().supplyDropMarkers;
+    if (
+      prev.length === markers.length &&
+      prev.every(
+        (p, i) =>
+          p.id === markers[i].id &&
+          p.tier === markers[i].tier &&
+          Math.abs(p.x - markers[i].x) < 0.2 &&
+          Math.abs(p.z - markers[i].z) < 0.2
+      )
+    ) {
+      return;
+    }
+    set({ supplyDropMarkers: markers });
+  },
 
-  setObeliskMarkers: (markers) => set({ obeliskMarkers: markers }),
+  setObeliskMarkers: (markers) => {
+    const prev = get().obeliskMarkers;
+    if (
+      prev.length === markers.length &&
+      prev.every(
+        (p, i) =>
+          p.id === markers[i].id &&
+          Math.abs(p.x - markers[i].x) < 0.2 &&
+          Math.abs(p.z - markers[i].z) < 0.2
+      )
+    ) {
+      return;
+    }
+    set({ obeliskMarkers: markers });
+  },
 
   setLastSavedAt: (ts) => set({ lastSavedAt: ts }),
 
@@ -1131,10 +1179,28 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ currentBiome: biome, temperatureC, tempStatus, isWarmByTorch });
   },
 
-  setPlayerPos: (x, z, yaw) => set({ playerPos: { x, z, yaw } }),
+  setPlayerPos: (x, z, yaw) => {
+    const prev = get().playerPos;
+    if (
+      Math.abs(prev.x - x) < 0.05 &&
+      Math.abs(prev.z - z) < 0.05 &&
+      Math.abs(prev.yaw - yaw) < 0.02
+    ) {
+      return;
+    }
+    set({ playerPos: { x, z, yaw } });
+  },
 
-  setTamedDinoMarkers: (markers) => set({ tamedDinoMarkers: markers }),
-  setTamedDinoSummaries: (summaries) => set({ tamedDinoSummaries: summaries }),
+  setTamedDinoMarkers: (markers) => {
+    const prev = get().tamedDinoMarkers;
+    if (prev.length === 0 && markers.length === 0) return;
+    set({ tamedDinoMarkers: markers });
+  },
+  setTamedDinoSummaries: (summaries) => {
+    const prev = get().tamedDinoSummaries;
+    if (prev.length === 0 && summaries.length === 0) return;
+    set({ tamedDinoSummaries: summaries });
+  },
 
   toggleCameraMode: () =>
     set((state) => ({
@@ -1177,13 +1243,48 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setTargetDino: (dino) => {
+    const prev = get().targetDino;
+    if (
+      prev === dino ||
+      (prev &&
+        dino &&
+        prev.id === dino.id &&
+        prev.hp === dino.hp &&
+        prev.torpor === dino.torpor &&
+        prev.aiState === dino.aiState &&
+        prev.tamingProgress === dino.tamingProgress &&
+        prev.distance === dino.distance &&
+        prev.isBolaTrapped === dino.isBolaTrapped &&
+        prev.bolaRemaining === dino.bolaRemaining)
+    ) {
+      return;
+    }
     set({ targetDino: dino });
     if (dino) {
       get().markSpeciesDiscovered(dino.species);
     }
   },
 
-  setInteractableDino: (dino) => set({ interactableDino: dino }),
+  setInteractableDino: (dino) => {
+    const prev = get().interactableDino;
+    if (
+      prev === dino ||
+      (prev &&
+        dino &&
+        prev.id === dino.id &&
+        prev.hp === dino.hp &&
+        prev.torpor === dino.torpor &&
+        prev.aiState === dino.aiState &&
+        prev.tamingProgress === dino.tamingProgress &&
+        prev.tamingMultiplier === dino.tamingMultiplier &&
+        prev.passiveFeedCooldown === dino.passiveFeedCooldown &&
+        prev.hasSaddle === dino.hasSaddle &&
+        prev.isUnclaimed === dino.isUnclaimed)
+    ) {
+      return;
+    }
+    set({ interactableDino: dino });
+  },
 
   setInteractableTrap: (trap) => {
     const prev = get().interactableTrap;

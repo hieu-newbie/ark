@@ -736,8 +736,10 @@ export class ChunkManager {
     ];
 
     let harshBiomeBushCount = 0;
+    const MAX_CONSECUTIVE_MISSES = 12;
     for (const spec of specs) {
       let placed = 0;
+      let misses = 0;
       for (let a = 0; a < spec.attempts && placed < spec.maxCount; a++) {
         const x = minX + 3 + rand() * (CHUNK_SIZE - 6);
         const z = minZ + 3 + rand() * (CHUNK_SIZE - 6);
@@ -745,25 +747,45 @@ export class ChunkManager {
         const biome = getBiomeAt(x, z);
 
         if (spec.kind === 'fish') {
-          if (y > -0.35 || y < -9.8) continue;
+          if (y > -0.35 || y < -9.8) {
+            if (++misses >= MAX_CONSECUTIVE_MISSES) break;
+            continue;
+          }
         } else {
-          if (biome === 'ocean' || y < 0.35) continue;
+          if (biome === 'ocean' || y < 0.35) {
+            if (++misses >= MAX_CONSECUTIVE_MISSES) break;
+            continue;
+          }
           if (spec.kind === 'metal_rock') {
             const goodMetalSpot =
               (biome === 'desert' && y > 6.2) ||
               (biome === 'snow' && y > 13.0) ||
               y > 14.2;
-            if (!goodMetalSpot) continue;
+            if (!goodMetalSpot) {
+              if (++misses >= MAX_CONSECUTIVE_MISSES) break;
+              continue;
+            }
           } else if (spec.kind === 'bush') {
             if (biome === 'desert' || biome === 'snow') {
               // Rải thêm bụi quả chịu hạn ở Sa mạc & bụi quả dại ở Vùng Tuyết (tối đa 10 bụi/chunk, đến độ cao 28m)
-              if (y > 28 || harshBiomeBushCount >= 10) continue;
+              if (y > 28 || harshBiomeBushCount >= 10) {
+                if (++misses >= MAX_CONSECUTIVE_MISSES) break;
+                continue;
+              }
             }
           }
         }
 
-        if (Math.hypot(x - spawnPoint.x, z - spawnPoint.z) < 7.5) continue;
-        if (isTooCloseLocal(x, z, spec.minGap)) continue;
+        if (Math.hypot(x - spawnPoint.x, z - spawnPoint.z) < 7.5) {
+          if (++misses >= MAX_CONSECUTIVE_MISSES) break;
+          continue;
+        }
+        if (isTooCloseLocal(x, z, spec.minGap)) {
+          if (++misses >= MAX_CONSECUTIVE_MISSES) break;
+          continue;
+        }
+
+        misses = 0;
 
         localSeq += 1;
         const id = `c_${cx}_${cz}_${spec.kind}_${localSeq}`;
@@ -817,21 +839,38 @@ export class ChunkManager {
       return false;
     };
 
+    let forestMisses = 0;
     for (let a = 0; a < maxAttempts; a++) {
       if (jungleTrees.length + snowTrees.length + swampTrees.length >= targetTrees) break;
 
       const x = minX + 2.5 + rand() * (CHUNK_SIZE - 5);
       const z = minZ + 2.5 + rand() * (CHUNK_SIZE - 5);
       const y = getTerrainHeight(x, z);
-      if (y < 1.2) continue;
+      if (y < 1.2) {
+        if (++forestMisses >= 12) break;
+        continue;
+      }
 
       const biome = getBiomeAt(x, z);
-      if (biome === 'ocean' || biome === 'desert') continue;
-      if (biome === 'beach' && y < 2.35) continue;
-      if (Math.hypot(x - spawnPoint.x, z - spawnPoint.z) < 16) continue;
+      if (biome === 'ocean' || biome === 'desert') {
+        if (++forestMisses >= 12) break;
+        continue;
+      }
+      if (biome === 'beach' && y < 2.35) {
+        if (++forestMisses >= 12) break;
+        continue;
+      }
+      if (Math.hypot(x - spawnPoint.x, z - spawnPoint.z) < 16) {
+        if (++forestMisses >= 12) break;
+        continue;
+      }
 
       const minGap = biome === 'jungle' ? 5.2 : 6.0;
-      if (hasNearby(x, z, minGap)) continue;
+      if (hasNearby(x, z, minGap)) {
+        if (++forestMisses >= 12) break;
+        continue;
+      }
+      forestMisses = 0;
 
       const scale = 0.88 + rand() * 0.72;
       const placement: TreePlacement = {

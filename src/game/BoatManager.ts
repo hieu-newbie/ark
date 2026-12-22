@@ -112,7 +112,7 @@ export interface PlacedBoat {
   hullPivot: THREE.Group;
   sailMesh?: THREE.Mesh;
   propellerGroup?: THREE.Group;
-  headlightSpot?: THREE.SpotLight;
+  headlightBeam?: THREE.Mesh;
   headlightLenses?: THREE.MeshStandardMaterial[];
   wakeAcc: number;
   netSyncAcc: number;
@@ -202,7 +202,7 @@ export class BoatManager {
     hullPivot: THREE.Group;
     sailMesh?: THREE.Mesh;
     propellerGroup?: THREE.Group;
-    headlightSpot?: THREE.SpotLight;
+    headlightBeam?: THREE.Mesh;
     headlightLenses?: THREE.MeshStandardMaterial[];
   } {
     const tex = getProceduralTextures();
@@ -491,18 +491,27 @@ export class BoatManager {
       hullPivot.add(housing, lens);
     }
 
-    let headlightSpot: THREE.SpotLight | undefined;
+    // Thay SpotLight động (gây biên dịch lại shader toàn cảnh) bằng chùm tia đèn pha Additive + nguồn sáng từ Fixed PointLight Pool
+    let headlightBeam: THREE.Mesh | undefined;
     if (!isGhost) {
-      headlightSpot = new THREE.SpotLight(0xfff7d6, 0, 72, Math.PI * 0.28, 0.5, 1.15);
-      headlightSpot.position.set(0, 1.55, 3.9);
-      const target = new THREE.Object3D();
-      target.position.set(0, -1.6, 36);
-      hullPivot.add(target);
-      headlightSpot.target = target;
-      hullPivot.add(headlightSpot);
+      const beamGeom = new THREE.ConeGeometry(2.6, 13.5, 10, 1, true);
+      beamGeom.translate(0, -6.75, 0);
+      beamGeom.rotateX(Math.PI / 2);
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xfff7d6,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+      headlightBeam = new THREE.Mesh(beamGeom, beamMat);
+      headlightBeam.position.set(0, 1.05, 3.85);
+      headlightBeam.visible = false;
+      hullPivot.add(headlightBeam);
     }
 
-    return { group, hullPivot, propellerGroup, headlightSpot, headlightLenses };
+    return { group, hullPivot, propellerGroup, headlightBeam, headlightLenses };
   }
 
   // ============================================================================
@@ -679,7 +688,7 @@ export class BoatManager {
       hullPivot: built.hullPivot,
       sailMesh: built.sailMesh,
       propellerGroup: built.propellerGroup,
-      headlightSpot: built.headlightSpot,
+      headlightBeam: built.headlightBeam,
       headlightLenses: built.headlightLenses,
       wakeAcc: 0,
       netSyncAcc: 0,
@@ -1346,13 +1355,41 @@ export class BoatManager {
 
   private syncBoatHeadlightVisuals(boat: PlacedBoat): void {
     if (!BOAT_SPECS[boat.kind].hasHeadlight) return;
-    if (boat.headlightSpot) {
-      boat.headlightSpot.intensity = boat.headlightOn ? 18.0 : 0;
+    if (boat.headlightBeam) {
+      boat.headlightBeam.visible = boat.headlightOn;
     }
     if (boat.headlightLenses) {
       for (const m of boat.headlightLenses) {
         m.emissiveIntensity = boat.headlightOn ? 1.8 : 0.15;
       }
+    }
+  }
+
+  /** Cấp nguồn sáng đèn pha Thuyền Máy vào Fixed PointLight Pool của Engine (0 SpotLight động!) */
+  public collectActiveLightSources(
+    playerPos: THREE.Vector3,
+    mountedBoatId: string | null,
+    out: Array<{ x: number; y: number; z: number; color: number; intensity: number; distance: number; priority: number }>
+  ): void {
+    const maxDistSq = 55 * 55;
+    for (let i = 0; i < this.boats.length; i++) {
+      const boat = this.boats[i];
+      if (!boat.headlightOn || !BOAT_SPECS[boat.kind].hasHeadlight) continue;
+      const dx = boat.position.x - playerPos.x;
+      const dz = boat.position.z - playerPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > maxDistSq) continue;
+      const fwdX = Math.sin(boat.yaw);
+      const fwdZ = Math.cos(boat.yaw);
+      out.push({
+        x: boat.position.x + fwdX * 8.5,
+        y: boat.position.y + 2.2,
+        z: boat.position.z + fwdZ * 8.5,
+        color: 0xfff7d6,
+        intensity: 5.5,
+        distance: 42,
+        priority: boat.id === mountedBoatId ? 280 : 160 - Math.sqrt(dSq),
+      });
     }
   }
 

@@ -360,6 +360,10 @@ class SoundManager {
 
     src.connect(gain);
     gain.connect(this.masterGain);
+    src.onended = () => {
+      src.disconnect();
+      gain.disconnect();
+    };
     src.start(ctx.currentTime);
     return true;
   }
@@ -648,8 +652,9 @@ class SoundManager {
     );
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
+    let shaper: WaveShaperNode | null = null;
     if (useWaveShaper && this.gunSaturationCurve) {
-      const shaper = ctx.createWaveShaper();
+      shaper = ctx.createWaveShaper();
       shaper.curve = this.gunSaturationCurve;
       shaper.oversample = 'none';
       src.connect(filter);
@@ -660,6 +665,12 @@ class SoundManager {
       filter.connect(gain);
     }
     gain.connect(this.masterGain);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      shaper?.disconnect();
+      gain.disconnect();
+    };
     src.start(startTime, offset, duration + 0.03);
   }
 
@@ -685,8 +696,9 @@ class SoundManager {
     gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(attack, duration * 0.35));
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
+    let lp: BiquadFilterNode | null = null;
     if (lowpassCutoff && lowpassCutoff > 60) {
-      const lp = ctx.createBiquadFilter();
+      lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.frequency.value = lowpassCutoff;
       osc.connect(lp);
@@ -695,6 +707,11 @@ class SoundManager {
       osc.connect(gain);
     }
     gain.connect(this.masterGain);
+    osc.onended = () => {
+      osc.disconnect();
+      lp?.disconnect();
+      gain.disconnect();
+    };
     osc.start(startTime);
     osc.stop(startTime + duration + 0.025);
   }
@@ -1287,6 +1304,13 @@ class SoundManager {
     lp.connect(env);
     env.connect(this.masterGain);
 
+    osc.onended = () => {
+      osc.disconnect();
+      lfo.disconnect();
+      lfoGain.disconnect();
+      lp.disconnect();
+      env.disconnect();
+    };
     osc.start(t);
     lfo.start(t);
     osc.stop(t + dur + 0.03);
