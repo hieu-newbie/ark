@@ -40,7 +40,11 @@ import {
   MultiplayerManager,
   WorldSnapshotPayload,
 } from '../network/MultiplayerManager';
-import { useGameStore } from '../store/gameStore';
+import {
+  registerDinoBatchUseHandler,
+  registerStationCraftBatchHandler,
+  useGameStore,
+} from '../store/gameStore';
 import {
   BiomeId,
   BossId,
@@ -141,6 +145,7 @@ export class Engine {
   private spoilAcc = 0;
   private autoSaveAcc = 0;
   private autoSavePending = false;
+  private lastAutoSaveRequestNonce = 0;
   private playerIdleSec = 0;
   private wasPauseUiOpen = false;
   private lastSavePerfMs = 0;
@@ -247,6 +252,13 @@ export class Engine {
 
     this.dinos = new DinoManager(this.world, this.currentQuality);
     this.scene.add(this.dinos.group);
+
+    registerDinoBatchUseHandler((itemId, count, dinoId) =>
+      this.dinos.useItemBatchOnDino(itemId, count, dinoId)
+    );
+    registerStationCraftBatchHandler((recipeId, count, stationId) =>
+      this.buildings.craftItemBatchAtStation(recipeId, count, stationId)
+    );
 
     this.projectiles = new ProjectileManager();
     this.scene.add(this.projectiles.group);
@@ -1765,6 +1777,10 @@ export class Engine {
       // - KHÔNG ghi localStorage khi đang chạy nước rút, cưỡi thú tốc độ cao, lái thuyền hoặc giao tranh!
       // - Chờ người chơi dừng di chuyển >= 1.5s HOẶC ngay khi mở Túi đồ / Cài đặt rồi dùng requestIdleCallback.
       if (!store.isDead && !isMpClient && !store.isFreshCoopSession) {
+        if (store.autoSaveRequestNonce !== this.lastAutoSaveRequestNonce) {
+          this.lastAutoSaveRequestNonce = store.autoSaveRequestNonce;
+          this.autoSavePending = true;
+        }
         this.autoSaveAcc += safeDelta;
         if (this.autoSaveAcc >= 60) {
           this.autoSavePending = true;
@@ -1998,6 +2014,8 @@ export class Engine {
 
   public dispose(): void {
     this.disposed = true;
+    registerDinoBatchUseHandler(null);
+    registerStationCraftBatchHandler(null);
     if (this.cancelPendingIdleSave) {
       this.cancelPendingIdleSave();
       this.cancelPendingIdleSave = null;

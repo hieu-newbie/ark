@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowDownToLine,
   ArrowLeftRight,
@@ -14,7 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { ITEMS } from '../data/items';
-import { useGameStore } from '../store/gameStore';
+import { getStationCraftableRecipes } from '../game/BuildingManager';
+import { countItemInList, getMaxCraftableCount, useGameStore } from '../store/gameStore';
 import { InventoryItem, ItemId, StationSnapshot } from '../types/game';
 import { ItemIcon } from './ItemIcon';
 
@@ -27,6 +28,7 @@ interface StationModalProps {
   onTakeOutputs: (buildingId: string) => void;
   onSetRespawnBed: (buildingId: string) => void;
   onOpenCrafting: () => void;
+  onCraftAtStation: (buildingId: string, recipeId: string, count: number) => void;
   onDismantle: (buildingId: string) => void;
 }
 
@@ -39,9 +41,12 @@ export const StationModal: React.FC<StationModalProps> = ({
   onTakeOutputs,
   onSetRespawnBed,
   onOpenCrafting,
+  onCraftAtStation,
   onDismantle,
 }) => {
   const playerItems = useGameStore((s) => s.items);
+  const playerWater = useGameStore((s) => s.stats.water);
+  const unlockedEngrams = useGameStore((s) => s.unlockedEngrams);
 
   const isCampfire = station.kind === 'campfire';
   const isForge = station.kind === 'refining_forge';
@@ -51,6 +56,16 @@ export const StationModal: React.FC<StationModalProps> = ({
     station.kind === 'mortar_pestle' ||
     station.kind === 'smithy' ||
     station.kind === 'fabricator';
+
+  const combinedItems = useMemo(
+    () => [...station.inventory, ...playerItems],
+    [station.inventory, playerItems]
+  );
+
+  const stationRecipes = useMemo(
+    () => getStationCraftableRecipes(station.kind, unlockedEngrams),
+    [station.kind, unlockedEngrams]
+  );
 
   const findPlayerItem = (itemId: ItemId): InventoryItem | undefined =>
     playerItems.find((it) => it.itemId === itemId && it.quantity > 0);
@@ -339,23 +354,139 @@ export const StationModal: React.FC<StationModalProps> = ({
             </div>
           )}
 
-          {/* Khu vực bàn chế tạo */}
-          {isCraftingBench && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/35 bg-emerald-950/30 p-3.5">
-              <div className="text-xs sm:text-sm text-emerald-100">
-                <div className="font-bold">{station.name} đang sẵn sàng hoạt động</div>
-                <div className="text-[11px] text-slate-300 mt-0.5">
-                  Bạn có thể cất nguyên liệu tại đây hoặc mở nhanh bảng Chế tạo để rèn trang bị cao cấp.
+          {/* Khu vực bàn chế tạo & công thức trực tiếp tại trạm (dùng nguyên liệu từ kho trạm + túi đồ) */}
+          {(isCraftingBench || (isBurner && stationRecipes.length > 0)) && (
+            <div className="rounded-2xl border border-emerald-400/35 bg-emerald-950/25 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="text-xs sm:text-sm text-emerald-100">
+                  <div className="font-bold">
+                    Chế tạo trực tiếp tại {station.name} ({stationRecipes.length} công thức đã mở)
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">
+                    Ưu tiên dùng nguyên liệu trong kho {station.name}, phần thiếu tự lấy từ túi đồ của bạn.
+                  </div>
                 </div>
+                {isCraftingBench && (
+                  <button
+                    type="button"
+                    onClick={onOpenCrafting}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-400/60 bg-emerald-500/20 hover:bg-emerald-500/35 px-3 py-1.5 text-xs font-extrabold text-emerald-100 active:scale-95 transition cursor-pointer shrink-0"
+                  >
+                    <Hammer className="w-4 h-4" />
+                    <span>Tất cả công thức</span>
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={onOpenCrafting}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs sm:text-sm font-extrabold text-slate-950 active:scale-95 transition cursor-pointer"
-              >
-                <Hammer className="w-4 h-4" />
-                <span>Mở bảng Chế tạo</span>
-              </button>
+
+              {stationRecipes.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[260px] overflow-y-auto pr-1">
+                  {stationRecipes.map((recipe) => {
+                    const outDef = ITEMS[recipe.outputItemId];
+                    const maxCraftable = getMaxCraftableCount(recipe, combinedItems, playerWater);
+                    const canCraft1 = maxCraftable >= 1;
+                    const batchCount = maxCraftable >= 2 ? Math.min(10, maxCraftable) : 10;
+                    const canCraftBatch = maxCraftable >= 2;
+
+                    return (
+                      <div
+                        key={recipe.id}
+                        className="flex flex-col justify-between gap-2.5 rounded-xl border border-white/10 bg-slate-950/70 p-2.5"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5">
+                              <ItemIcon itemId={recipe.outputItemId} className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold text-white truncate">
+                                  {outDef.name}
+                                </span>
+                                {recipe.outputQuantity > 1 && (
+                                  <span className="rounded bg-sky-500/25 px-1 py-0.5 text-[9px] font-bold text-sky-200">
+                                    x{recipe.outputQuantity}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-emerald-300">
+                                +{recipe.xpReward} XP
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {recipe.ingredients.map((ing) => {
+                              const owned = countItemInList(combinedItems, ing.itemId);
+                              const altOwned = ing.altItemId
+                                ? countItemInList(combinedItems, ing.altItemId)
+                                : 0;
+                              const enough =
+                                owned >= ing.amount ||
+                                (Boolean(ing.altItemId && ing.altAmount) &&
+                                  altOwned >= ing.altAmount!);
+                              return (
+                                <span
+                                  key={ing.itemId}
+                                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                    enough
+                                      ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                                      : 'border-rose-400/35 bg-rose-500/15 text-rose-200'
+                                  }`}
+                                >
+                                  {ITEMS[ing.itemId].shortName}: {owned}/{ing.amount}
+                                  {ing.altItemId && ing.altAmount
+                                    ? ` | ${ITEMS[ing.altItemId].shortName}: ${altOwned}/${ing.altAmount}`
+                                    : ''}
+                                </span>
+                              );
+                            })}
+                            {recipe.waterCost && (
+                              <span
+                                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                  playerWater >= recipe.waterCost
+                                    ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+                                    : 'border-rose-400/35 bg-rose-500/15 text-rose-200'
+                                }`}
+                              >
+                                💧 {Math.floor(playerWater)}/{recipe.waterCost}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!canCraft1}
+                            onClick={() => onCraftAtStation(station.id, recipe.id, 1)}
+                            className={`flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                              canCraft1
+                                ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer active:scale-95'
+                                : 'bg-white/10 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
+                            <Hammer className="w-3.5 h-3.5 shrink-0" />
+                            <span>Chế tạo</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={!canCraftBatch}
+                            onClick={() => onCraftAtStation(station.id, recipe.id, batchCount)}
+                            className={`flex min-h-[38px] items-center justify-center rounded-lg border px-2.5 py-1.5 text-xs font-extrabold transition shrink-0 ${
+                              canCraftBatch
+                                ? 'border-cyan-300/60 bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer active:scale-95'
+                                : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed opacity-60'
+                            }`}
+                          >
+                            <span>Chế tạo x{batchCount}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 

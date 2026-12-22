@@ -2306,37 +2306,69 @@ export class DinoManager {
     return true;
   }
 
-  public feedUnconsciousDino(dinoId: string): boolean {
+  public feedUnconsciousDino(
+    dinoId: string,
+    requestedCount = 1,
+    preferredFoodId?: ItemId
+  ): number {
     const dino = this.getDinoById(dinoId);
-    if (!dino || dino.aiState !== 'unconscious' || dino.tamed) return false;
+    if (!dino || dino.aiState !== 'unconscious' || dino.tamed) return 0;
 
+    const req = Math.max(1, Math.floor(requestedCount));
     const cfg = DINO_SPECIES[dino.species];
     const store = useGameStore.getState();
 
     // Chặn thuần hóa gây mê nếu đã đạt giới hạn 50/50 (không trừ thức ăn)
     if (this.isAtTamedLimit(this.localOwnerId)) {
-      return false;
-    }
-
-    const foodToUse = cfg.acceptedFoods.find((f) => store.consumeItemById(f, 1));
-    if (!foodToUse) {
-      const names = cfg.acceptedFoods.map((f) => ITEMS[f].name).join(' hoặc ');
-      store.pushNotice(`Bạn cần có ${names} trong túi đồ!`, 'warning');
-      return false;
+      return 0;
     }
 
     const balmMult = Math.max(1, dino.tamingMultiplier);
-    const tameGain = cfg.tamingPerFeed * balmMult * store.settings.multipliers.tamingSpeed;
-    dino.tamingProgress = Math.min(100, Number((dino.tamingProgress + tameGain).toFixed(1)));
+    const gainPerUnit = cfg.tamingPerFeed * balmMult * store.settings.multipliers.tamingSpeed;
+    const remainingPct = Math.max(0.01, 100 - dino.tamingProgress);
+    const maxNeededUnits = Math.max(1, Math.ceil(remainingPct / Math.max(0.01, gainPerUnit)));
+    const targetUnits = Math.min(req, maxNeededUnits);
+
+    const foodOrder =
+      preferredFoodId && cfg.acceptedFoods.includes(preferredFoodId)
+        ? [preferredFoodId, ...cfg.acceptedFoods.filter((f) => f !== preferredFoodId)]
+        : cfg.acceptedFoods;
+
+    let actualCount = 0;
+    let firstUsedFood: ItemId | null = null;
+    for (const foodId of foodOrder) {
+      const left = targetUnits - actualCount;
+      if (left <= 0) break;
+      const owned = store.items
+        .filter((it) => it.itemId === foodId)
+        .reduce((sum, it) => sum + it.quantity, 0);
+      const take = Math.min(left, owned);
+      if (take > 0 && store.consumeItemById(foodId, take)) {
+        if (!firstUsedFood) firstUsedFood = foodId;
+        actualCount += take;
+      }
+    }
+
+    if (actualCount <= 0 || !firstUsedFood) {
+      const names = cfg.acceptedFoods.map((f) => ITEMS[f].name).join(' hoặc ');
+      store.pushNotice(`Bạn cần có ${names} trong túi đồ!`, 'warning');
+      return 0;
+    }
+
+    const totalGain = gainPerUnit * actualCount;
+    dino.tamingProgress = Math.min(100, Number((dino.tamingProgress + totalGain).toFixed(1)));
     this.spawnHitParticles(dino.position, balmMult >= 10 ? 0xfbbf24 : 0x34d399);
+    soundManager.playEat();
+    store.requestAutoSave();
 
     if (dino.tamingProgress >= 100) {
       this.finalizeTaming(dino);
     } else {
       const x10Tag = balmMult >= 10 ? ' ⚡x10' : '';
+      const countPrefix = actualCount > 1 ? `${actualCount}x ` : '';
       store.pushNotice(
-        `Cho ${dino.displayName} ăn ${ITEMS[foodToUse].name} (+${Math.round(
-          tameGain
+        `Cho ${dino.displayName} ăn ${countPrefix}${ITEMS[firstUsedFood].name} (+${Math.round(
+          totalGain
         )}%${x10Tag} → ${Math.round(dino.tamingProgress)}%)`
       );
       this.onDinoTameProgress?.(
@@ -2346,7 +2378,7 @@ export class DinoManager {
         dino.tamingMultiplier
       );
     }
-    return true;
+    return actualCount;
   }
 
   private finalizeTaming(dino: DinoEntity): boolean {
@@ -2620,37 +2652,76 @@ export class DinoManager {
     return true;
   }
 
-  public forceFeedNarcoberry(dinoId: string): boolean {
+  public forceFeedNarcoberry(dinoId: string, requestedCount = 1): number {
     const dino = this.getDinoById(dinoId);
-    if (!dino || dino.aiState !== 'unconscious' || dino.tamed) return false;
+    if (!dino || dino.aiState !== 'unconscious' || dino.tamed) return 0;
 
+    const req = Math.max(1, Math.floor(requestedCount));
     const store = useGameStore.getState();
-    if (!store.consumeItemById('narcoberry', 1)) {
-      store.pushNotice('Không có Quả gây mê trong túi đồ!', 'warning');
-      return false;
+    const missingTorpor = Math.max(0, dino.maxTorpor - dino.torpor);
+    if (missingTorpor <= 0) {
+      store.pushNotice(`Độ mê của ${dino.displayName} đã đầy!`);
+      return 0;
     }
 
-    dino.torpor = Math.min(dino.maxTorpor, dino.torpor + 40);
+    const available = store.items
+      .filter((it) => it.itemId === 'narcoberry')
+      .reduce((sum, it) => sum + it.quantity, 0);
+    const neededUnits = Math.max(1, Math.ceil(missingTorpor / 40));
+    const actualCount = Math.min(req, available, neededUnits);
+    if (actualCount <= 0 || !store.consumeItemById('narcoberry', actualCount)) {
+      store.pushNotice('Không có Quả gây mê trong túi đồ!', 'warning');
+      return 0;
+    }
+
+    const prevTorpor = dino.torpor;
+    dino.torpor = Math.min(dino.maxTorpor, dino.torpor + 40 * actualCount);
+    const added = Math.max(1, Math.round(dino.torpor - prevTorpor));
     this.spawnHitParticles(dino.position, 0xa855f7);
-    store.pushNotice(`Đã ép ăn Quả gây mê (+40 Độ mê cho ${dino.displayName})`);
-    return true;
+    soundManager.playEat();
+    store.requestAutoSave();
+    const countPrefix = actualCount > 1 ? `${actualCount}x ` : '';
+    store.pushNotice(
+      `Đã ép ăn ${countPrefix}Quả gây mê (+${added} Độ mê cho ${dino.displayName})`
+    );
+    return actualCount;
   }
 
-  /** Ép thú bất tỉnh uống Thuốc độc gây mê (+80 Torpor) */
-  public forceFeedNarcotic(dinoId: string): boolean {
+  /** Ép thú bất tỉnh uống Thuốc độc gây mê (+80 Torpor mỗi liều) */
+  public forceFeedNarcotic(dinoId: string, requestedCount = 1): number {
     const dino = this.getDinoById(dinoId);
-    if (!dino || dino.aiState !== 'unconscious' || dino.tamed) return false;
+    if (!dino || dino.aiState !== 'unconscious' || dino.tamed) return 0;
 
+    const req = Math.max(1, Math.floor(requestedCount));
     const store = useGameStore.getState();
-    if (!store.consumeItemById('poison_narcotic', 1)) {
-      store.pushNotice('Không có Thuốc độc gây mê trong túi đồ!', 'warning');
-      return false;
+    const missingTorpor = Math.max(0, dino.maxTorpor - dino.torpor);
+    if (missingTorpor <= 0) {
+      store.pushNotice(`Độ mê của ${dino.displayName} đã đầy!`);
+      return 0;
     }
 
-    dino.torpor = Math.min(dino.maxTorpor, dino.torpor + 80);
+    const available = store.items
+      .filter((it) => it.itemId === 'poison_narcotic')
+      .reduce((sum, it) => sum + it.quantity, 0);
+    const neededUnits = Math.max(1, Math.ceil(missingTorpor / 80));
+    const actualCount = Math.min(req, available, neededUnits);
+    if (actualCount <= 0 || !store.consumeItemById('poison_narcotic', actualCount)) {
+      store.pushNotice('Không có Thuốc độc gây mê trong túi đồ!', 'warning');
+      return 0;
+    }
+
+    const prevTorpor = dino.torpor;
+    dino.torpor = Math.min(dino.maxTorpor, dino.torpor + 80 * actualCount);
+    const added = Math.max(1, Math.round(dino.torpor - prevTorpor));
     this.spawnHitParticles(dino.position, 0x4ade80);
-    store.pushNotice(`Đã ép uống Thuốc độc gây mê (+80 Độ mê cho ${dino.displayName})`, 'levelup');
-    return true;
+    soundManager.playDrink();
+    store.requestAutoSave();
+    const countPrefix = actualCount > 1 ? `${actualCount}x ` : '';
+    store.pushNotice(
+      `Đã ép uống ${countPrefix}Thuốc độc gây mê (+${added} Độ mê cho ${dino.displayName})`,
+      'levelup'
+    );
+    return actualCount;
   }
 
   /** Tìm cục Phân khủng long gần người chơi nhất trong bán kính 3.5 đơn vị */
@@ -2710,27 +2781,97 @@ export class DinoManager {
     });
   }
 
-  public feedTamedDino(dinoId: string): boolean {
+  public feedTamedDino(
+    dinoId: string,
+    requestedCount = 1,
+    preferredFoodId?: ItemId
+  ): number {
     const dino = this.getDinoById(dinoId);
-    if (!dino || !dino.tamed || dino.aiState === 'dead') return false;
+    if (!dino || !dino.tamed || dino.aiState === 'dead') return 0;
 
+    const req = Math.max(1, Math.floor(requestedCount));
     const cfg = DINO_SPECIES[dino.species];
     const store = useGameStore.getState();
-    if (dino.hp >= dino.maxHp) {
+    const missingHp = Math.max(0, dino.maxHp - dino.hp);
+    if (missingHp <= 0) {
       store.pushNotice(`${dino.displayName} đã đầy máu!`);
-      return false;
+      return 0;
     }
 
-    const foodUsed = cfg.acceptedFoods.find((f) => store.consumeItemById(f, 1));
-    if (!foodUsed) {
+    const neededUnits = Math.max(1, Math.ceil(missingHp / 45));
+    const targetUnits = Math.min(req, neededUnits);
+    const foodOrder =
+      preferredFoodId && cfg.acceptedFoods.includes(preferredFoodId)
+        ? [preferredFoodId, ...cfg.acceptedFoods.filter((f) => f !== preferredFoodId)]
+        : cfg.acceptedFoods;
+
+    let actualCount = 0;
+    let firstUsedFood: ItemId | null = null;
+    for (const foodId of foodOrder) {
+      const left = targetUnits - actualCount;
+      if (left <= 0) break;
+      const owned = store.items
+        .filter((it) => it.itemId === foodId)
+        .reduce((sum, it) => sum + it.quantity, 0);
+      const take = Math.min(left, owned);
+      if (take > 0 && store.consumeItemById(foodId, take)) {
+        if (!firstUsedFood) firstUsedFood = foodId;
+        actualCount += take;
+      }
+    }
+
+    if (actualCount <= 0 || !firstUsedFood) {
       store.pushNotice(`Cần ${ITEMS[cfg.favoriteFood].name} để hồi máu!`, 'warning');
-      return false;
+      return 0;
     }
 
-    dino.hp = Math.min(dino.maxHp, dino.hp + 45);
+    const prevHp = dino.hp;
+    dino.hp = Math.min(dino.maxHp, dino.hp + 45 * actualCount);
+    const healed = Math.max(1, Math.round(dino.hp - prevHp));
     this.spawnHitParticles(dino.position, 0x34d399);
-    store.pushNotice(`Đã cho ${dino.displayName} ăn hồi +45 Máu`);
-    return true;
+    this.spawnHealPopup(dino.position, dino.actualHeight, healed, actualCount > 1);
+    soundManager.playEat();
+    store.requestAutoSave();
+    const countPrefix = actualCount > 1 ? `${actualCount}x ` : '';
+    store.pushNotice(
+      `Đã cho ${dino.displayName} ăn ${countPrefix}${ITEMS[firstUsedFood].name} (hồi +${healed} Máu)`
+    );
+    this.onDinoStateChanged?.(this.serializeSingleDino(dino));
+    return actualCount;
+  }
+
+  /** Điểm gọi dùng chung từ useItemBatch(..., targetDinoId) cho mọi thao tác cho thú ăn / gây mê hàng loạt */
+  public useItemBatchOnDino(
+    itemId: ItemId,
+    requestedCount: number,
+    dinoId: string
+  ): number {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || dino.aiState === 'dead') return 0;
+    const cfg = DINO_SPECIES[dino.species];
+
+    if (dino.aiState === 'unconscious' && !dino.tamed) {
+      if (itemId === 'narcoberry') {
+        return this.forceFeedNarcoberry(dinoId, requestedCount);
+      }
+      if (itemId === 'poison_narcotic') {
+        return this.forceFeedNarcotic(dinoId, requestedCount);
+      }
+      if (cfg.acceptedFoods.includes(itemId)) {
+        return this.feedUnconsciousDino(dinoId, requestedCount, itemId);
+      }
+      return 0;
+    }
+
+    if (dino.tamed && cfg.acceptedFoods.includes(itemId)) {
+      return this.feedTamedDino(dinoId, requestedCount, itemId);
+    }
+
+    if (!dino.tamed && !dino.isUnclaimed && cfg.tameType === 'passive' && cfg.acceptedFoods.includes(itemId)) {
+      return this.feedPassiveDino(dinoId) ? 1 : 0;
+    }
+
+    return 0;
   }
 
   public static formatBehaviorLabel(mode: TamedBehavior): string {

@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { ITEMS } from '../data/items';
-import { RECIPES } from '../data/recipes';
-import { nextItemUid, useGameStore } from '../store/gameStore';
+import { getRecipeById, RECIPES } from '../data/recipes';
+import {
+  countItemInList,
+  getMaxCraftableCount,
+  MAX_INVENTORY_SLOTS,
+  nextItemUid,
+  useGameStore,
+} from '../store/gameStore';
 import {
   BedMarker,
   BuildingHint,
@@ -10,6 +16,7 @@ import {
   GraphicsQuality,
   InventoryItem,
   ItemId,
+  RecipeDefinition,
   StationSnapshot,
 } from '../types/game';
 import { getProceduralTextures } from './TextureGenerator';
@@ -82,6 +89,57 @@ function getBuildingCategory(kind: BuildingItemKey): BuildPlacementCategory {
   if (kind === 'wood_door') return 'door';
   if (kind === 'dino_gate') return 'gate';
   return 'station';
+}
+
+const MORTAR_EXTRA_RECIPE_IDS = new Set([
+  'recipe_poison_narcotic',
+  'recipe_gunpowder',
+  'recipe_medical_brew',
+  'recipe_soothing_balm_x10',
+]);
+
+const FABRICATOR_RECIPE_IDS = new Set([
+  'recipe_shotgun',
+  'recipe_shotgun_ammo',
+  'recipe_canteen',
+  'recipe_metal_foundation',
+  'recipe_metal_wall',
+  'recipe_shocking_tranq_dart',
+  'recipe_assault_rifle',
+  'recipe_tek_armor',
+  'recipe_saddle_dragon',
+  'recipe_tek_rifle',
+  'recipe_cryopod',
+]);
+
+/** Lấy danh sách công thức đã mở khóa tương ứng với từng trạm chế tạo */
+export function getStationCraftableRecipes(
+  kind: BuildingItemKey,
+  unlockedEngrams: string[]
+): RecipeDefinition[] {
+  const unlockedSet = new Set(unlockedEngrams);
+  return RECIPES.filter((r) => {
+    if (!unlockedSet.has(r.engramId)) return false;
+    if (kind === 'mortar_pestle') {
+      return r.craftedAt === 'mortar_pestle' || MORTAR_EXTRA_RECIPE_IDS.has(r.id);
+    }
+    if (kind === 'smithy') {
+      return (
+        r.craftedAt === 'smithy' ||
+        r.ingredients.some((i) => i.itemId === 'metal_ingot' || i.altItemId === 'metal_ingot')
+      );
+    }
+    if (kind === 'fabricator') {
+      return FABRICATOR_RECIPE_IDS.has(r.id);
+    }
+    if (kind === 'campfire') {
+      return r.id === 'recipe_cooked_meat' || r.id === 'recipe_medical_brew';
+    }
+    if (kind === 'refining_forge') {
+      return r.id === 'recipe_metal_ingot';
+    }
+    return false;
+  });
 }
 
 function getStationMaxSlots(kind: BuildingItemKey): number {
@@ -1254,6 +1312,91 @@ export class BuildingManager {
       return true;
     }
     return false;
+  }
+
+  /** Chế tạo hàng loạt trực tiếp tại trạm (dùng nguyên liệu ưu tiên trong kho trạm, phần thiếu lấy từ túi đồ) */
+  public craftItemBatchAtStation(
+    recipeId: string,
+    requestedCount: number,
+    stationId: string
+  ): number {
+    const b = this.getBuildingById(stationId);
+    if (!b) return 0;
+
+    const req = Math.floor(requestedCount);
+    if (req <= 0) return 0;
+
+    const store = useGameStore.getState();
+    const recipe = getRecipeById(recipeId);
+    if (!recipe || !store.unlockedEngrams.includes(recipe.engramId)) return 0;
+
+    const combinedItems: InventoryItem[] = [...b.inventory, ...store.items];
+    const maxCraftable = getMaxCraftableCount(recipe, combinedItems, store.stats.water);
+    const craftCount = Math.min(req, maxCraftable);
+    if (craftCount <= 0) return 0;
+
+    const outDef = ITEMS[recipe.outputItemId];
+    const totalOutput = recipe.outputQuantity * craftCount;
+    if (!outDef.stackable) {
+      const freeSlots = Math.max(0, MAX_INVENTORY_SLOTS - store.items.length);
+      if (freeSlots < totalOutput) {
+        store.pushNotice('Túi đồ không đủ ô trống để chế tạo!', 'warning');
+        return 0;
+      }
+    }
+
+    // Lập kế hoạch trừ nguyên liệu: ưu tiên kho trạm trước, phần còn lại trừ từ túi người chơi
+    const stationConsumptions: Array<{ itemId: ItemId; amount: number }> = [];
+    const playerConsumptions: Array<{ itemId: ItemId; amount: number }> = [];
+
+    for (const ing of recipe.ingredients) {
+      const mainStation = this.countInStation(b, ing.itemId);
+      const mainPlayer = countItemInList(store.items, ing.itemId);
+      const mainTotal = mainStation + mainPlayer;
+      const mainBatches = Math.min(craftCount, Math.floor(mainTotal / Math.max(1, ing.amount)));
+      const remainBatches = craftCount - mainBatches;
+
+      if (mainBatches > 0) {
+        const needMain = mainBatches * ing.amount;
+        const fromStation = Math.min(mainStation, needMain);
+        const fromPlayer = needMain - fromStation;
+        if (fromStation > 0) stationConsumptions.push({ itemId: ing.itemId, amount: fromStation });
+        if (fromPlayer > 0) playerConsumptions.push({ itemId: ing.itemId, amount: fromPlayer });
+      }
+
+      if (remainBatches > 0) {
+        if (!ing.altItemId || !ing.altAmount) return 0;
+        const altStation = this.countInStation(b, ing.altItemId);
+        const altPlayer = countItemInList(store.items, ing.altItemId);
+        const needAlt = remainBatches * ing.altAmount;
+        if (altStation + altPlayer < needAlt) return 0;
+        const fromStation = Math.min(altStation, needAlt);
+        const fromPlayer = needAlt - fromStation;
+        if (fromStation > 0) {
+          stationConsumptions.push({ itemId: ing.altItemId, amount: fromStation });
+        }
+        if (fromPlayer > 0) {
+          playerConsumptions.push({ itemId: ing.altItemId, amount: fromPlayer });
+        }
+      }
+    }
+
+    // Hoàn tất phần kho người chơi + thành phẩm + XP + âm thanh 1 lần
+    const ok = store.completeStationCraftBatch(
+      recipe,
+      craftCount,
+      playerConsumptions,
+      ITEMS[b.kind].name
+    );
+    if (!ok) return 0;
+
+    for (const sc of stationConsumptions) {
+      this.consumeFromStation(b, sc.itemId, sc.amount);
+    }
+
+    this.refreshActiveStationSnapshot(b);
+    this.onBuildingStateChanged?.(this.serializeSingleBuilding(b));
+    return craftCount;
   }
 
   public toggleStationFire(buildingId: string): boolean {

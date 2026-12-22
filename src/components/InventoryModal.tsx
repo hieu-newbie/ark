@@ -34,7 +34,9 @@ import { ENGRAM_CATEGORY_LABELS, ENGRAMS, RECIPES } from '../data/recipes';
 import { BIOME_CONFIGS } from '../game/BiomeSystem';
 import {
   countItemInList,
+  getMaxCraftableCount,
   HOTBAR_SIZE,
+  MAX_INVENTORY_SLOTS,
   MAX_LEVEL,
   useGameStore,
 } from '../store/gameStore';
@@ -80,6 +82,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const assignToHotbar = useGameStore((s) => s.assignToHotbar);
   const clearHotbarSlot = useGameStore((s) => s.clearHotbarSlot);
   const useItemByUid = useGameStore((s) => s.useItemByUid);
+  const useItemBatchByUid = useGameStore((s) => s.useItemBatchByUid);
   const equipArmorByUid = useGameStore((s) => s.equipArmorByUid);
   const unequipArmorSlot = useGameStore((s) => s.unequipArmorSlot);
   const dropItemByUid = useGameStore((s) => s.dropItemByUid);
@@ -89,7 +92,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const setPreferredRifleAmmo = useGameStore((s) => s.setPreferredRifleAmmo);
   const spendStatPoint = useGameStore((s) => s.spendStatPoint);
   const unlockEngram = useGameStore((s) => s.unlockEngram);
-  const craftRecipe = useGameStore((s) => s.craftRecipe);
+  const craftItemBatch = useGameStore((s) => s.craftItemBatch);
 
   const [activeTab, setActiveTab] = useState<ModalTab>(initialTab);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
@@ -100,6 +103,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const [selectedDexSpecies, setSelectedDexSpecies] = useState<DinoSpecies | null>(null);
 
   const [craftingRecipeId, setCraftingRecipeId] = useState<string | null>(null);
+  const [craftingBatchCount, setCraftingBatchCount] = useState<number>(1);
   const [craftProgress, setCraftProgress] = useState(0);
   const craftTimerRef = useRef<number | null>(null);
 
@@ -160,24 +164,27 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     });
   }, [dexFilter, dexQuery]);
 
-  const handleStartCraft = (recipeId: string, craftTimeMs: number) => {
-    if (craftingRecipeId) return;
+  const handleStartCraft = (recipeId: string, craftTimeMs: number, count = 1) => {
+    if (craftingRecipeId || count <= 0) return;
+    const durationMs = count > 1 ? Math.min(1250, Math.round(craftTimeMs * 1.25)) : craftTimeMs;
     setCraftingRecipeId(recipeId);
+    setCraftingBatchCount(count);
     setCraftProgress(0);
 
     const startTime = performance.now();
     craftTimerRef.current = window.setInterval(() => {
       const elapsed = performance.now() - startTime;
-      const pct = Math.min(100, (elapsed / craftTimeMs) * 100);
+      const pct = Math.min(100, (elapsed / durationMs) * 100);
       setCraftProgress(pct);
 
-      if (elapsed >= craftTimeMs) {
+      if (elapsed >= durationMs) {
         if (craftTimerRef.current !== null) {
           window.clearInterval(craftTimerRef.current);
           craftTimerRef.current = null;
         }
-        craftRecipe(recipeId);
+        craftItemBatch(recipeId, count);
         setCraftingRecipeId(null);
+        setCraftingBatchCount(1);
         setCraftProgress(0);
       }
     }, 35);
@@ -320,7 +327,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               <div className="lg:col-span-2 flex flex-col gap-3 min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                   <span className="font-semibold uppercase tracking-wider">
-                    Vật phẩm đang có ({items.length})
+                    Vật phẩm đang có ({items.length}/{MAX_INVENTORY_SLOTS})
                   </span>
                   <span
                     className={`font-bold tabular-nums ${
@@ -569,22 +576,51 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       )}
 
                       {(ITEMS[selectedItem.itemId].category === 'consumable' ||
-                        isEquippableOnHotbar(selectedItem.itemId)) && (
-                        <button
-                          type="button"
-                          onClick={() => useItemByUid(selectedItem.uid)}
-                          className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-xs sm:text-sm font-bold text-slate-950 transition cursor-pointer active:scale-95"
-                        >
-                          <Check className="w-4 h-4" />
-                          <span>
-                            {ITEMS[selectedItem.itemId].isWaterContainer
-                              ? 'Uống nước ngay'
-                              : ITEMS[selectedItem.itemId].category === 'consumable'
-                              ? 'Sử dụng'
-                              : 'Trang bị lên Hotbar'}
-                          </span>
-                        </button>
-                      )}
+                        isEquippableOnHotbar(selectedItem.itemId)) &&
+                        (() => {
+                          const selDef = ITEMS[selectedItem.itemId];
+                          const isBatchConsumable =
+                            selDef.category === 'consumable' &&
+                            selectedItem.itemId !== 'soothing_balm_x10';
+                          const availUseQty = selDef.isWaterContainer
+                            ? selectedItem.durability ?? 0
+                            : selectedItem.quantity;
+                          const batchUseCount = Math.min(10, availUseQty);
+
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => useItemByUid(selectedItem.uid)}
+                                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-xs sm:text-sm font-bold text-slate-950 transition cursor-pointer active:scale-95"
+                              >
+                                <Check className="w-4 h-4" />
+                                <span>
+                                  {selDef.isWaterContainer
+                                    ? 'Uống ngay'
+                                    : selDef.category === 'consumable'
+                                    ? 'Dùng'
+                                    : 'Trang bị lên Hotbar'}
+                                </span>
+                              </button>
+
+                              {isBatchConsumable && availUseQty >= 2 && (
+                                <button
+                                  type="button"
+                                  onClick={() => useItemBatchByUid(selectedItem.uid, batchUseCount)}
+                                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-teal-300/60 bg-teal-400 hover:bg-teal-300 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-slate-950 transition cursor-pointer active:scale-95 shrink-0"
+                                >
+                                  <Check className="w-4 h-4" />
+                                  <span>
+                                    {selDef.isWaterContainer
+                                      ? `Uống x${batchUseCount}`
+                                      : `Dùng x${batchUseCount}`}
+                                  </span>
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
 
                       <button
                         type="button"
@@ -823,15 +859,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filteredUnlockedRecipes.map((recipe) => {
                 const outDef = ITEMS[recipe.outputItemId];
-                const hasEnoughIngredients = recipe.ingredients.every((ing) => {
-                  const hasMain = countItemInList(items, ing.itemId) >= ing.amount;
-                  const hasAlt =
-                    Boolean(ing.altItemId && ing.altAmount) &&
-                    countItemInList(items, ing.altItemId!) >= ing.altAmount!;
-                  return hasMain || hasAlt;
-                });
+                const maxCraftable = getMaxCraftableCount(recipe, items, stats.water);
                 const hasEnoughWater = !recipe.waterCost || stats.water >= recipe.waterCost;
-                const canAfford = hasEnoughIngredients && hasEnoughWater;
+                const canAfford = maxCraftable >= 1;
+                const batchCraftCount = maxCraftable >= 2 ? Math.min(10, maxCraftable) : 10;
+                const canCraftBatch = maxCraftable >= 2;
                 const isCraftingThis = craftingRecipeId === recipe.id;
 
                 return (
@@ -926,7 +958,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       {isCraftingThis && (
                         <div className="mb-2">
                           <div className="flex justify-between text-[10px] font-semibold text-emerald-300 mb-1">
-                            <span>Đang chế tạo...</span>
+                            <span>
+                              {craftingBatchCount > 1
+                                ? `Đang chế tạo x${craftingBatchCount}...`
+                                : 'Đang chế tạo...'}
+                            </span>
                             <span>{Math.round(craftProgress)}%</span>
                           </div>
                           <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
@@ -938,25 +974,46 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                         </div>
                       )}
 
-                      <button
-                        type="button"
-                        disabled={!canAfford || Boolean(craftingRecipeId)}
-                        onClick={() => handleStartCraft(recipe.id, recipe.craftTimeMs)}
-                        className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition ${
-                          canAfford && !craftingRecipeId
-                            ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer active:scale-95'
-                            : 'bg-white/10 text-slate-400 cursor-not-allowed'
-                        }`}
-                      >
-                        <Hammer className="w-4 h-4" />
-                        <span>
-                          {isCraftingThis
-                            ? 'Đang chế tạo...'
-                            : canAfford
-                            ? 'Chế tạo'
-                            : 'Thiếu nguyên liệu'}
-                        </span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!canAfford || Boolean(craftingRecipeId)}
+                          onClick={() => handleStartCraft(recipe.id, recipe.craftTimeMs, 1)}
+                          className={`flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold transition ${
+                            canAfford && !craftingRecipeId
+                              ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer active:scale-95'
+                              : 'bg-white/10 text-slate-400 cursor-not-allowed'
+                          }`}
+                        >
+                          <Hammer className="w-4 h-4 shrink-0" />
+                          <span>
+                            {isCraftingThis && craftingBatchCount === 1
+                              ? 'Đang chế tạo...'
+                              : canAfford
+                              ? 'Chế tạo'
+                              : 'Thiếu nguyên liệu'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={!canCraftBatch || Boolean(craftingRecipeId)}
+                          onClick={() =>
+                            handleStartCraft(recipe.id, recipe.craftTimeMs, batchCraftCount)
+                          }
+                          className={`flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs sm:text-sm font-extrabold transition shrink-0 ${
+                            canCraftBatch && !craftingRecipeId
+                              ? 'border-cyan-300/60 bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer active:scale-95'
+                              : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed opacity-60'
+                          }`}
+                        >
+                          <span>
+                            {isCraftingThis && craftingBatchCount > 1
+                              ? `x${craftingBatchCount}...`
+                              : `Chế tạo x${batchCraftCount}`}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );

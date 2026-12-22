@@ -42,6 +42,7 @@ import {
   PickupToast,
   PlayerStats,
   PoopHint,
+  RecipeDefinition,
   RemotePlayerMarker,
   RespawnMode,
   RespawnPoint,
@@ -96,7 +97,54 @@ const INITIAL_STATS: PlayerStats = {
 
 export const MAX_LEVEL = 50;
 export const MAX_TAMED_DINOS = 50;
+export const MAX_INVENTORY_SLOTS = 80;
 export const HOTBAR_SIZE = 6;
+
+export function getMaxCraftableCount(
+  recipe: RecipeDefinition,
+  inventoryList: InventoryItem[],
+  playerWater?: number
+): number {
+  let maxBatches = Infinity;
+  for (const ing of recipe.ingredients) {
+    const mainOwned = countItemInList(inventoryList, ing.itemId);
+    const mainCap = Math.floor(mainOwned / Math.max(1, ing.amount));
+    const altCap =
+      ing.altItemId && ing.altAmount && ing.altItemId !== ing.itemId
+        ? Math.floor(countItemInList(inventoryList, ing.altItemId) / Math.max(1, ing.altAmount))
+        : 0;
+    maxBatches = Math.min(maxBatches, mainCap + altCap);
+  }
+  if (recipe.waterCost && recipe.waterCost > 0 && playerWater !== undefined) {
+    maxBatches = Math.min(maxBatches, Math.floor(Math.max(0, playerWater) / recipe.waterCost));
+  }
+  return Number.isFinite(maxBatches) ? Math.max(0, maxBatches) : 0;
+}
+
+type DinoBatchUseHandler = (
+  itemId: ItemId,
+  requestedCount: number,
+  targetDinoId: string
+) => number;
+
+type StationCraftBatchHandler = (
+  recipeId: string,
+  requestedCount: number,
+  stationId: string
+) => number;
+
+let dinoBatchUseHandler: DinoBatchUseHandler | null = null;
+let stationCraftBatchHandler: StationCraftBatchHandler | null = null;
+
+export function registerDinoBatchUseHandler(handler: DinoBatchUseHandler | null): void {
+  dinoBatchUseHandler = handler;
+}
+
+export function registerStationCraftBatchHandler(
+  handler: StationCraftBatchHandler | null
+): void {
+  stationCraftBatchHandler = handler;
+}
 
 export function getNextLevelXp(level: number): number {
   return Math.floor(40 * Math.pow(Math.max(1, level), 1.35));
@@ -298,6 +346,7 @@ interface GameStoreState {
   isWorldMapOpen: boolean;
   isTamedDinosOpen: boolean;
   lastSavedAt: number | null;
+  autoSaveRequestNonce: number;
 
   // Multiplayer Co-op (PeerJS P2P) & Chat
   mpRole: MultiplayerRole;
@@ -371,6 +420,7 @@ interface GameStoreState {
   setSupplyDropMarkers: (markers: SupplyDropMarker[]) => void;
   setObeliskMarkers: (markers: ObeliskMarker[]) => void;
   setLastSavedAt: (ts: number | null) => void;
+  requestAutoSave: () => void;
   hydrateFromSave: (save: ArkSaveData) => void;
   resetForNewGame: () => void;
   setEnvironment: (
@@ -449,6 +499,8 @@ interface GameStoreState {
   assignToHotbar: (uid: string, slotIndex: number) => void;
   clearHotbarSlot: (slotIndex: number) => void;
   useItemByUid: (uid: string) => boolean;
+  useItemBatchByUid: (uid: string, requestedCount: number) => number;
+  useItemBatch: (itemId: ItemId, requestedCount: number, targetDinoId?: string) => number;
   dropItemByUid: (uid: string, amount?: number) => void;
   consumeItemById: (itemId: ItemId, amount: number) => boolean;
   damageEquippedTool: (amount: number) => void;
@@ -459,6 +511,13 @@ interface GameStoreState {
   spendStatPoint: (stat: StatUpgradeKey) => boolean;
   unlockEngram: (engramId: string) => boolean;
   craftRecipe: (recipeId: string) => boolean;
+  craftItemBatch: (recipeId: string, requestedCount: number, stationId?: string) => number;
+  completeStationCraftBatch: (
+    recipe: RecipeDefinition,
+    craftCount: number,
+    playerConsumptions: Array<{ itemId: ItemId; amount: number }>,
+    stationName?: string
+  ) => boolean;
 
   // Sinh tồn cơ bản
   pushNotice: (text: string, variant?: PickupToast['variant']) => void;
@@ -546,6 +605,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   isWorldMapOpen: false,
   isTamedDinosOpen: false,
   lastSavedAt: null,
+  autoSaveRequestNonce: 0,
 
   mpRole: 'solo',
   mpStatus: 'idle',
@@ -1048,6 +1108,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setLastSavedAt: (ts) => set({ lastSavedAt: ts }),
+  requestAutoSave: () =>
+    set((state) => ({ autoSaveRequestNonce: state.autoSaveRequestNonce + 1 })),
 
   hydrateFromSave: (save) => {
     // Đẩy itemUidSeq vượt qua mọi UID cũ để vật phẩm mới sinh ra không bao giờ bị trùng khóa
@@ -2137,30 +2199,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }),
 
   useItemByUid: (uid) => {
+    return get().useItemBatchByUid(uid, 1) > 0;
+  },
+
+  useItemBatchByUid: (uid, requestedCount) => {
     const state = get();
-    if (state.isDead) return false;
+    if (state.isDead) return 0;
+    const req = Math.floor(requestedCount);
+    if (req <= 0) return 0;
     const target = state.items.find((it) => it.uid === uid);
-    if (!target || target.quantity <= 0) return false;
+    if (!target || target.quantity <= 0) return 0;
 
     const def = ITEMS[target.itemId];
 
-    // Mặc Giáp ngay khi bấm Sử dụng / Mặc
+    // Mặc Giáp hoặc trang bị Hotbar chỉ chạy cho thao tác đơn (1 lần)
     if (isArmorItem(target.itemId)) {
-      return get().equipArmorByUid(uid);
+      return req === 1 && get().equipArmorByUid(uid) ? 1 : 0;
     }
 
     if (isEquippableOnHotbar(target.itemId)) {
+      if (req !== 1) return 0;
       const existingSlot = state.hotbar.indexOf(uid);
       if (existingSlot !== -1) {
         set({ activeHotbarIndex: existingSlot });
-        return true;
+        return 1;
       }
       const freeSlot = state.hotbar.findIndex((s) => s === null);
       const targetSlot = freeSlot !== -1 ? freeSlot : (state.activeHotbarIndex ?? 0);
       const nextHotbar = [...state.hotbar];
       nextHotbar[targetSlot] = uid;
       set({ hotbar: nextHotbar, activeHotbarIndex: targetSlot });
-      return true;
+      return 1;
     }
 
     if (target.itemId === 'soothing_balm_x10') {
@@ -2173,16 +2242,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ),
         ].slice(-6),
       });
-      return false;
+      return 0;
     }
 
-    if (def.category !== 'consumable') return false;
+    if (def.category !== 'consumable') return 0;
 
     // Bình nước da (waterskin) & Bình nước kim loại (canteen) có số lượt uống tái nạp được!
     if (def.isWaterContainer) {
       const curCharges = target.durability ?? 0;
       const maxCharges = target.maxDurability ?? 1;
-      if (curCharges <= 0) {
+      const actualCount = Math.min(req, curCharges);
+      if (actualCount <= 0) {
         set({
           toasts: [
             ...state.toasts,
@@ -2192,12 +2262,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ),
           ].slice(-6),
         });
-        return false;
+        return 0;
       }
 
-      const nextCharges = curCharges - 1;
-      const waterAdd = def.waterRestore ?? 60;
+      const nextCharges = curCharges - actualCount;
+      const waterAdd = (def.waterRestore ?? 60) * actualCount;
       soundManager.playDrink();
+      const countPrefix = actualCount > 1 ? `${actualCount}x ` : '';
       set({
         items: state.items.map((it) =>
           it.uid === uid ? { ...it, durability: nextCharges } : it
@@ -2206,22 +2277,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ...state.stats,
           water: Math.min(state.stats.maxWater, state.stats.water + waterAdd),
         },
+        autoSaveRequestNonce: state.autoSaveRequestNonce + 1,
         toasts: [
           ...state.toasts,
           makeToast(
-            `Đã uống từ ${def.name} (+${waterAdd} Nước • còn ${nextCharges}/${maxCharges} lần)`
+            `Đã uống ${countPrefix}từ ${def.name} (+${waterAdd} Nước • còn ${nextCharges}/${maxCharges} lần)`
           ),
         ].slice(-6),
       });
-      return true;
+      return actualCount;
     }
+
+    const actualCount = Math.min(req, target.quantity);
+    if (actualCount <= 0) return 0;
 
     const nextItems: InventoryItem[] = [];
     let removedUid: string | null = null;
     for (const it of state.items) {
       if (it.uid === uid) {
-        if (it.quantity > 1) {
-          nextItems.push({ ...it, quantity: it.quantity - 1 });
+        if (it.quantity > actualCount) {
+          nextItems.push({ ...it, quantity: it.quantity - actualCount });
         } else {
           removedUid = uid;
         }
@@ -2234,31 +2309,48 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ? state.hotbar.map((entry) => (entry === removedUid ? null : entry))
       : state.hotbar;
 
-    const foodAdd = def.foodRestore ?? 0;
-    const waterAdd = def.waterRestore ?? 0;
-    const hpAdd = def.hpRestore ?? 0;
-    const staminaAdd = def.staminaRestore ?? 0;
+    const foodAdd = (def.foodRestore ?? 0) * actualCount;
+    const waterAdd = (def.waterRestore ?? 0) * actualCount;
+    const hpAdd = (def.hpRestore ?? 0) * actualCount;
+    const staminaAdd =
+      target.itemId === 'narcoberry'
+        ? -15 * actualCount
+        : (def.staminaRestore ?? 0) * actualCount;
 
-    const toastMsg =
-      target.itemId === 'medical_brew'
-        ? `Đã uống ${def.name} (+${hpAdd} Máu, +${waterAdd} Nước)`
-        : target.itemId === 'stimulant'
-        ? `Đã uống ${def.name} (+${staminaAdd} Thể lực, tỉnh táo hoàn toàn, ${waterAdd} Nước)`
-        : target.itemId === 'stimberry'
-        ? `Đã ăn ${def.name} (+${staminaAdd} Thể lực, giảm buồn ngủ, ${waterAdd} Nước)`
-        : target.itemId === 'tropical_fruit'
-        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước, +${hpAdd} Máu)`
-        : target.itemId === 'bison_milk'
-        ? `Đã uống ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước, +${hpAdd} Máu)`
-        : target.itemId === 'egg'
-        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
-        : target.itemId === 'cooked_meat'
-        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
-        : target.itemId === 'narcoberry'
-        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn • hơi buồn ngủ!)`
-        : target.itemId === 'raw_meat' || target.itemId === 'raw_fish'
-        ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
-        : `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước)`;
+    let toastMsg: string;
+    if (actualCount > 1) {
+      const effects: string[] = [];
+      if (foodAdd > 0) effects.push(`+${foodAdd} Thức ăn`);
+      if (waterAdd > 0) effects.push(`+${waterAdd} Nước`);
+      else if (waterAdd < 0) effects.push(`${waterAdd} Nước`);
+      if (hpAdd > 0) effects.push(`+${hpAdd} Máu`);
+      if (staminaAdd > 0) effects.push(`+${staminaAdd} Thể lực`);
+      else if (target.itemId === 'narcoberry') effects.push('buồn ngủ');
+      toastMsg = `Đã dùng ${actualCount}x ${def.name}${
+        effects.length > 0 ? ` (${effects.join(', ')})` : ''
+      }`;
+    } else {
+      toastMsg =
+        target.itemId === 'medical_brew'
+          ? `Đã uống ${def.name} (+${hpAdd} Máu, +${waterAdd} Nước)`
+          : target.itemId === 'stimulant'
+          ? `Đã uống ${def.name} (+${staminaAdd} Thể lực, tỉnh táo hoàn toàn, ${waterAdd} Nước)`
+          : target.itemId === 'stimberry'
+          ? `Đã ăn ${def.name} (+${staminaAdd} Thể lực, giảm buồn ngủ, ${waterAdd} Nước)`
+          : target.itemId === 'tropical_fruit'
+          ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước, +${hpAdd} Máu)`
+          : target.itemId === 'bison_milk'
+          ? `Đã uống ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước, +${hpAdd} Máu)`
+          : target.itemId === 'egg'
+          ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
+          : target.itemId === 'cooked_meat'
+          ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
+          : target.itemId === 'narcoberry'
+          ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn • hơi buồn ngủ!)`
+          : target.itemId === 'raw_meat' || target.itemId === 'raw_fish'
+          ? `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${hpAdd} Máu)`
+          : `Đã ăn ${def.name} (+${foodAdd} Thức ăn, +${waterAdd} Nước)`;
+    }
 
     if (
       target.itemId === 'medical_brew' ||
@@ -2278,15 +2370,120 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         food: Math.max(0, Math.min(state.stats.maxFood, state.stats.food + foodAdd)),
         water: Math.max(0, Math.min(state.stats.maxWater, state.stats.water + waterAdd)),
         hp: Math.max(0, Math.min(state.stats.maxHp, state.stats.hp + hpAdd)),
-        stamina:
-          target.itemId === 'narcoberry'
-            ? Math.max(0, state.stats.stamina - 15)
-            : Math.max(0, Math.min(state.stats.maxStamina, state.stats.stamina + staminaAdd)),
+        stamina: Math.max(
+          0,
+          Math.min(state.stats.maxStamina, state.stats.stamina + staminaAdd)
+        ),
       },
+      autoSaveRequestNonce: state.autoSaveRequestNonce + 1,
       toasts: [...state.toasts, makeToast(toastMsg)].slice(-6),
     });
 
-    return true;
+    return actualCount;
+  },
+
+  useItemBatch: (itemId, requestedCount, targetDinoId) => {
+    const req = Math.floor(requestedCount);
+    if (req <= 0) return 0;
+    if (targetDinoId) {
+      return dinoBatchUseHandler ? dinoBatchUseHandler(itemId, req, targetDinoId) : 0;
+    }
+
+    const state = get();
+    if (state.isDead) return 0;
+    const def = ITEMS[itemId];
+    if (!def || def.category !== 'consumable' || itemId === 'soothing_balm_x10') return 0;
+
+    if (def.isWaterContainer) {
+      const container = state.items.find(
+        (it) => it.itemId === itemId && (it.durability ?? 0) > 0
+      );
+      if (!container) {
+        const emptyContainer = state.items.find((it) => it.itemId === itemId);
+        return emptyContainer ? get().useItemBatchByUid(emptyContainer.uid, req) : 0;
+      }
+      return get().useItemBatchByUid(container.uid, req);
+    }
+
+    const available = countItemInList(state.items, itemId);
+    const actualCount = Math.min(req, available);
+    if (actualCount <= 0) return 0;
+
+    // Nếu 1 stack đủ thì ủy quyền trực tiếp cho useItemBatchByUid
+    const singleStack = state.items.find(
+      (it) => it.itemId === itemId && it.quantity >= actualCount
+    );
+    if (singleStack) {
+      return get().useItemBatchByUid(singleStack.uid, actualCount);
+    }
+
+    // Trường hợp tách nhiều stack cùng itemId: trừ dồn 1 lần và cộng dồn chỉ số
+    let left = actualCount;
+    const removedUids = new Set<string>();
+    const nextItems: InventoryItem[] = [];
+    for (const it of state.items) {
+      if (it.itemId === itemId && left > 0) {
+        if (it.quantity > left) {
+          nextItems.push({ ...it, quantity: it.quantity - left });
+          left = 0;
+        } else {
+          left -= it.quantity;
+          removedUids.add(it.uid);
+        }
+      } else {
+        nextItems.push(it);
+      }
+    }
+    const nextHotbar = state.hotbar.map((entry) =>
+      entry && removedUids.has(entry) ? null : entry
+    );
+
+    const foodAdd = (def.foodRestore ?? 0) * actualCount;
+    const waterAdd = (def.waterRestore ?? 0) * actualCount;
+    const hpAdd = (def.hpRestore ?? 0) * actualCount;
+    const staminaAdd =
+      itemId === 'narcoberry'
+        ? -15 * actualCount
+        : (def.staminaRestore ?? 0) * actualCount;
+
+    const effects: string[] = [];
+    if (foodAdd > 0) effects.push(`+${foodAdd} Thức ăn`);
+    if (waterAdd > 0) effects.push(`+${waterAdd} Nước`);
+    else if (waterAdd < 0) effects.push(`${waterAdd} Nước`);
+    if (hpAdd > 0) effects.push(`+${hpAdd} Máu`);
+    if (staminaAdd > 0) effects.push(`+${staminaAdd} Thể lực`);
+    else if (itemId === 'narcoberry') effects.push('buồn ngủ');
+
+    if (itemId === 'medical_brew' || itemId === 'bison_milk' || itemId === 'stimulant') {
+      soundManager.playDrink();
+    } else {
+      soundManager.playEat();
+    }
+
+    set({
+      items: nextItems,
+      hotbar: nextHotbar,
+      stats: {
+        ...state.stats,
+        food: Math.max(0, Math.min(state.stats.maxFood, state.stats.food + foodAdd)),
+        water: Math.max(0, Math.min(state.stats.maxWater, state.stats.water + waterAdd)),
+        hp: Math.max(0, Math.min(state.stats.maxHp, state.stats.hp + hpAdd)),
+        stamina: Math.max(
+          0,
+          Math.min(state.stats.maxStamina, state.stats.stamina + staminaAdd)
+        ),
+      },
+      autoSaveRequestNonce: state.autoSaveRequestNonce + 1,
+      toasts: [
+        ...state.toasts,
+        makeToast(
+          `Đã dùng ${actualCount}x ${def.name}${
+            effects.length > 0 ? ` (${effects.join(', ')})` : ''
+          }`
+        ),
+      ].slice(-6),
+    });
+    return actualCount;
   },
 
   dropItemByUid: (uid, amount) =>
@@ -2460,26 +2657,89 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   craftRecipe: (recipeId) => {
-    const state = get();
-    const recipe = getRecipeById(recipeId);
-    if (!recipe) return false;
-    if (!state.unlockedEngrams.includes(recipe.engramId)) return false;
+    return get().craftItemBatch(recipeId, 1) > 0;
+  },
 
-    if (recipe.waterCost && state.stats.water < recipe.waterCost) {
-      return false;
+  craftItemBatch: (recipeId, requestedCount, stationId) => {
+    const req = Math.floor(requestedCount);
+    if (req <= 0) return 0;
+
+    if (stationId) {
+      return stationCraftBatchHandler
+        ? stationCraftBatchHandler(recipeId, req, stationId)
+        : 0;
     }
 
+    const state = get();
+    const recipe = getRecipeById(recipeId);
+    if (!recipe) return 0;
+    if (!state.unlockedEngrams.includes(recipe.engramId)) return 0;
+
+    const maxCraftable = getMaxCraftableCount(recipe, state.items, state.stats.water);
+    const craftCount = Math.min(req, maxCraftable);
+    if (craftCount <= 0) return 0;
+
+    const outDef = ITEMS[recipe.outputItemId];
+    const totalOutput = recipe.outputQuantity * craftCount;
+
+    // Kiểm tra sức chứa túi đồ trước khi trừ nguyên liệu đối với vật phẩm không xếp chồng (maxStack === 1)
+    if (!outDef.stackable) {
+      const freeSlots = Math.max(0, MAX_INVENTORY_SLOTS - state.items.length);
+      if (freeSlots < totalOutput) {
+        set({
+          toasts: [
+            ...state.toasts,
+            makeToast('Túi đồ không đủ ô trống để chế tạo!', 'warning'),
+          ].slice(-6),
+        });
+        return 0;
+      }
+    }
+
+    // Tính danh sách nguyên liệu cần trừ cho toàn bộ craftCount trong 1 lượt
     const resolvedConsumption: Array<{ itemId: ItemId; amount: number }> = [];
     for (const ing of recipe.ingredients) {
-      if (countItemInList(state.items, ing.itemId) >= ing.amount) {
-        resolvedConsumption.push({ itemId: ing.itemId, amount: ing.amount });
-      } else if (
-        ing.altItemId &&
-        ing.altAmount &&
-        countItemInList(state.items, ing.altItemId) >= ing.altAmount
-      ) {
-        resolvedConsumption.push({ itemId: ing.altItemId, amount: ing.altAmount });
-      } else {
+      const mainOwned = countItemInList(state.items, ing.itemId);
+      const mainBatches = Math.min(craftCount, Math.floor(mainOwned / Math.max(1, ing.amount)));
+      const remainBatches = craftCount - mainBatches;
+      if (mainBatches > 0) {
+        resolvedConsumption.push({ itemId: ing.itemId, amount: mainBatches * ing.amount });
+      }
+      if (remainBatches > 0) {
+        if (
+          ing.altItemId &&
+          ing.altAmount &&
+          countItemInList(state.items, ing.altItemId) >= remainBatches * ing.altAmount
+        ) {
+          resolvedConsumption.push({
+            itemId: ing.altItemId,
+            amount: remainBatches * ing.altAmount,
+          });
+        } else {
+          return 0;
+        }
+      }
+    }
+
+    const ok = get().completeStationCraftBatch(recipe, craftCount, resolvedConsumption);
+    return ok ? craftCount : 0;
+  },
+
+  completeStationCraftBatch: (recipe, craftCount, playerConsumptions, stationName) => {
+    const state = get();
+    if (craftCount <= 0) return false;
+    const outDef = ITEMS[recipe.outputItemId];
+    const totalOutput = recipe.outputQuantity * craftCount;
+
+    if (!outDef.stackable) {
+      const freeSlots = Math.max(0, MAX_INVENTORY_SLOTS - state.items.length);
+      if (freeSlots < totalOutput) {
+        set({
+          toasts: [
+            ...state.toasts,
+            makeToast('Túi đồ không đủ ô trống để chế tạo!', 'warning'),
+          ].slice(-6),
+        });
         return false;
       }
     }
@@ -2487,7 +2747,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let nextItems = state.items.map((it) => ({ ...it }));
     const removedUids = new Set<string>();
 
-    for (const ing of resolvedConsumption) {
+    for (const ing of playerConsumptions) {
+      if (ing.amount <= 0) continue;
       let left = ing.amount;
       const updated: InventoryItem[] = [];
       for (const it of nextItems) {
@@ -2503,6 +2764,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           updated.push(it);
         }
       }
+      if (left > 0) return false;
       nextItems = updated;
     }
 
@@ -2510,20 +2772,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       entry && removedUids.has(entry) ? null : entry
     );
 
-    const outDef = ITEMS[recipe.outputItemId];
     soundManager.playCraft();
     if (outDef.stackable) {
       const existing = nextItems.find((it) => it.itemId === recipe.outputItemId);
       let itemUid: string;
       if (existing) {
-        existing.quantity += recipe.outputQuantity;
+        existing.quantity += totalOutput;
+        if (outDef.spoilSeconds !== undefined && existing.spoilRemaining === undefined) {
+          existing.spoilRemaining = outDef.spoilSeconds;
+        }
         itemUid = existing.uid;
       } else {
         itemUid = nextItemUid(recipe.outputItemId);
         nextItems.push({
           uid: itemUid,
           itemId: recipe.outputItemId,
-          quantity: recipe.outputQuantity,
+          quantity: totalOutput,
+          ...(outDef.spoilSeconds !== undefined
+            ? { spoilRemaining: outDef.spoilSeconds }
+            : {}),
         });
       }
       if (isEquippableOnHotbar(recipe.outputItemId) && !nextHotbar.includes(itemUid)) {
@@ -2533,7 +2800,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       }
     } else {
-      for (let i = 0; i < recipe.outputQuantity; i++) {
+      for (let i = 0; i < totalOutput; i++) {
         const uid = nextItemUid(recipe.outputItemId);
         nextItems.push({
           uid,
@@ -2553,7 +2820,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const craftXp = Math.max(
       1,
-      Math.round(recipe.xpReward * state.settings.multipliers.xpMultiplier)
+      Math.round(recipe.xpReward * craftCount * state.settings.multipliers.xpMultiplier)
     );
     const prog = applyXpGain(
       state.level,
@@ -2563,9 +2830,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       craftXp
     );
 
-    const qtyText = recipe.outputQuantity > 1 ? ` x${recipe.outputQuantity}` : '';
+    const qtyText = totalOutput > 1 ? ` x${totalOutput}` : '';
+    const stationPrefix = stationName ? `[${stationName}] ` : '';
     const craftToast = makeToast(
-      `Chế tạo thành công: ${outDef.name}${qtyText} (+${craftXp} XP)`
+      `${stationPrefix}Chế tạo thành công: ${outDef.name}${qtyText} (+${craftXp} XP)`
     );
 
     set({
@@ -2575,7 +2843,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ? {
             stats: {
               ...state.stats,
-              water: Math.max(0, state.stats.water - recipe.waterCost),
+              water: Math.max(0, state.stats.water - recipe.waterCost * craftCount),
             },
           }
         : {}),
@@ -2584,6 +2852,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       nextLevelXp: prog.nextLevelXp,
       statPoints: prog.statPoints,
       engramPoints: prog.engramPoints,
+      autoSaveRequestNonce: state.autoSaveRequestNonce + 1,
       toasts: [...state.toasts, craftToast, ...prog.levelUpToasts].slice(-6),
     });
 

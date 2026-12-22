@@ -26,12 +26,12 @@ import { ItemIcon } from './ItemIcon';
 interface DinoModalProps {
   dino: DinoSnapshot;
   onClose: () => void;
-  onFeedTame: (dinoId: string) => void;
+  onFeedTame: (dinoId: string, count?: number) => void;
   onFeedPassive: (dinoId: string) => void;
   onApplySoothingBalm: (dinoId: string) => void;
-  onForceNarco: (dinoId: string) => void;
-  onForceNarcotic: (dinoId: string) => void;
-  onFeedHeal: (dinoId: string) => void;
+  onForceNarco: (dinoId: string, count?: number) => void;
+  onForceNarcotic: (dinoId: string, count?: number) => void;
+  onFeedHeal: (dinoId: string, count?: number) => void;
   onSetBehavior: (dinoId: string, mode: TamedBehavior) => void;
   onSetFollowDistance: (dinoId: string, distance: FollowDistanceMode) => void;
   onToggleAutoForaging: (dinoId: string, enabled: boolean) => void;
@@ -483,80 +483,118 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                disabled={acceptedFoodOwned <= 0}
-                onClick={() => onFeedTame(dino.id)}
-                className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-left transition ${
-                  acceptedFoodOwned > 0
-                    ? 'border-emerald-400/60 bg-emerald-500/20 hover:bg-emerald-500/30 text-white cursor-pointer active:scale-95'
-                    : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <ItemIcon itemId={dino.favoriteFood} className="w-5 h-5 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold">
-                      Cho ăn {acceptedFoodNames} ({feedGainLabel}
-                      {tamingMult >= 10 ? ' ⚡x10' : ''})
-                    </div>
-                    <div className="text-[11px] text-slate-300">
-                      Tiêu hao 1 thức ăn yêu thích để tăng tiến độ thuần hóa
+              <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-2">
+                <button
+                  type="button"
+                  disabled={acceptedFoodOwned <= 0}
+                  onClick={() => onFeedTame(dino.id, 1)}
+                  className={`flex min-h-[48px] flex-1 items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition ${
+                    acceptedFoodOwned > 0
+                      ? 'border-emerald-400/60 bg-emerald-500/20 hover:bg-emerald-500/30 text-white cursor-pointer active:scale-95'
+                      : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ItemIcon itemId={dino.favoriteFood} className="w-5 h-5 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold">
+                        Cho ăn {acceptedFoodNames} ({feedGainLabel}
+                        {tamingMult >= 10 ? ' ⚡x10' : ''})
+                      </div>
+                      <div className="text-[11px] text-slate-300">
+                        Tăng tiến độ thuần hóa
+                      </div>
                     </div>
                   </div>
-                </div>
-                <span className="rounded-lg bg-slate-950/70 px-2.5 py-1 text-xs font-bold tabular-nums shrink-0">
-                  Có: {acceptedFoodOwned}
-                </span>
-              </button>
+                  <span className="rounded-lg bg-slate-950/70 px-2 py-1 text-xs font-bold tabular-nums shrink-0">
+                    Có: {acceptedFoodOwned}
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                disabled={narcoOwned <= 0}
-                onClick={() => onForceNarco(dino.id)}
-                className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-left transition ${
-                  narcoOwned > 0
-                    ? 'border-fuchsia-400/60 bg-fuchsia-500/20 hover:bg-fuchsia-500/30 text-white cursor-pointer active:scale-95'
-                    : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Cherry className="w-5 h-5 text-purple-400 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold">Ép ăn Quả gây mê (+40 Độ mê)</div>
-                    <div className="text-[11px] text-slate-300">
-                      Giữ sinh vật tiếp tục ngủ không bị tỉnh dậy
-                    </div>
-                  </div>
-                </div>
-                <span className="rounded-lg bg-slate-950/70 px-2.5 py-1 text-xs font-bold tabular-nums shrink-0">
-                  Có: {narcoOwned}
-                </span>
-              </button>
+                {acceptedFoodOwned >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => onFeedTame(dino.id, Math.min(10, acceptedFoodOwned))}
+                    className="flex min-h-[48px] items-center justify-center rounded-2xl border border-emerald-300/70 bg-emerald-400 hover:bg-emerald-300 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-slate-950 transition cursor-pointer active:scale-95 shrink-0"
+                  >
+                    Cho ăn x{Math.min(10, acceptedFoodOwned)}
+                  </button>
+                )}
+              </div>
 
-              <button
-                type="button"
-                disabled={narcoticOwned <= 0}
-                onClick={() => onForceNarcotic(dino.id)}
-                className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-left transition ${
-                  narcoticOwned > 0
-                    ? 'border-emerald-400/60 bg-gradient-to-r from-fuchsia-500/20 to-emerald-500/20 hover:from-fuchsia-500/30 hover:to-emerald-500/30 text-white cursor-pointer active:scale-95'
-                    : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <FlaskConical className="w-5 h-5 text-emerald-300 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold">Ép uống Thuốc độc gây mê (+80 Độ mê)</div>
-                    <div className="text-[11px] text-slate-300">
-                      Hiệu quả gấp đôi Quả gây mê — giữ quái lớn ngủ an toàn
+              <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-2">
+                <button
+                  type="button"
+                  disabled={narcoOwned <= 0}
+                  onClick={() => onForceNarco(dino.id, 1)}
+                  className={`flex min-h-[48px] flex-1 items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition ${
+                    narcoOwned > 0
+                      ? 'border-fuchsia-400/60 bg-fuchsia-500/20 hover:bg-fuchsia-500/30 text-white cursor-pointer active:scale-95'
+                      : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Cherry className="w-5 h-5 text-purple-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold">Ép ăn Quả gây mê (+40 Độ mê)</div>
+                      <div className="text-[11px] text-slate-300">
+                        Giữ sinh vật tiếp tục ngủ không bị tỉnh dậy
+                      </div>
                     </div>
                   </div>
-                </div>
-                <span className="rounded-lg bg-slate-950/70 px-2.5 py-1 text-xs font-bold tabular-nums shrink-0">
-                  Có: {narcoticOwned}
-                </span>
-              </button>
+                  <span className="rounded-lg bg-slate-950/70 px-2 py-1 text-xs font-bold tabular-nums shrink-0">
+                    Có: {narcoOwned}
+                  </span>
+                </button>
+
+                {narcoOwned >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => onForceNarco(dino.id, Math.min(10, narcoOwned))}
+                    className="flex min-h-[48px] items-center justify-center rounded-2xl border border-fuchsia-300/70 bg-fuchsia-400 hover:bg-fuchsia-300 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-slate-950 transition cursor-pointer active:scale-95 shrink-0"
+                  >
+                    Gây mê x{Math.min(10, narcoOwned)}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-2">
+                <button
+                  type="button"
+                  disabled={narcoticOwned <= 0}
+                  onClick={() => onForceNarcotic(dino.id, 1)}
+                  className={`flex min-h-[48px] flex-1 items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition ${
+                    narcoticOwned > 0
+                      ? 'border-emerald-400/60 bg-gradient-to-r from-fuchsia-500/20 to-emerald-500/20 hover:from-fuchsia-500/30 hover:to-emerald-500/30 text-white cursor-pointer active:scale-95'
+                      : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <FlaskConical className="w-5 h-5 text-emerald-300 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold">
+                        Ép uống Thuốc độc gây mê (+80 Độ mê)
+                      </div>
+                      <div className="text-[11px] text-slate-300">
+                        Hiệu quả gấp đôi Quả gây mê — giữ quái lớn ngủ an toàn
+                      </div>
+                    </div>
+                  </div>
+                  <span className="rounded-lg bg-slate-950/70 px-2 py-1 text-xs font-bold tabular-nums shrink-0">
+                    Có: {narcoticOwned}
+                  </span>
+                </button>
+
+                {narcoticOwned >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => onForceNarcotic(dino.id, Math.min(10, narcoticOwned))}
+                    className="flex min-h-[48px] items-center justify-center rounded-2xl border border-emerald-300/70 bg-gradient-to-r from-fuchsia-300 to-emerald-300 hover:from-fuchsia-200 hover:to-emerald-200 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-slate-950 transition cursor-pointer active:scale-95 shrink-0"
+                  >
+                    Gây mê x{Math.min(10, narcoticOwned)}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -733,24 +771,36 @@ export const DinoModal: React.FC<DinoModalProps> = ({
                 </div>
               )}
 
-              {/* Nút Hồi máu cho thú */}
-              <button
-                type="button"
-                disabled={acceptedFoodOwned <= 0 || dino.hp >= dino.maxHp}
-                onClick={() => onFeedHeal(dino.id)}
-                className={`flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition ${
-                  acceptedFoodOwned > 0 && dino.hp < dino.maxHp
-                    ? 'border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/30 text-white cursor-pointer active:scale-95'
-                    : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <Heart className="w-4 h-4 text-rose-400 shrink-0" />
-                <span>
-                  {dino.hp >= dino.maxHp
-                    ? 'Đã đầy máu'
-                    : `Cho ăn hồi máu (+45 HP • Có ${acceptedFoodOwned})`}
-                </span>
-              </button>
+              {/* Nút Hồi máu cho thú (Đơn & x10) */}
+              <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-2">
+                <button
+                  type="button"
+                  disabled={acceptedFoodOwned <= 0 || dino.hp >= dino.maxHp}
+                  onClick={() => onFeedHeal(dino.id, 1)}
+                  className={`flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition ${
+                    acceptedFoodOwned > 0 && dino.hp < dino.maxHp
+                      ? 'border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/30 text-white cursor-pointer active:scale-95'
+                      : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <Heart className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>
+                    {dino.hp >= dino.maxHp
+                      ? 'Đã đầy máu'
+                      : `Cho ăn hồi máu (+45 HP • Có ${acceptedFoodOwned})`}
+                  </span>
+                </button>
+
+                {acceptedFoodOwned >= 2 && dino.hp < dino.maxHp && (
+                  <button
+                    type="button"
+                    onClick={() => onFeedHeal(dino.id, Math.min(10, acceptedFoodOwned))}
+                    className="flex min-h-[44px] items-center justify-center gap-1 rounded-2xl border border-rose-300/70 bg-rose-400 hover:bg-rose-300 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-slate-950 transition cursor-pointer active:scale-95 shrink-0"
+                  >
+                    <span>Cho ăn x{Math.min(10, acceptedFoodOwned)}</span>
+                  </button>
+                )}
+              </div>
 
               {/* Đeo lên vai (Thú vai / Pyromane) & Lắp yên + Cưỡi ngay */}
               {dino.isShoulderPet && (

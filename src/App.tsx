@@ -341,6 +341,10 @@ export const App: React.FC = () => {
     setInventoryOpen(true);
   };
 
+  const handleCraftAtStation = (buildingId: string, recipeId: string, count: number) => {
+    engineRef.current?.buildings.craftItemBatchAtStation(recipeId, count, buildingId);
+  };
+
   const handleDismantleStationById = (buildingId: string) => {
     engineRef.current?.buildings.dismantleBuilding(buildingId);
   };
@@ -365,8 +369,8 @@ export const App: React.FC = () => {
     engineRef.current?.dinos.captureDinoInCryopod(dinoId);
   };
 
-  const handleFeedTame = (dinoId: string) => {
-    engineRef.current?.dinos.feedUnconsciousDino(dinoId);
+  const handleFeedTame = (dinoId: string, count = 1) => {
+    engineRef.current?.dinos.feedUnconsciousDino(dinoId, count);
   };
 
   const handleFeedPassive = (dinoId: string) => {
@@ -385,16 +389,16 @@ export const App: React.FC = () => {
     engineRef.current?.feedPassiveInteractable();
   };
 
-  const handleForceNarco = (dinoId: string) => {
-    engineRef.current?.dinos.forceFeedNarcoberry(dinoId);
+  const handleForceNarco = (dinoId: string, count = 1) => {
+    engineRef.current?.dinos.forceFeedNarcoberry(dinoId, count);
   };
 
-  const handleForceNarcotic = (dinoId: string) => {
-    engineRef.current?.dinos.forceFeedNarcotic(dinoId);
+  const handleForceNarcotic = (dinoId: string, count = 1) => {
+    engineRef.current?.dinos.forceFeedNarcotic(dinoId, count);
   };
 
-  const handleFeedHeal = (dinoId: string) => {
-    engineRef.current?.dinos.feedTamedDino(dinoId);
+  const handleFeedHeal = (dinoId: string, count = 1) => {
+    engineRef.current?.dinos.feedTamedDino(dinoId, count);
   };
 
   const handleSetBehavior = (dinoId: string, mode: TamedBehavior) => {
@@ -634,6 +638,7 @@ export const App: React.FC = () => {
               onTakeOutputs={handleTakeStationOutputs}
               onSetRespawnBed={handleSetRespawnBed}
               onOpenCrafting={handleOpenCraftingFromStation}
+              onCraftAtStation={handleCraftAtStation}
               onDismantle={handleDismantleStationById}
             />
           )}
