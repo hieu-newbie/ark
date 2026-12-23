@@ -242,17 +242,18 @@ export const Hotbar: React.FC<HotbarProps> = ({
             {!isCompactMobile && (
               <div className="text-[10px] text-slate-300">
                 {isHoldingMountedRanged
-                  ? 'Chuột trái: Bắn • Chuột phải: Thú cắn • [R]: Đổi đạn • [F]: Kỹ năng • [E]: Xuống thú'
+                  ? riddenDino.canFly
+                    ? 'Chuột trái: Bắn • Chuột phải: Thú cắn • [Space] Bay lên • [C / Ctrl] Bay xuống • [R]: Đổi chế độ • [E] Xuống thú'
+                    : 'Chuột trái: Bắn • Chuột phải: Thú cắn • [R]: Đổi đạn • [F]: Kỹ năng • [E]: Xuống thú'
                   : (() => {
                       const cfg = DINO_SPECIES[riddenDino.species];
                       if (riddenDino.canFly) {
-                        const descendHint = riddenDino.canCarry ? 'Ctrl' : 'C/Ctrl';
-                        return riddenDino.isFlying
-                          ? `Đang bay • Space: Lên • ${descendHint}: Hạ cánh • Shift: Tăng tốc • [1–6] bắn`
-                          : 'Đang đậu • Space: Bay lên • Chọn Cung/Súng [1–6] để bắn';
+                        return `[Space] Bay lên • [C / Ctrl] Bay xuống • [Shift] Bay nhanh • [E] Xuống thú${
+                          riddenDino.canCarry ? ' • [G] Cắp thú' : ''
+                        } • [1–6] Bắn`;
                       }
                       if (riddenDino.habitat === 'aquatic') {
-                        return 'Bơi đại dương • Space: Nổi • Ctrl: Lặn • Chọn Cung/Súng [1–6]';
+                        return 'Bơi đại dương • Space: Nổi • C / Ctrl: Lặn • Chọn Cung/Súng [1–6]';
                       }
                       return cfg.harvestKinds && cfg.harvestKinds.length > 0
                         ? `Chuột trái/phải: Cắn & khai thác x${cfg.harvestMultiplier ?? 3} • Chọn Cung/Súng [1–6] để bắn`

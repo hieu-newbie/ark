@@ -142,6 +142,7 @@ export class PlayerController {
     reach: number;
   } | null = null;
   private mountFootstepAcc = 0;
+  private mountAutoLanding = false;
   private isCurrentlyRunning = false;
   private torchBurnAccumulator = 0;
   private holdDismantleTimer = 0;
@@ -1584,9 +1585,15 @@ export class PlayerController {
     let actualMoveSpeed = 0;
 
     if (cfg.canFly) {
-      // === CƠ CHẾ BAY 3D (Pteranodon & Argentavis) ===
+      // === CƠ CHẾ BAY 3D (Space: Bay lên, C/Ctrl: Bay xuống, thả phím: lơ lửng, Mobile: Hạ cánh tự động) ===
+      const autoLandPressed = this.input.consumeAutoLand();
       if ((ascending || jumpPressed) && !mountEncumbered && mount.stamina > 4) {
         mount.isFlying = true;
+        this.mountAutoLanding = false;
+      } else if (descending) {
+        this.mountAutoLanding = false;
+      } else if (autoLandPressed && mount.isFlying) {
+        this.mountAutoLanding = true;
       }
 
       if (mount.isFlying) {
@@ -1610,20 +1617,45 @@ export class PlayerController {
 
         const vertSpeed = mount.species === 'storm_wyvern' ? 15.5 : 12.5;
         const maxFlightY = mount.species === 'storm_wyvern' ? 110 : 82;
-        if (ascending && mount.stamina > 2 && !mountEncumbered) {
-          mount.position.y = Math.min(maxFlightY, mount.position.y + vertSpeed * dt);
-        } else if (descending) {
-          mount.position.y -= vertSpeed * 1.15 * dt;
+        const verticalInput =
+          ascending && mount.stamina > 2 && !mountEncumbered
+            ? 1
+            : descending || this.mountAutoLanding
+            ? -1
+            : 0;
+
+        // Tính vận tốc trục Y: giữ độ cao ổn định (verticalVelocity = 0) khi thả phím;
+        // hỗ trợ lướt chúi xuống nhẹ khi giữ W tiến tới và nhìn góc camera chúi sâu < -30°!
+        let verticalVelocity = 0;
+        if (verticalInput > 0) {
+          verticalVelocity = vertSpeed;
+        } else if (verticalInput < 0) {
+          verticalVelocity = -vertSpeed * 1.15;
         } else if (mount.stamina <= 1) {
-          mount.position.y -= 5.5 * dt;
+          verticalVelocity = -5.5;
+        } else if (isMoving && this.pitch < -Math.PI / 6) {
+          const diveFactor = Math.min(1, (-this.pitch - Math.PI / 6) / 0.65);
+          verticalVelocity = -vertSpeed * 0.55 * diveFactor;
         }
 
+        mount.position.y = Math.min(maxFlightY, mount.position.y + verticalVelocity * dt);
+
         const groundY = this.world.getTerrainHeight(mount.position.x, mount.position.z);
-        const minSurface = Math.max(groundY, this.world.waterLevel + 0.35);
-        if (mount.position.y <= minSurface) {
-          mount.position.y = minSurface;
+        const isOverWater = groundY < this.world.waterLevel - 0.1;
+        if (isOverWater) {
+          // Trên mặt sông / đại dương: giới hạn độ cao tối thiểu ở SEA_LEVEL + 0.6 để thú bay không bị chìm!
+          const minWaterHoverY = this.world.waterLevel + 0.6;
+          if (mount.position.y <= minWaterHoverY) {
+            mount.position.y = minWaterHoverY;
+            this.mountAutoLanding = false;
+          }
+          mount.isGrounded = false;
+        } else if (mount.position.y <= groundY + 0.25 && verticalVelocity <= 0) {
+          // Chạm mặt đất an toàn: tự động hạ cánh, xếp cánh gọn & chuyển sang đi bộ
+          mount.position.y = groundY;
           mount.isFlying = false;
           mount.isGrounded = true;
+          this.mountAutoLanding = false;
         } else {
           mount.isGrounded = false;
         }
@@ -1633,6 +1665,7 @@ export class PlayerController {
         const drain = baseDrain * (cfg.flyStaminaDrainMult ?? 1.0);
         mount.stamina = Math.max(0, mount.stamina - drain * dt);
       } else {
+        this.mountAutoLanding = false;
         // Đi bộ trên mặt đất khi đã hạ cánh (lội sông nông theo chiều cao thực tế `maxSafeWadeDepth` & trượt quanh vật cản)
         const curGround = this.world.getTerrainHeight(mount.position.x, mount.position.z);
         const curWaterDepth = Math.max(0, this.world.waterLevel - curGround);

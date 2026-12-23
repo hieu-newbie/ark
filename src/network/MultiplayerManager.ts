@@ -131,6 +131,7 @@ export interface LocalPlayerPose {
   isAttacking: boolean;
   heldItemId: ToolItemKey | null;
   mountedDinoId: string | null;
+  mountedDinoFlying?: boolean;
   mountedBoatId?: string | null;
 }
 
@@ -154,6 +155,7 @@ type NetPacket =
       isAttacking: boolean;
       heldItemId: ToolItemKey | null;
       mountedDinoId: string | null;
+      mountedDinoFlying?: boolean;
       mountedBoatId?: string | null;
     }
   | {
@@ -244,6 +246,14 @@ export interface MultiplayerHandlers {
   applyRemoteResourceHit: (resourceId: string, damage: number, depleted: boolean) => void;
   applyRemoteResourcesTrampled: (resourceIds: string[]) => void;
   applyRemoteFecesState?: (fecesId: string, collected: boolean, respawnSec: number) => void;
+  applyRemoteRiddenDinoPose?: (
+    dinoId: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    isFlying?: boolean
+  ) => void;
   applyRemoteDinoHit: (hit: NetDinoHitPayload) => void;
   applyRemoteDinoBola: (dinoId: string) => void;
   applyRemoteDinoBalm: (dinoId: string, multiplier: number) => void;
@@ -1326,6 +1336,7 @@ export class MultiplayerManager {
       isAttacking: pose.isAttacking,
       heldItemId: pose.heldItemId,
       mountedDinoId: pose.mountedDinoId,
+      mountedDinoFlying: pose.mountedDinoFlying,
       mountedBoatId: pose.mountedBoatId ?? null,
     };
     this.sendEvent(packet);
@@ -1659,6 +1670,17 @@ export class MultiplayerManager {
     entry.mountedDinoId = packet.mountedDinoId;
     entry.mountedBoatId = packet.mountedBoatId ?? null;
     entry.lastUpdateAt = performance.now();
+
+    if (packet.mountedDinoId) {
+      this.handlers.applyRemoteRiddenDinoPose?.(
+        packet.mountedDinoId,
+        packet.x,
+        packet.y,
+        packet.z,
+        packet.yaw,
+        packet.mountedDinoFlying
+      );
+    }
 
     if (entry.heldItemId !== packet.heldItemId) {
       if (entry.toolRig) {

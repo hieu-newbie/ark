@@ -523,7 +523,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           onTouchStart={stopTouchPropagation}
           onTouchMove={stopTouchPropagation}
           onContextMenu={(e) => e.preventDefault()}
-          className="pointer-events-none fixed z-30 h-[164px] w-[166px] touch-none"
+          className="pointer-events-none fixed z-30 h-[164px] w-[224px] touch-none"
         >
           {/* 1. NÚT CHÍNH (56x56px) — Góc dưới cùng phải (bottom-3 right-3): Thu thập / ⚔️ Tấn công / Hạ thủy thuyền */}
           {!mountedBoatSnapshot && (
@@ -675,13 +675,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </button>
           )}
 
-          {/* 1c. NÚT CHUYỂN CHẾ ĐỘ SÚNG TEK THẦN THOẠI (44x44px) — Cạnh cụm nút bắn phía dưới, không đè Minimap */}
+          {/* 1c. NÚT CHUYỂN CHẾ ĐỘ SÚNG TEK THẦN THOẠI (44x44px) — Cạnh cụm nút bắn phía dưới, tự dịch lên trên nếu đang hiện nút Bay xuống */}
           {holdingSovereignTek && !mountedBoatSnapshot && (
             <button
               type="button"
               style={{
-                right: 114,
-                bottom: 4,
+                right: showVerticalControls ? 164 : 114,
+                bottom: showVerticalControls ? 56 : 4,
               }}
               onTouchStart={stopTouchPropagation}
               onPointerDown={(e) => {
@@ -705,7 +705,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </button>
           )}
 
-          {/* 2. NÚT PHỤ 1 (42x42px) — Bên trái nút Thu thập (cách 10px): Nhảy / Bay lên / Nổi lên */}
+          {/* 2. NÚT PHỤ 1 (44x44px) — Bên trái nút Thu thập (cách 10px): Nhảy / ⬆️ Bay lên / Nổi lên */}
           {!mountedBoatSnapshot && (
           <button
             type="button"
@@ -730,13 +730,64 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               if (showVerticalControls) input?.setMobileAscend(false);
             }}
             aria-label={isFlyer ? 'Bay lên' : isAquatic ? 'Nổi lên' : 'Nhảy'}
-            className="pointer-events-auto absolute flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full border-2 border-sky-300/75 bg-slate-950/78 text-white shadow-xl backdrop-blur-md active:scale-90 transition"
+            className="pointer-events-auto absolute flex h-[44px] w-[44px] flex-col items-center justify-center rounded-full border-2 border-sky-300/80 bg-slate-950/80 text-white shadow-xl backdrop-blur-md active:scale-90 transition"
           >
-            <ArrowUp className="w-4 h-4" />
-            <span className="text-[8px] font-bold leading-none">
+            <ArrowUp className="w-4 h-4 text-sky-200" />
+            <span className="text-[7.5px] font-bold leading-none">
               {isFlyer ? 'Bay lên' : isAquatic ? 'Nổi lên' : 'Nhảy'}
             </span>
           </button>
+          )}
+
+          {/* 2b. NÚT ⬇️ BAY XUỐNG / LẶN XUỐNG (44x44px) — Tách rời hoàn toàn khỏi Minimap ở nửa dưới bên phải */}
+          {!mountedBoatSnapshot && showVerticalControls && (
+            <button
+              type="button"
+              style={{ right: 118, bottom: 4 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                input?.setMobileDescend(true);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                input?.setMobileDescend(false);
+              }}
+              onPointerLeave={() => {
+                input?.setMobileDescend(false);
+              }}
+              onPointerCancel={() => {
+                input?.setMobileDescend(false);
+              }}
+              aria-label={isFlyer ? 'Bay xuống' : 'Lặn xuống'}
+              className="pointer-events-auto absolute flex h-[44px] w-[44px] flex-col items-center justify-center rounded-full border-2 border-indigo-300/85 bg-slate-950/82 text-indigo-100 shadow-xl backdrop-blur-md active:scale-90 transition"
+            >
+              <ArrowDown className="w-4 h-4 text-indigo-200" />
+              <span className="text-[7px] font-bold leading-none whitespace-nowrap">
+                {isFlyer ? 'Bay xuống' : 'Lặn'}
+              </span>
+            </button>
+          )}
+
+          {/* 2c. NÚT 🛬 HẠ CÁNH TỰ ĐỘNG (44x44px) — Bấm 1 lần để tự động hạ dần xuống mặt đất an toàn */}
+          {!mountedBoatSnapshot && isFlyer && riddenDino?.isFlying && (
+            <button
+              type="button"
+              style={{ right: 170, bottom: 4 }}
+              onTouchStart={stopTouchPropagation}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                input?.triggerAutoLand();
+              }}
+              aria-label="Hạ cánh an toàn"
+              className="pointer-events-auto absolute flex h-[44px] w-[44px] flex-col items-center justify-center rounded-full border-2 border-emerald-300/85 bg-emerald-600/70 text-emerald-50 shadow-xl backdrop-blur-md active:scale-90 transition"
+            >
+              <span className="text-[13px] leading-none">🛬</span>
+              <span className="text-[7px] font-extrabold leading-none mt-0.5 whitespace-nowrap">
+                Hạ cánh
+              </span>
+            </button>
           )}
 
           {/* 3. NÚT PHỤ 2 (42x42px) — Phía trên-trái nút Thu thập: Tương tác [E] (CHỈ HIỆN KHI ĐỨNG GẦN MỤC TIÊU HỢP LỆ) */}

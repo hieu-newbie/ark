@@ -124,6 +124,7 @@ export interface DinoEntity {
   trapLockZ: number;
   lastTorporHitTimer: number;
   koShieldUntil: number; // Chặn sát thương dư trong 0.8s ngay sau khi gục ngất để bảo vệ hiệu quả thuần hóa
+  unreachableAirTimer: number; // Đếm thời gian mục tiêu bay lên cao ngoài tầm với của quái dưới đất (tối đa 5s -> bỏ đuổi)
   waterBuffTimer: number;
   rallyBuffTimer: number;
   skillCooldown: number;
@@ -546,6 +547,50 @@ export class DinoManager {
   private applyBiteDamageCap(species: DinoSpecies, rawDmg: number): number {
     const cap = DINO_SPECIES[species]?.maxBiteDamage;
     return cap !== undefined ? Math.min(cap, rawDmg) : rawDmg;
+  }
+
+  /** Tầm với chiều cao tối đa của quái dưới đất: attacker.y + Math.max(1.8, dinoHeight * 0.95) */
+  private getGroundMeleeMaxReachY(attacker: DinoEntity): number {
+    const h = attacker.dinoHeight || attacker.actualHeight;
+    return attacker.position.y + Math.max(1.8, h * 0.95);
+  }
+
+  /** Kiểm tra tầm đánh cận chiến 3D đầy đủ cả khoảng cách ngang XZ lẫn chiều cao Y */
+  private isTargetInMeleeReach(
+    attacker: DinoEntity,
+    targetPos: THREE.Vector3,
+    attackRange: number
+  ): boolean {
+    const dx = targetPos.x - attacker.position.x;
+    const dz = targetPos.z - attacker.position.z;
+    const distXZ = Math.hypot(dx, dz);
+    if (distXZ > attackRange) return false;
+    const aCfg = DINO_SPECIES[attacker.species];
+    if (!aCfg.canFly) {
+      const maxReachY = this.getGroundMeleeMaxReachY(attacker);
+      if (targetPos.y > maxReachY) return false;
+    }
+    return true;
+  }
+
+  /** Đồng bộ vị trí Y & trạng thái bay/hạ cánh của thú đang bị đồng đội Co-op cưỡi trên máy Host */
+  public syncRemoteRiddenDinoPose(
+    dinoId: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    isFlying?: boolean
+  ): void {
+    const dino = this.getDinoById(dinoId);
+    if (!dino || dino.aiState === 'ridden' || dino.aiState === 'dead') return;
+    dino.position.set(x, y, z);
+    dino.yaw = yaw;
+    if (isFlying !== undefined) {
+      dino.isFlying = isFlying;
+    }
+    dino.group.position.copy(dino.position);
+    dino.group.rotation.y = dino.yaw;
   }
 
   private setApexSovereignEnrageVisuals(dino: DinoEntity): void {
@@ -1440,6 +1485,7 @@ export class DinoManager {
       trapLockZ: z,
       lastTorporHitTimer: 10,
       koShieldUntil: -Infinity,
+      unreachableAirTimer: 0,
       waterBuffTimer: 0,
       rallyBuffTimer: 0,
       skillCooldown: 0,
@@ -4648,7 +4694,11 @@ export class DinoManager {
       const otherAlpha = other.variant === 'alpha' ? 1.15 : 1;
       const maxHitDist = mountRadius + other.colliderRadius * otherAlpha + 3.2;
       if (dist > maxHitDist) continue;
-      if (dy > Math.max(4.8, dino.actualHeight + other.actualHeight)) continue;
+      if (!cfg.canFly) {
+        if (other.position.y > this.getGroundMeleeMaxReachY(dino)) continue;
+      } else if (dy > Math.max(4.8, dino.actualHeight + other.actualHeight)) {
+        continue;
+      }
 
       const dotProduct = dist > 0.01 ? (dx * forwardX + dz * forwardZ) / dist : 1;
       if (dotProduct >= 0.25) {
@@ -5534,7 +5584,37 @@ export class DinoManager {
       dino.colliderRadius + combatTarget.colliderRadius + 1.45
     );
 
-    if (distTarget <= attackReach) {
+    // Chặn thú thuần dưới đất đánh trúng mục tiêu bay cao quá tầm với Y; sau 5s hoặc bay >15m tự bỏ mục tiêu
+    if (!cfg.canFly) {
+      const maxReachY = this.getGroundMeleeMaxReachY(dino);
+      if (combatTarget.position.y > maxReachY) {
+        const targetGroundY = this.world.getTerrainHeight(
+          combatTarget.position.x,
+          combatTarget.position.z
+        );
+        const altAboveGround = combatTarget.position.y - targetGroundY;
+        dino.unreachableAirTimer += dt;
+        if (dino.unreachableAirTimer >= 5.0 || altAboveGround > 15) {
+          dino.combatTargetId = null;
+          dino.unreachableAirTimer = 0;
+          return { moveX: 0, moveZ: 0, moveSpeed: 0 };
+        }
+        if (distTarget <= 2.2) {
+          dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(tx, tz), dt * 6);
+          return { moveX: 0, moveZ: 0, moveSpeed: 0 };
+        }
+        const spinoSpd =
+          dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+        return {
+          moveX: tx / Math.max(0.01, distTarget),
+          moveZ: tz / Math.max(0.01, distTarget),
+          moveSpeed: cfg.runSpeed * 0.94 * spinoSpd,
+        };
+      }
+      dino.unreachableAirTimer = 0;
+    }
+
+    if (this.isTargetInMeleeReach(dino, combatTarget.position, attackReach)) {
       dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(tx, tz), dt * 10);
       if (cfg.canFly) {
         dino.isFlying = combatTarget.isFlying;
@@ -6499,7 +6579,11 @@ export class DinoManager {
           // (Ngoại trừ khi quái hoang đang đánh nhau với quái hoang khác: tuyệt đối không cắn người chơi!)
           const inWildBrawl = this.isInWildBrawl(dino);
           let retaliated = false;
-          if (!inWildBrawl && !playerDead && distToPlayer <= bolaBiteRange) {
+          if (
+            !inWildBrawl &&
+            !playerDead &&
+            this.isTargetInMeleeReach(dino, playerPos, bolaBiteRange)
+          ) {
             const dotP =
               distToPlayer > 0.01 ? (dxPlayer * fwdX + dzPlayer * fwdZ) / distToPlayer : 1;
             // Nếu người chơi chưa vòng hẳn ra sau đuôi -> xoay thân chậm về phía người chơi
@@ -6553,7 +6637,11 @@ export class DinoManager {
                 other.position.z - dino.position.z
               );
               const limitO = bolaBiteRange + other.colliderRadius * 0.45;
-              if (dO <= limitO && dO < closeOtherDist) {
+              if (
+                dO <= limitO &&
+                dO < closeOtherDist &&
+                this.isTargetInMeleeReach(dino, other.position, limitO)
+              ) {
                 closeOtherDist = dO;
                 closeOther = other;
               }
@@ -6664,35 +6752,62 @@ export class DinoManager {
               dino.colliderRadius + prey.colliderRadius + 1.8
             );
 
-            if (preyDist <= reach) {
-              dino.aiState = 'attack';
-              dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(px, pz), dt * 8);
-              if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
-                dino.attackCooldown = dino.species === 'evolution_giga' ? 0.85 : 1.35;
-                dino.attackAnimTimer = 0.4;
-                applyWildDinoAttack(dino, prey);
-                // Titanosaur phản công dậm chân địa chấn: khi đang đánh nhau với quái hoang khác -> tuyệt đối KHÔNG gây sát thương lan cho người chơi!
-                if (dino.species === 'titanosaur') {
-                  this.triggerWildTitanosaurStomp(
-                    dino,
-                    prey.id,
-                    playerPos,
-                    isWildDuel || playerDead,
-                    onDamagePlayer,
-                    elapsed
-                  );
-                }
+            // Quái dưới đất KHÔNG thể đánh trúng mục tiêu bay cao quá maxReachY; chờ bên dưới tối đa 5s (hoặc >15m) rồi bỏ đuổi
+            const preyAboveGroundReach =
+              !cfg.canFly && prey.position.y > this.getGroundMeleeMaxReachY(dino);
+            if (preyAboveGroundReach) {
+              const preyGroundY = this.world.getTerrainHeight(prey.position.x, prey.position.z);
+              const preyAlt = prey.position.y - preyGroundY;
+              dino.unreachableAirTimer += dt;
+              if (dino.unreachableAirTimer >= 5.0 || preyAlt > 15) {
+                dino.wildTargetId = null;
+                dino.aggroTargetType = 'none';
+                dino.aiState = 'wander';
+                dino.unreachableAirTimer = 0;
+              } else if (preyDist > 2.0) {
+                dino.aiState = 'chase';
+                moveX = px / Math.max(0.01, preyDist);
+                moveZ = pz / Math.max(0.01, preyDist);
+                const spinoSpd =
+                  dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+                moveSpeed = cfg.runSpeed * 0.72 * spinoSpd;
+              } else {
+                dino.aiState = 'chase';
+                dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(px, pz), dt * 5);
+                moveSpeed = 0;
               }
             } else {
-              dino.aiState = 'chase';
-              moveX = px / Math.max(0.01, preyDist);
-              moveZ = pz / Math.max(0.01, preyDist);
-              const spinoSpd =
-                dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
-              moveSpeed = cfg.runSpeed * 0.72 * spinoSpd;
-              if (cfg.canFly) {
-                dino.isFlying = preyDist > 8 || prey.isFlying;
-                dino.targetAltitude = Math.max(prey.position.y + 1.6, 3.2);
+              dino.unreachableAirTimer = 0;
+              if (this.isTargetInMeleeReach(dino, prey.position, reach)) {
+                dino.aiState = 'attack';
+                dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(px, pz), dt * 8);
+                if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
+                  dino.attackCooldown = dino.species === 'evolution_giga' ? 0.85 : 1.35;
+                  dino.attackAnimTimer = 0.4;
+                  applyWildDinoAttack(dino, prey);
+                  // Titanosaur phản công dậm chân địa chấn: khi đang đánh nhau với quái hoang khác -> tuyệt đối KHÔNG gây sát thương lan cho người chơi!
+                  if (dino.species === 'titanosaur') {
+                    this.triggerWildTitanosaurStomp(
+                      dino,
+                      prey.id,
+                      playerPos,
+                      isWildDuel || playerDead,
+                      onDamagePlayer,
+                      elapsed
+                    );
+                  }
+                }
+              } else {
+                dino.aiState = 'chase';
+                moveX = px / Math.max(0.01, preyDist);
+                moveZ = pz / Math.max(0.01, preyDist);
+                const spinoSpd =
+                  dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+                moveSpeed = cfg.runSpeed * 0.72 * spinoSpd;
+                if (cfg.canFly) {
+                  dino.isFlying = preyDist > 8 || prey.isFlying;
+                  dino.targetAltitude = Math.max(prey.position.y + 1.6, 3.2);
+                }
               }
             }
           }
@@ -6766,43 +6881,69 @@ export class DinoManager {
             dino.aiState = 'wander';
             dino.aggroTargetType = 'none';
             dino.seismicTelegraphTimer = 0;
+            dino.unreachableAirTimer = 0;
           } else if (dino.seismicTelegraphTimer > 0) {
             dino.aiState = 'attack';
             moveSpeed = 0;
-          } else if (distToPlayer <= cfg.attackRange) {
-            dino.aiState = 'attack';
-            dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 8);
-            if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
-              dino.attackCooldown = dino.species === 'evolution_giga' ? 0.85 : 1.35;
-              dino.attackAnimTimer = 0.36;
-              const alphaBoost = dino.variant === 'alpha' ? 2.0 : 1.0;
-              const spinoBoost =
+          } else if (!cfg.canFly && playerPos.y > this.getGroundMeleeMaxReachY(dino)) {
+            // Người chơi (hoặc thú bay đang cưỡi) đã bay vượt tầm với Y của quái dưới đất -> chặn đánh, chờ tối đa 5s (hoặc >15m) rồi bỏ đuổi!
+            const pGroundY = this.world.getTerrainHeight(playerPos.x, playerPos.z);
+            const pAltAboveGround = playerPos.y - pGroundY;
+            dino.unreachableAirTimer += dt;
+            if (dino.unreachableAirTimer >= 5.0 || pAltAboveGround > 15) {
+              dino.aiState = 'wander';
+              dino.aggroTargetType = 'none';
+              dino.seismicTelegraphTimer = 0;
+              dino.unreachableAirTimer = 0;
+            } else if (distToPlayer > 2.2) {
+              dino.aiState = 'chase';
+              moveX = dxPlayer / Math.max(0.01, distToPlayer);
+              moveZ = dzPlayer / Math.max(0.01, distToPlayer);
+              const spinoSpd =
                 dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
-              const wildLevelBoost = cfg.isUltimateBoss ? 1.0 : 1 + (dino.level - 1) * 0.015;
-              onDamagePlayer(
-                this.applyBiteDamageCap(
-                  dino.species,
-                  Math.round(cfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost)
-                ),
-                dino.displayName
-              );
-              soundManager.playDinoVocal(dino.species, 'bite', {
-                isAlpha: dino.variant === 'alpha',
-                pos: dino.position,
-              });
-              this.recordPlayerAttacker(dino, elapsed);
-              // Titanosaur dậm chân gây sát thương diện rộng chấn động mặt đất
-              if (dino.species === 'titanosaur') {
-                this.triggerWildTitanosaurStomp(dino, null, playerPos, true, onDamagePlayer, elapsed);
-              }
+              moveSpeed = cfg.runSpeed * 0.68 * spinoSpd;
+            } else {
+              dino.aiState = 'chase';
+              dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 5);
+              moveSpeed = 0;
             }
           } else {
-            dino.aiState = 'chase';
-            moveX = dxPlayer / Math.max(0.01, distToPlayer);
-            moveZ = dzPlayer / Math.max(0.01, distToPlayer);
-            const spinoSpd =
-              dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
-            moveSpeed = cfg.runSpeed * 0.68 * spinoSpd;
+            dino.unreachableAirTimer = 0;
+            if (this.isTargetInMeleeReach(dino, playerPos, cfg.attackRange)) {
+              dino.aiState = 'attack';
+              dino.yaw = this.lerpAngle(dino.yaw, Math.atan2(dxPlayer, dzPlayer), dt * 8);
+              if (dino.attackCooldown <= 0 && cfg.wildDamage > 0) {
+                dino.attackCooldown = dino.species === 'evolution_giga' ? 0.85 : 1.35;
+                dino.attackAnimTimer = 0.36;
+                const alphaBoost = dino.variant === 'alpha' ? 2.0 : 1.0;
+                const spinoBoost =
+                  dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+                const wildLevelBoost = cfg.isUltimateBoss ? 1.0 : 1 + (dino.level - 1) * 0.015;
+                onDamagePlayer(
+                  this.applyBiteDamageCap(
+                    dino.species,
+                    Math.round(cfg.wildDamage * wildLevelBoost * alphaBoost * spinoBoost)
+                  ),
+                  dino.displayName
+                );
+                soundManager.playDinoVocal(dino.species, 'bite', {
+                  isAlpha: dino.variant === 'alpha',
+                  pos: dino.position,
+                });
+                this.recordPlayerAttacker(dino, elapsed);
+                // Titanosaur dậm chân gây sát thương diện rộng chấn động mặt đất
+                if (dino.species === 'titanosaur') {
+                  this.triggerWildTitanosaurStomp(dino, null, playerPos, true, onDamagePlayer, elapsed);
+                }
+              }
+            } else {
+              dino.aiState = 'chase';
+              moveX = dxPlayer / Math.max(0.01, distToPlayer);
+              moveZ = dzPlayer / Math.max(0.01, distToPlayer);
+              const spinoSpd =
+                dino.species === 'spinosaurus' && dino.waterBuffTimer > 0 ? 1.25 : 1.0;
+              moveSpeed = cfg.runSpeed * 0.68 * spinoSpd;
+            }
           }
         }
       } else if (dino.aiState === 'tamed_attack') {

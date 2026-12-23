@@ -32,6 +32,7 @@ export class InputManager {
   private skillQueued = false;
   private rotateBuildQueued = false;
   private whistleQueued = false;
+  private autoLandQueued = false;
   private mobileSprintActive = false;
   private mobileAscendHeld = false;
   private mobileDescendHeld = false;
@@ -328,8 +329,13 @@ export class InputManager {
         if (equipped?.itemId === 'sovereign_tek_rifle') {
           state.toggleTekRifleMode();
         }
-      } else if (e.code === 'KeyC') {
+      } else if (e.code === 'KeyG') {
         this.carryQueued = true;
+      } else if (e.code === 'KeyC') {
+        // Phím C ưu tiên dùng để Bay xuống khi đang cưỡi thú bay; khi cưỡi thú cạn/bơi mới kích hoạt cắp thú
+        if (!state.riddenDino?.canFly) {
+          this.carryQueued = true;
+        }
       } else if (e.code === 'KeyT') {
         this.whistleQueued = true;
       } else if (e.code === 'KeyF') {
@@ -564,11 +570,28 @@ export class InputManager {
 
   public setMobileAscend(held: boolean): void {
     this.mobileAscendHeld = held;
-    if (held) this.jumpQueued = true;
+    if (held) {
+      this.mobileDescendHeld = false;
+      this.jumpQueued = true;
+    }
   }
 
   public setMobileDescend(held: boolean): void {
     this.mobileDescendHeld = held;
+    if (held) {
+      this.mobileAscendHeld = false;
+    }
+  }
+
+  public triggerAutoLand(): void {
+    if (!this.isActivelyPlaying()) return;
+    this.autoLandQueued = true;
+  }
+
+  public consumeAutoLand(): boolean {
+    const val = this.autoLandQueued;
+    this.autoLandQueued = false;
+    return val;
   }
 
   public isInteractHeld(): boolean {
@@ -583,12 +606,11 @@ export class InputManager {
 
   public isDescending(): boolean {
     if (!this.isActivelyPlaying()) return false;
-    const ridingCarryMount = Boolean(useGameStore.getState().riddenDino?.canCarry);
     return (
+      this.keys.has('KeyC') ||
       this.keys.has('ControlLeft') ||
       this.keys.has('ControlRight') ||
       this.keys.has('KeyQ') ||
-      (!ridingCarryMount && this.keys.has('KeyC')) ||
       this.mobileDescendHeld
     );
   }

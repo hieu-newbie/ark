@@ -473,6 +473,9 @@ export class Engine {
       applyRemoteFecesState: (fecesId, collected, respawnSec) => {
         this.world.applyRemoteFecesChange(fecesId, collected, respawnSec);
       },
+      applyRemoteRiddenDinoPose: (dinoId, x, y, z, yaw, isFlying) => {
+        this.dinos.syncRemoteRiddenDinoPose(dinoId, x, y, z, yaw, isFlying);
+      },
       applyRemoteDinoHit: (hit) => {
         this.dinos.applyRemoteDinoHit(hit);
       },
@@ -1948,6 +1951,7 @@ export class Engine {
             isAttacking: this.player.getIsAttacking(),
             heldItemId: this.player.getHeldToolId(),
             mountedDinoId: store.ridingDinoId,
+            mountedDinoFlying: Boolean(store.riddenDino?.isFlying),
             mountedBoatId: store.mountedBoatId,
           },
           this.elapsed
